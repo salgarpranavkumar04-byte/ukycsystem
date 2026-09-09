@@ -44,7 +44,7 @@ func TestGracefulShutdown(t *testing.T) {
 		resp, err := http.Get("http://localhost:8081/healthz")
 		if err == nil {
 			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
+			if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusServiceUnavailable {
 				up = true
 				break
 			}

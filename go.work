@@ -1,5 +1,3 @@
-go 1.22
+go 1.25.11
 
-use (
-	./services/api-gateway
-)
+use ./services/api-gateway
