@@ -21,6 +21,29 @@ func TestLoad_HappyPath(t *testing.T) {
 	if cfg.Port != "8080" {
 		t.Errorf("Expected Port 8080, got %s", cfg.Port)
 	}
+
+	if cfg.SecretsPath != "/tmp/secrets" {
+		t.Errorf("Expected SecretsPath /tmp/secrets, got %s", cfg.SecretsPath)
+	}
+}
+
+func TestLoad_SecretsPathOptional(t *testing.T) {
+	os.Clearenv()
+	os.Setenv("PORT", "8080")
+	os.Setenv("POSTGRES_DSN", "postgres://user:pass@localhost:5432/db")
+	os.Setenv("VALKEY_ADDR", "localhost:6379")
+	os.Setenv("LOG_LEVEL", "info")
+	// SECRETS_PATH intentionally not set
+	defer os.Clearenv()
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Expected no error when SECRETS_PATH is missing, got %v", err)
+	}
+
+	if cfg.SecretsPath != "" {
+		t.Errorf("Expected empty SecretsPath, got %s", cfg.SecretsPath)
+	}
 }
 
 func TestLoad_MissingVars(t *testing.T) {
@@ -29,7 +52,6 @@ func TestLoad_MissingVars(t *testing.T) {
 		"POSTGRES_DSN",
 		"VALKEY_ADDR",
 		"LOG_LEVEL",
-		"SECRETS_PATH",
 	}
 
 	for _, missingVar := range requiredVars {

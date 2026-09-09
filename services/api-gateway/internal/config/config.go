@@ -6,11 +6,15 @@ import (
 )
 
 type Config struct {
-	Port         string
-	PostgresDSN  string
-	ValkeyAddr   string
-	LogLevel     string
-	SecretsPath  string
+	Port        string
+	PostgresDSN string
+	ValkeyAddr  string
+	LogLevel    string
+
+	// SecretsPath is a placeholder for the Phase 2 OpenBao/secrets integration.
+	// It is accepted by the config loader but no code path reads secrets from it.
+	// See: Known Issues in docs/phase-0/known-issues.md
+	SecretsPath string
 }
 
 // Load reads configuration from environment variables.
@@ -20,7 +24,6 @@ func Load() (*Config, error) {
 		"POSTGRES_DSN",
 		"VALKEY_ADDR",
 		"LOG_LEVEL",
-		"SECRETS_PATH",
 	}
 
 	for _, v := range requiredVars {
