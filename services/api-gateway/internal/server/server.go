@@ -2,11 +2,11 @@ package server
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"ukyc/services/api-gateway/generated"
 	"ukyc/services/api-gateway/internal/config"
 )
 
@@ -24,8 +24,6 @@ type Server struct {
 
 // NewServer creates a new HTTP server.
 func NewServer(cfg *config.Config, logger *slog.Logger, pg HealthPinger, valkey HealthPinger) *Server {
-	mux := http.NewServeMux()
-
 	s := &Server{
 		logger: logger,
 		cfg:    cfg,
@@ -33,11 +31,12 @@ func NewServer(cfg *config.Config, logger *slog.Logger, pg HealthPinger, valkey 
 		valkey: valkey,
 	}
 
-	mux.HandleFunc("/healthz", s.handleHealthz)
+	strictHandler := generated.NewStrictHandler(s, nil)
+	handler := generated.Handler(strictHandler)
 
 	s.httpServer = &http.Server{
 		Addr:         ":" + cfg.Port,
-		Handler:      mux,
+		Handler:      handler,
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
 	}
@@ -55,8 +54,8 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return s.httpServer.Shutdown(ctx)
 }
 
-func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+func (s *Server) GetHealthz(ctx context.Context, request generated.GetHealthzRequestObject) (generated.GetHealthzResponseObject, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	pgStatus := "ok"
@@ -83,18 +82,16 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		valkeyStatus = "unconfigured"
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(overallStatus)
-
-	response := map[string]string{
-		"status":   "ok",
-		"postgres": pgStatus,
-		"valkey":   valkeyStatus,
+	resp := generated.HealthResponse{
+		Status:   "ok",
+		Postgres: pgStatus,
+		Valkey:   valkeyStatus,
 	}
 
 	if overallStatus != http.StatusOK {
-		response["status"] = "error"
+		resp.Status = "error"
+		return generated.GetHealthz503JSONResponse(resp), nil
 	}
 
-	json.NewEncoder(w).Encode(response)
+	return generated.GetHealthz200JSONResponse(resp), nil
 }
