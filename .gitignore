@@ -1,0 +1,35 @@
+# macOS
+.DS_Store
+
+# Secrets / env — never commit real values
+.env
+*.env.local
+!.env.example
+
+# Go
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+vendor/
+
+# Python (Phase 3+ ML)
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Node (tooling, if any)
+node_modules/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Logs
+*.log
+
+# NOTE: do NOT ignore /generated/ — per the architecture doc, codegen output is
+# committed and never hand-edited, so it needs to be tracked.
