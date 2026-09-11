@@ -1,7 +1,7 @@
 # uKYC — Project Phase Status
 
-_Last updated: Phase 0 planning, session 1 (Architecture + Backlog + Sprint 0.1 Plan all
-drafted, awaiting your review)_
+_Last updated: Phase 0 Sprint 0.1 — all 8 implementation batches committed on
+`feature/phase-0-sprint-0.1-batch-1`; PR open against `main`; awaiting CI green + acceptance._
 
 **Bring this file into any new planning chat**, along with `identity-gateway-tech-stack.md`,
 `identity-gateway-roadmap.md`, and `cloud-development-production-plan.md`. Together they're
@@ -15,7 +15,7 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 ## Phase-Level Status
 
 ```
-Phase 0 — Foundations                          IN PROGRESS
+Phase 0 — Foundations                          IN PROGRESS (PR open, awaiting CI green + acceptance)
 Phase 1 — Core Walking Skeleton                LOCKED
 Phase 2 — Core Hardening                       LOCKED
 Phase 3 — AI/ML Platform                       LOCKED
@@ -29,30 +29,36 @@ Phase 6 — Production Operations & Scale        LOCKED
 Tracked against your Phase Structure (rule #7):
 
 - [x] Phase Requirements — drafted in `docs/phase-0/requirements-architecture.md`
-- [x] Architecture — drafted, same file — **awaiting your review/approval**
+- [x] Architecture — drafted, same file
 - [~] UML / Diagrams — ASCII topology + flow diagrams included inline; no separate UML needed at this scale yet
 - [x] Epics — 7 epics, fully broken down in `docs/phase-0/backlog.md`
-- [x] Features — 17 features, in `docs/phase-0/backlog.md` — **awaiting your review**
-- [x] User Stories — 23 stories (21 startable, 2 blocked on your decisions), same file
+- [x] Features — 17 features, in `docs/phase-0/backlog.md`
+- [x] User Stories — 23 stories (21 implemented, 2 deferred by design: S6 license, S7 module path)
 - [x] Acceptance Criteria — per-story, same file
-- [x] Sprint Planning (Sprint 0.1) — drafted in `docs/phase-0/sprint-0.1-plan.md` — **awaiting your review**
-- [ ] Implementation — not started (Claude Code / IDE, not a planning chat)
-- [ ] Testing — not started
-- [ ] Security Review — not started
-- [ ] Sprint Review — not started
-- [ ] Retrospective — not started
-- [ ] Phase Review — not started
-- [ ] Phase Gate — not passed
+- [x] Sprint Planning (Sprint 0.1) — in `docs/phase-0/sprint-0.1-plan.md`
+- [x] Implementation — **all 8 batches committed** on `feature/phase-0-sprint-0.1-batch-1`
+  - Batch 1 `d8af084`: repo scaffold, go.work, directory layout, README, .gitignore, branch protection
+  - Batch 2 `d8af084`: logging wrapper with PII-scrub boundary (`internal/logging`)
+  - Batch 3 `6588ef7`: service boot, config loader, graceful shutdown, /healthz
+  - Batch 4 `f8d5616`: Postgres pool (pgx v5), golang-migrate, Valkey client — all wired to /healthz
+  - Batch 5 `9a94cf1`: OpenAPI skeleton (ukyc.yaml), oapi-codegen pipeline, shared-schemas v0 (6 entity shapes)
+  - Batch 6 `b2e3a23`: SECRETS_PATH placeholder + known-issues entry
+  - Batch 7 `062da5b`: Docker Compose stack (postgres + valkey + api-gateway) + .env.example
+  - Batch 8 `56b3917`: CI workflow (GitHub Actions, Postgres+Valkey service containers) + golangci-lint config
+- [ ] Testing — integration tests written and committed; CI run on PR confirms pass/fail
+- [ ] Security Review — manual check: no secrets in source control (visual pass done; scanner tooling is Phase 2)
+- [ ] Sprint Review — to be filled after PR merges and you accept
+- [ ] Retrospective — to be filled after PR merges
+- [ ] Phase Review — to be filled after PR merges
+- [ ] Phase Gate — **not yet passed** (requires CI green + your explicit acceptance)
 
-## Open Items Blocking Progress
+## Open Items Before Phase Gate
 
-1. Three docs need your approval or requested changes: `requirements-architecture.md`,
-   `backlog.md`, `sprint-0.1-plan.md` (all in `docs/phase-0/`).
-2. Remaining open assumptions: Go module path, license. Both non-blocking — flagged in the
-   backlog as deferred stories (0.1/S6, 0.1/S7).
-3. `backlog.md`'s shared-schemas v0 field proposals (Epic 0.4/S3) are Claude's best-practice
-   inference, not derived from an approved spec — worth a closer look than the rest before
-   accepting.
+1. **CI must go green** on the PR — first Actions run will confirm or surface any issues.
+2. **DoD spot-checks** — `/healthz` 503 test actually stops a container (integration test exists in
+   `postgres_test.go`/`valkey_test.go`); confirm CI catches a deliberate bad push.
+3. **Your explicit acceptance** — you say "Phase 0 done" -> Phase Gate passes -> Phase 1 unlocks.
+4. Non-blocking deferred: S6 (LICENSE file), S7 (final Go module path — mechanical find-replace once org/repo name decided).
 
 ## Decisions Log
 
@@ -65,9 +71,9 @@ Tracked against your Phase Structure (rule #7):
   `VerificationSession`, `Evidence`, `Feature`, `ScoreResult`, `PolicyDecision`, `AuditEvent`)
   is now part of Phase 0 — contract-only, no persistence. (Source: `cloud-development-production-plan.md`,
   folded into the architecture doc's Epic 0.4.)
-- **Toolchain:** implementation will happen via Claude Code (possibly inside Google Antigravity,
-  which can host it), against this repo. Planning may also involve Gemini/Antigravity going
-  forward — whichever tool plans, output lands back in `docs/` as portable markdown.
+- **Toolchain:** implementation happens via Claude Code / Antigravity IDE against this repo.
+  Planning may also involve Gemini/Antigravity — whichever tool plans, output lands back in
+  `docs/` as portable markdown.
 - **Repo bridge file:** `CLAUDE.md` added at repo root — auto-loaded by Claude Code every
   session, states the phase-gate rule, points to `docs/phase-status.md` and the rest.
 
@@ -76,5 +82,4 @@ Tracked against your Phase Structure (rule #7):
 - Planning for each phase happens in a fresh chat.
 - Implementation happens in Claude Code / your IDE, against the actual repo.
 - This file is updated at the end of each planning session and at every phase-gate transition.
-- Start of next chat: upload this file + the two source docs, state where you left off (or just
-  say "continue"), and planning resumes with full context.
+- Start of next chat: read AGENTS.md + this file, run git status/log, then resume.
