@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: ukyc
+          POSTGRES_PASSWORD: ukyc_dev
+          POSTGRES_DB: ukyc
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ukyc"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+
+      valkey:
+        image: valkey/valkey:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+
+    env:
+      PORT: "8080"
+      POSTGRES_DSN: "postgres://ukyc:ukyc_dev@localhost:5432/ukyc?sslmode=disable"
+      VALKEY_ADDR: "localhost:6379"
+      LOG_LEVEL: "info"
+      SECRETS_PATH: "/tmp/secrets"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Go vet
+        working-directory: services/api-gateway
+        run: go vet ./...
+
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: latest
+          working-directory: services/api-gateway
+
+      - name: Run tests
+        working-directory: services/api-gateway
+        run: go test -race -count=1 ./...
+
+      - name: Docker build sanity check
+        run: docker build -f services/api-gateway/Dockerfile -t ukyc-api-gateway:ci .
