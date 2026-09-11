@@ -9,6 +9,6 @@ linters:
     - ineffassign
     - gosimple
 
-issues:
-  exclude-dirs:
-    - generated
+  exclusions:
+    paths:
+      - generated
