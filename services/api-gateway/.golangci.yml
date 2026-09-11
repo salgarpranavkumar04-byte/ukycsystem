@@ -7,7 +7,6 @@ linters:
     - errcheck
     - unused
     - ineffassign
-    - gosimple
 
   exclusions:
     paths:
