@@ -1,0 +1,13 @@
+version: "2"
+
+linters:
+  enable:
+    - govet
+    - staticcheck
+    - errcheck
+    - unused
+    - ineffassign
+
+  exclusions:
+    paths:
+      - generated

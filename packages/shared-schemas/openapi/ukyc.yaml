@@ -1,0 +1,152 @@
+openapi: 3.1.0
+info:
+  title: uKYC API Gateway
+  version: 1.0.0
+paths:
+  /healthz:
+    get:
+      summary: Health check endpoint
+      operationId: GetHealthz
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '503':
+          description: Service Unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+components:
+  schemas:
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+        postgres:
+          type: string
+        valkey:
+          type: string
+      required:
+        - status
+        - postgres
+        - valkey
+    # Phase-0 contract-only placeholders for Phase 1
+    VerificationSession:
+      description: Phase-0 contract-only placeholder for Phase 1
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [CREATED, DOCUMENT_PENDING, DOCUMENT_VERIFIED, LIVENESS_PENDING, LIVENESS_VERIFIED, IDENTITY_PENDING, IDENTITY_VERIFIED, SCORING, DECISION_MADE]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+      required: [id, tenant_id, status, created_at, updated_at]
+    Evidence:
+      description: Phase-0 contract-only placeholder for Phase 1
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [DOCUMENT, LIVENESS, IDENTITY]
+        source:
+          type: string
+        captured_at:
+          type: string
+          format: date-time
+      required: [id, session_id, type, source, captured_at]
+    Feature:
+      description: Phase-0 contract-only placeholder for Phase 1
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        value:
+          type: number
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+      required: [id, session_id, name, value, confidence]
+    ScoreResult:
+      description: Phase-0 contract-only placeholder for Phase 1
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+        base_score:
+          type: number
+        adjustment:
+          type: number
+        final_score:
+          type: number
+          minimum: 0
+          maximum: 1000
+        tier:
+          type: string
+      required: [id, session_id, base_score, adjustment, final_score, tier]
+    PolicyDecision:
+      description: Phase-0 contract-only placeholder for Phase 1
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+        outcome:
+          type: string
+          enum: [VERIFIED, MANUAL_REVIEW, REJECTED]
+        reason:
+          type: string
+      required: [id, session_id, outcome]
+    AuditEvent:
+      description: Phase-0 contract-only placeholder for Phase 1
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        session_id:
+          type: string
+          format: uuid
+          nullable: true
+        event_type:
+          type: string
+        payload_hash:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+      required: [id, event_type, payload_hash, created_at]
