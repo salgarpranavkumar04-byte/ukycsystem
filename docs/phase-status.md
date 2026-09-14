@@ -54,7 +54,13 @@ Tracked against your Phase Structure (rule #7):
 
 ## Open Items Before Phase Gate
 
-1. **CI must go green** on the PR — first Actions run will confirm or surface any issues.
+1. **CI must go green** on the PR. Fixes so far:
+   - golangci-lint v2 config schema (`fe2ad43`, `d85fa3a`)
+   - 9 `errcheck` findings (unchecked `Close`/`Remove`/`Kill`/`Setenv`) fixed; tests now use `t.Setenv`
+   - `main_test.go` no longer hardcodes `/usr/local/go/bin/go` (breaks on Actions runners)
+   - Go version aligned to `go.mod` (1.25.x): CI uses `go-version-file`, Dockerfile uses `golang:1.25-alpine`
+   Locally verified: `golangci-lint run` 0 issues, `go vet` clean, `go test -race` passes. Docker build not
+   verified locally (no Docker on this machine) — CI confirms.
 2. **DoD spot-checks** — `/healthz` 503 test actually stops a container (integration test exists in
    `postgres_test.go`/`valkey_test.go`); confirm CI catches a deliberate bad push.
 3. **Your explicit acceptance** — you say "Phase 0 done" -> Phase Gate passes -> Phase 1 unlocks.

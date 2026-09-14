@@ -13,11 +13,12 @@ import (
 
 func TestGracefulShutdown(t *testing.T) {
 	// Build the binary for testing
-	buildCmd := exec.Command("/usr/local/go/bin/go", "build", "-o", "test-api-gateway", "main.go")
-	if err := buildCmd.Run(); err != nil {
-		t.Fatalf("Failed to build binary: %v", err)
+	// "go" resolves via PATH; `go test` puts its own GOROOT/bin first.
+	buildCmd := exec.Command("go", "build", "-o", "test-api-gateway", "main.go")
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("Failed to build binary: %v\n%s", err, out)
 	}
-	defer os.Remove("test-api-gateway")
+	defer func() { _ = os.Remove("test-api-gateway") }()
 
 	// Run the built binary
 	cmd := exec.Command("./test-api-gateway")
@@ -43,7 +44,7 @@ func TestGracefulShutdown(t *testing.T) {
 	for time.Now().Before(deadline) {
 		resp, err := http.Get("http://localhost:8081/healthz")
 		if err == nil {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusServiceUnavailable {
 				up = true
 				break
@@ -53,7 +54,7 @@ func TestGracefulShutdown(t *testing.T) {
 	}
 
 	if !up {
-		cmd.Process.Kill()
+		_ = cmd.Process.Kill()
 		t.Fatalf("Server did not start in time. Logs: %s", stdout.String())
 	}
 
@@ -79,7 +80,7 @@ func TestGracefulShutdown(t *testing.T) {
 			fmt.Printf("Process exited. Error (if any): %v\n", err)
 		}
 	case <-time.After(3 * time.Second):
-		cmd.Process.Kill()
+		_ = cmd.Process.Kill()
 		t.Fatalf("Server did not shut down gracefully in time. Logs: %s", stdout.String())
 	}
 

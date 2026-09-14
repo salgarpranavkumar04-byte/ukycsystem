@@ -6,11 +6,11 @@ import (
 )
 
 func TestLoad_HappyPath(t *testing.T) {
-	os.Setenv("PORT", "8080")
-	os.Setenv("POSTGRES_DSN", "postgres://user:pass@localhost:5432/db")
-	os.Setenv("VALKEY_ADDR", "localhost:6379")
-	os.Setenv("LOG_LEVEL", "info")
-	os.Setenv("SECRETS_PATH", "/tmp/secrets")
+	t.Setenv("PORT", "8080")
+	t.Setenv("POSTGRES_DSN", "postgres://user:pass@localhost:5432/db")
+	t.Setenv("VALKEY_ADDR", "localhost:6379")
+	t.Setenv("LOG_LEVEL", "info")
+	t.Setenv("SECRETS_PATH", "/tmp/secrets")
 	defer os.Clearenv()
 
 	cfg, err := Load()
@@ -29,10 +29,10 @@ func TestLoad_HappyPath(t *testing.T) {
 
 func TestLoad_SecretsPathOptional(t *testing.T) {
 	os.Clearenv()
-	os.Setenv("PORT", "8080")
-	os.Setenv("POSTGRES_DSN", "postgres://user:pass@localhost:5432/db")
-	os.Setenv("VALKEY_ADDR", "localhost:6379")
-	os.Setenv("LOG_LEVEL", "info")
+	t.Setenv("PORT", "8080")
+	t.Setenv("POSTGRES_DSN", "postgres://user:pass@localhost:5432/db")
+	t.Setenv("VALKEY_ADDR", "localhost:6379")
+	t.Setenv("LOG_LEVEL", "info")
 	// SECRETS_PATH intentionally not set
 	defer os.Clearenv()
 
@@ -60,7 +60,7 @@ func TestLoad_MissingVars(t *testing.T) {
 			// Set all except missingVar
 			for _, v := range requiredVars {
 				if v != missingVar {
-					os.Setenv(v, "dummy")
+					t.Setenv(v, "dummy")
 				}
 			}
 

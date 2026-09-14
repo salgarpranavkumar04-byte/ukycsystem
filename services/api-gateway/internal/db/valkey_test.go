@@ -21,7 +21,7 @@ func TestValkeyClient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create valkey client: %v", err)
 	}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 
 	if err := client.Ping(ctx); err != nil {
 		t.Fatalf("Failed to ping valkey: %v", err)

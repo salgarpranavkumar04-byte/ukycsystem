@@ -47,7 +47,11 @@ func main() {
 		logger.Error("failed to initialize valkey client", "error", err)
 		// We log and continue so /healthz can report 503 instead of crashing on boot
 	} else {
-		defer v.Close()
+		defer func() {
+			if err := v.Close(); err != nil {
+				logger.Error("failed to close valkey client", "error", err)
+			}
+		}()
 		valkeyClient = v
 		logger.Info("valkey client initialized")
 	}
