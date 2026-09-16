@@ -25,8 +25,9 @@ primitives with golden-vector coverage. No KYC domain logic yet.
 - [x] ADR-001 accepted; roadmap and tech stack amended
 - [x] `backlog-1a.md` written
 - [x] `golangci-lint` available locally
-- [ ] Docker Desktop installed locally — **strongly recommended before Batch 2**; without it, every
-      integration test runs only in CI and the feedback loop lengthens materially
+- [x] Integration tests run locally. Resolved without Docker: PostgreSQL 18 and Redis are Homebrew
+      services on the dev machine, and `scripts/db-bootstrap.sql` creates the four roles. Docker
+      Compose remains the CI-equivalent option.
 
 ## Sprint Backlog (execution order)
 
@@ -85,7 +86,7 @@ transfer, delivery, reliance links, liveness adapter.
 
 | Risk | Mitigation |
 |---|---|
-| R-03 no Docker locally: integration tests only run in CI | Install Docker before Batch 3; until then, keep unit-testable seams wide and accept slower feedback |
+| ~~R-03 no Docker locally~~ | Closed 2026-09-16: native Homebrew PostgreSQL 18 and Redis give a local integration loop |
 | R-09 crypto implementation defects | Golden vectors before use; negative suites; external review before Phase 2 |
 | R-11 kernel concurrency defects | Property tests over random command sequences; documented lock ordering; deadlock soak test |
 | R-01 scope overrun | Batch boundaries are review points; anything domain-shaped is pushed to Sprint 1.2 |
