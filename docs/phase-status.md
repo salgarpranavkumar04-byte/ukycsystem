@@ -113,8 +113,9 @@ Epics per `docs/phase-1/16-phase-boundaries-and-roadmap.md` §44.
       corrections, codegen freshness gate, depguard rules, PII lint, PostgreSQL 18 / Valkey 9.
       S7 resolved without Docker: integration tests run against native Homebrew PostgreSQL 18 and
       Redis. Docker Compose remains the CI-equivalent option.
-- [~] P1.1 Kernel — typed domain identifiers done (`42ede59`). Next: FSM engine, audit chain,
-      outbox, idempotency, auth, error model.
+- [~] P1.1 Kernel — typed domain identifiers (`42ede59`) and the database foundation done:
+      four-role separation, append-only enforcement, tenancy tables, embedded migrations and a
+      migration command. Next: FSM engine, domain events + audit chain, outbox, idempotency, auth.
 - [ ] P1.2 Crypto library (strict JCS, Ed25519, AES-256-GCM envelope, KeyProvider, commitments)
 - [ ] P1.3 Verification and stand-ins
 - [ ] P1.4 Gates, scoring stub, policy

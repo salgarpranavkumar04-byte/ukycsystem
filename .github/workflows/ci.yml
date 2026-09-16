@@ -37,10 +37,14 @@ jobs:
 
     env:
       PORT: "8080"
-      POSTGRES_DSN: "postgres://ukyc:ukyc_dev@localhost:5432/ukyc?sslmode=disable"
+      # The service connects as the runtime role, the migration command as the
+      # schema owner. Both roles are created by the bootstrap step below.
+      POSTGRES_DSN: "postgres://ukyc_app:ukyc_dev@localhost:5432/ukyc?sslmode=disable"
+      APP_DSN: "postgres://ukyc_app:ukyc_dev@localhost:5432/ukyc?sslmode=disable"
+      MIGRATE_DSN: "postgres://ukyc_migrator:ukyc_dev@localhost:5432/ukyc?sslmode=disable"
       VALKEY_ADDR: "localhost:6379"
       LOG_LEVEL: "info"
-      SECRETS_PATH: "/tmp/secrets"
+      SECRETS_PATH: "/tmp/ukyc-secrets"
 
     steps:
       - uses: actions/checkout@v4
@@ -81,6 +85,15 @@ jobs:
         with:
           version: latest
           working-directory: services/api-gateway
+
+      - name: Bootstrap database roles
+        env:
+          PGPASSWORD: ukyc_dev
+        run: psql -h localhost -U ukyc -d ukyc -v ON_ERROR_STOP=1 -f scripts/db-bootstrap.sql
+
+      - name: Apply migrations
+        working-directory: services/api-gateway
+        run: go run ./cmd/migrate up
 
       - name: Run tests
         working-directory: services/api-gateway

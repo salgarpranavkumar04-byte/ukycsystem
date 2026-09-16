@@ -40,8 +40,27 @@ brew services start postgresql@18
 brew services start redis
 
 # One-time database setup for option B
-psql -d postgres -c "CREATE ROLE ukyc LOGIN PASSWORD 'ukyc_dev' CREATEDB"
-createdb -O ukyc ukyc
+createdb ukyc
+psql -d postgres -f scripts/db-bootstrap.sql    # creates the four uKYC roles
+```
+
+Compose runs the bootstrap automatically on first start. Either way you end up
+with four roles: `ukyc_migrator` owns the schema, `ukyc_app` is the service's
+runtime identity (no DDL, no deletes), and `ukyc_verifier` / `ukyc_audit_reader`
+are read-only roles used from Phase 1B.
+
+### Migrations
+
+The service never migrates on start-up, because a process that can change the
+schema on every restart can change it unintentionally. Migrations are a separate
+command that connects as the schema owner:
+
+```bash
+cd services/api-gateway
+go run ./cmd/migrate up        # apply pending migrations
+go run ./cmd/migrate version   # current version, and whether it is dirty
+go run ./cmd/migrate steps -n -1
+go run ./cmd/migrate down      # roll everything back; destroys data
 ```
 
 ### Running the service and tests
