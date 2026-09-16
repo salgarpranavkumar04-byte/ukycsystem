@@ -6,17 +6,20 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"ukyc/services/api-gateway/internal/domain/institution"
 	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/audit"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
+	"ukyc/services/api-gateway/internal/kernel/outbox"
 )
 
 // These tests run against a real PostgreSQL. The applier's whole subject matter
@@ -810,5 +813,264 @@ func TestStaleVersionIsRejectedAsARetryableConflict(t *testing.T) {
 	}
 	if _, v := f.state(t); v != 3 {
 		t.Fatalf("version is %d, want 3: the overtaken write was not discarded", v)
+	}
+}
+
+// --------------------------------------------------------------- outbox
+
+func TestTransitionQueuesItsOutboxMessageInTheSameTransaction(t *testing.T) {
+	f := newFixture(t)
+	withOutbox, err := applier.New(f.pool, keys(t), applier.WithOutbox(outbox.Enqueuer{}))
+	if err != nil {
+		t.Fatalf("applier.New: %v", err)
+	}
+
+	res, err := applier.Create(context.Background(), withOutbox, applier.Creation[institution.State]{
+		Machine:  institution.Machine,
+		Table:    "institutions",
+		IDColumn: "institution_id",
+		ID:       f.instID,
+		TenantID: f.tenantID,
+		Command:  f.command(institution.TriggerRegister),
+		Insert: func(ctx context.Context, tx pgx.Tx, state institution.State) error {
+			_, err := tx.Exec(ctx,
+				`INSERT INTO institutions (institution_id, tenant_id, legal_entity_ref, display_name, state, environment)
+				 VALUES ($1,$2,$3,$4,$5,'dev')`,
+				f.instID, f.tenantID, "LEI-"+f.instID.String(), "Test Bank", string(state))
+			return err
+		},
+		ExtraTopics: []string{"trust.governance"},
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+
+	var topics []string
+	rows, err := f.pool.Query(context.Background(),
+		`SELECT topic FROM outbox WHERE event_id = $1 ORDER BY topic`, res.EventID)
+	if err != nil {
+		t.Fatalf("read outbox: %v", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var topic string
+		if err := rows.Scan(&topic); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		topics = append(topics, topic)
+	}
+
+	// The aggregate's own topic is not something a caller has to remember to
+	// ask for: a committed state change its consumers never hear about is what
+	// the outbox exists to prevent.
+	want := []string{"institution", "trust.governance"}
+	if len(topics) != len(want) {
+		t.Fatalf("queued topics %v, want %v", topics, want)
+	}
+	for i := range want {
+		if topics[i] != want[i] {
+			t.Fatalf("queued topics %v, want %v", topics, want)
+		}
+	}
+}
+
+func TestARolledBackTransitionQueuesNothing(t *testing.T) {
+	f := newFixture(t)
+	f.create(t)
+
+	boom := errors.New("injected fault")
+	faulty, err := applier.New(f.pool, keys(t), applier.WithOutbox(outbox.Enqueuer{}))
+	if err != nil {
+		t.Fatalf("applier.New: %v", err)
+	}
+	faulty = faulty.WithHooks(applier.Hooks{
+		AfterEvent: func(context.Context) error { return boom },
+	})
+
+	if _, err := applier.Apply(context.Background(), faulty, f.change(institution.TriggerSubmitProof)); !errors.Is(err, boom) {
+		t.Fatalf("got %v, want the injected fault", err)
+	}
+
+	var queued int
+	if err := f.pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM outbox WHERE tenant_id = $1`, f.tenantID).Scan(&queued); err != nil {
+		t.Fatalf("count outbox rows: %v", err)
+	}
+	if queued != 0 {
+		t.Fatalf("%d messages queued for a transition that rolled back, want 0", queued)
+	}
+}
+
+func TestAppliersWithoutAnOutboxQueueNothing(t *testing.T) {
+	f := newFixture(t)
+	f.create(t)
+
+	var queued int
+	if err := f.pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM outbox WHERE tenant_id = $1`, f.tenantID).Scan(&queued); err != nil {
+		t.Fatalf("count outbox rows: %v", err)
+	}
+	if queued != 0 {
+		t.Fatalf("%d messages queued with no outbox configured, want 0", queued)
+	}
+}
+
+// --------------------------------------------------------------- lock order
+
+func TestRefsSortIntoTheCanonicalLockOrder(t *testing.T) {
+	tenantA := uuid.MustParse("00000000-0000-7000-8000-00000000000a")
+	tenantB := uuid.MustParse("00000000-0000-7000-8000-00000000000b")
+	id1 := uuid.MustParse("00000000-0000-7000-8000-000000000001")
+	id2 := uuid.MustParse("00000000-0000-7000-8000-000000000002")
+
+	refs := []applier.Ref{
+		{TenantID: tenantB, AggregateType: "institution", ID: id1},
+		{TenantID: tenantA, AggregateType: "session", ID: id1},
+		{TenantID: tenantA, AggregateType: "institution", ID: id2},
+		{TenantID: tenantA, AggregateType: "institution", ID: id1},
+	}
+	applier.SortRefs(refs)
+
+	want := []applier.Ref{
+		{TenantID: tenantA, AggregateType: "institution", ID: id1},
+		{TenantID: tenantA, AggregateType: "institution", ID: id2},
+		{TenantID: tenantA, AggregateType: "session", ID: id1},
+		{TenantID: tenantB, AggregateType: "institution", ID: id1},
+	}
+	for i := range want {
+		if refs[i] != want[i] {
+			t.Fatalf("position %d is %+v, want %+v", i, refs[i], want[i])
+		}
+	}
+
+	// Sorting must be a total order: the same input in any arrangement gives
+	// the same result, or two transactions could still disagree.
+	shuffled := []applier.Ref{want[3], want[1], want[0], want[2]}
+	applier.SortRefs(shuffled)
+	for i := range want {
+		if shuffled[i] != want[i] {
+			t.Fatalf("a differently ordered input sorted differently at %d", i)
+		}
+	}
+
+	tenants := applier.TenantsInLockOrder(refs)
+	if len(tenants) != 2 || tenants[0] != tenantA || tenants[1] != tenantB {
+		t.Fatalf("chain heads lock in %v, want ascending tenant order", tenants)
+	}
+}
+
+func TestSustainedCrossTenantLoadDoesNotDeadlock(t *testing.T) {
+	// The lock order — aggregate rows, then the tenant's audit chain head — is
+	// only worth stating if it holds under load. A cycle would show up here as
+	// SQLSTATE 40P01.
+	if testing.Short() {
+		t.Skip("skipping deadlock soak in -short mode")
+	}
+
+	// institutions.tenant_id is unique, so one institution per tenant. The
+	// contention this test needs comes from many workers hitting the same small
+	// set of (institution row, chain head) pairs at once.
+	const (
+		tenants    = 6
+		workers    = 8
+		iterations = 150
+	)
+
+	p := pool(t)
+	app, err := applier.New(p, keys(t), applier.WithOutbox(outbox.Enqueuer{}))
+	if err != nil {
+		t.Fatalf("applier.New: %v", err)
+	}
+
+	type target struct {
+		tenantID uuid.UUID
+		instID   uuid.UUID
+	}
+	var targets []target
+
+	ctx := context.Background()
+	for range tenants {
+		tenantID := uuid.Must(uuid.NewV7())
+		if _, err := p.Exec(ctx,
+			`INSERT INTO tenants (tenant_id, kind, status, display_name) VALUES ($1,'INSTITUTION','ACTIVE',$2)`,
+			tenantID, "soak "+tenantID.String()[:8]); err != nil {
+			t.Fatalf("insert tenant: %v", err)
+		}
+
+		targets = append(targets, target{tenantID: tenantID, instID: uuid.Must(uuid.NewV7())})
+	}
+
+	// Drive each institution to ACTIVE so suspend/reinstate can cycle.
+	for _, tg := range targets {
+		f := &fixture{pool: p, app: app, tenantID: tg.tenantID, instID: tg.instID}
+		f.create(t)
+		f.advance(t, institution.TriggerSubmitProof)
+		f.advance(t, institution.TriggerApprove)
+	}
+
+	var (
+		wg        sync.WaitGroup
+		mu        sync.Mutex
+		deadlocks []error
+		applied   atomic.Int64
+	)
+	for w := range workers {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for i := range iterations {
+				tg := targets[(worker+i)%len(targets)]
+				trigger := institution.TriggerSuspend
+				if i%2 == 1 {
+					trigger = institution.TriggerReinstate
+				}
+
+				c := applier.Change[institution.State]{
+					Machine:  institution.Machine,
+					Table:    "institutions",
+					IDColumn: "institution_id",
+					ID:       tg.instID,
+					TenantID: tg.tenantID,
+					Command: applier.Command{
+						Trigger:   trigger,
+						Actor:     applier.Actor{Kind: fsm.ActorGovernance, ID: "prin_soak"},
+						CommandID: uuid.NewString(),
+					},
+				}
+
+				_, err := applier.Apply(ctx, app, c)
+				if err == nil {
+					applied.Add(1)
+					continue
+				}
+				// Conflicts and illegal transitions are the expected outcome of
+				// racing; a deadlock is not.
+				var pgErr *pgconn.PgError
+				if errors.As(err, &pgErr) && pgErr.Code == "40P01" {
+					mu.Lock()
+					deadlocks = append(deadlocks, err)
+					mu.Unlock()
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+
+	if len(deadlocks) > 0 {
+		t.Fatalf("%d deadlocks under sustained cross-tenant load; first: %v", len(deadlocks), deadlocks[0])
+	}
+	// A soak that deadlocks nothing because it committed nothing proves nothing.
+	if got := applied.Load(); got < int64(workers*iterations/10) {
+		t.Fatalf("only %d of %d attempts committed; the soak was not exercising the write path",
+			got, workers*iterations)
+	}
+	t.Logf("%d of %d attempts committed under contention", applied.Load(), workers*iterations)
+
+	// Every tenant's chain must still verify after all that contention.
+	for _, tg := range targets {
+		f := &fixture{pool: p, app: app, tenantID: tg.tenantID, instID: tg.instID}
+		if err := audit.VerifyChain(audit.Genesis(), f.chain(t)); err != nil {
+			t.Fatalf("tenant %s chain does not verify after the soak: %v", tg.tenantID, err)
+		}
 	}
 }

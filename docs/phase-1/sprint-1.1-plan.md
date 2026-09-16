@@ -40,7 +40,7 @@ Batched by dependency. Each batch ends green: `go build`, `go vet`, `go test`, `
 | 3 | P1.1 / S1, S14 | Typed identifiers; migration tooling for Phase 1A; DB roles and append-only trigger helpers |
 | 4 | P1.1 / S2, S3, S6 | FSM engine: static tables with start-up validation, structured rejection of illegal transitions, actor gating, generated `CHECK` constraints and a schema parity test. First real machine (Institution, §30.1) ✅ |
 | 5 | P1.1 / S4, S5, S7, S8 | The applier: optimistic concurrency, command idempotency, domain events and the per-tenant hash-chained audit record, all in one transaction ✅ |
-| 6 | P1.1 / S9–S10 | Transactional outbox, leased workers, backoff, dead-letter, documented lock ordering |
+| 6 | P1.1 / S9–S10 | Transactional outbox, leased workers, backoff, dead-letter, documented lock ordering ✅ |
 | 7 | P1.1 / S11–S13 | Idempotency-Key store, tenant API-key auth with roles, deny-by-default authorization, shared error model wired through the HTTP layer |
 | 8 | P1.2 / S1–S2 | Strict JSON + JCS with RFC 8785 vectors; Ed25519 with RFC 8032 vectors; domain-separated signing object |
 | 9 | P1.2 / S3–S7 | AES-256-GCM envelope with split AAD, STREAM chunking, `KeyProvider` + local keyring, rotation/rewrap, purpose-of-use authorisation and audit |
@@ -64,6 +64,21 @@ both deliberate:
 
 `audit_records.model_versions` was added to migration 000004 while writing this batch; §32.2 lists it
 and the first draft of the table omitted it.
+
+**Practical note on Batch 6.** Three things the design left open, decided here:
+
+- **Ordering.** The claim query picks the oldest rows, but `RETURNING` has no defined order, so the
+  worker sorts each batch. A single worker is therefore strict FIFO within a topic; across workers
+  there is no ordering guarantee and handlers must not assume one.
+- **Attempts are counted at claim, not at failure.** A worker that dies mid-handler still burns an
+  attempt, so a message that reliably kills its handler reaches the dead-letter table instead of
+  being retried forever.
+- **Topic routing.** A worker claims only the topics it handles, so an unrouted message waits for the
+  worker that owns it rather than being claimed and burned by one that cannot handle it.
+
+Every applied transition publishes on its aggregate's own topic without the caller asking. A
+committed state change whose consumers never hear about it is the failure the outbox exists to
+prevent, so it is not left to a caller to remember.
 
 **Practical note on Batches 4 and 5.** Optimistic concurrency (S4) and command idempotency (S5) moved
 from batch 4 to batch 5. Both are properties of *applying* a transition, and applying one writes the

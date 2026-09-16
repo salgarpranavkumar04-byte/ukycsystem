@@ -118,9 +118,11 @@ Epics per `docs/phase-1/16-phase-boundaries-and-roadmap.md` §44.
       FSM engine with start-up validation, structured errors, actor gating, the first real machine
       (Institution §30.1) and a schema parity test that catches Go/database drift; the applier,
       which writes the state change, its domain event and its audit-chain record in one transaction
-      with optimistic concurrency and command idempotency.
-      Next: the transactional outbox and leased workers, then tenant authentication and the
-      Idempotency-Key store.
+      with optimistic concurrency and command idempotency; the transactional outbox with leased
+      workers, exponential backoff, dead-letter parking and a documented lock order proven by a
+      cross-tenant soak test.
+      Next: tenant API-key authentication, deny-by-default authorization and the Idempotency-Key
+      store.
 - [ ] P1.2 Crypto library (strict JCS, Ed25519, AES-256-GCM envelope, KeyProvider, commitments)
 - [ ] P1.3 Verification and stand-ins
 - [ ] P1.4 Gates, scoring stub, policy

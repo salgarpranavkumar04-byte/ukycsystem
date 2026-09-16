@@ -60,12 +60,31 @@ type DB interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+// Outbox queues asynchronous work in the applier's transaction.
+//
+// Declared here rather than imported so the kernel's applier does not depend on
+// the outbox package; internal/kernel/outbox provides the implementation.
+type Outbox interface {
+	Enqueue(ctx context.Context, tx pgx.Tx, tenantID, eventID uuid.UUID, topic string) error
+}
+
 // Applier binds the infrastructure a transition needs. It is safe for
 // concurrent use.
 type Applier struct {
-	db    DB
-	keys  Keys
-	hooks Hooks
+	db     DB
+	keys   Keys
+	outbox Outbox
+	hooks  Hooks
+}
+
+// Option configures an Applier.
+type Option func(*Applier)
+
+// WithOutbox makes every applied transition queue a message on its aggregate's
+// topic, in the same transaction as the state change. Without it no messages are
+// produced, which is the right configuration for a process that only reads.
+func WithOutbox(o Outbox) Option {
+	return func(a *Applier) { a.outbox = o }
 }
 
 // Hooks are test seams. Production leaves them nil.
@@ -78,14 +97,18 @@ type Hooks struct {
 }
 
 // New builds an Applier.
-func New(db DB, keys Keys) (*Applier, error) {
+func New(db DB, keys Keys, opts ...Option) (*Applier, error) {
 	if db == nil {
 		return nil, errors.New("applier: database is required")
 	}
 	if keys == nil {
 		return nil, errors.New("applier: keys are required")
 	}
-	return &Applier{db: db, keys: keys}, nil
+	a := &Applier{db: db, keys: keys}
+	for _, opt := range opts {
+		opt(a)
+	}
+	return a, nil
 }
 
 // WithHooks returns a copy carrying test seams.
@@ -178,6 +201,10 @@ type Change[S ~string] struct {
 	// activated_at. Keys are column names; values are bound as parameters.
 	Columns map[string]any
 
+	// ExtraTopics are queued in addition to the aggregate's own topic, for a
+	// transition other consumers also care about.
+	ExtraTopics []string
+
 	Guard   Guard[S]
 	Effects Effects[S]
 }
@@ -198,6 +225,9 @@ type Creation[S ~string] struct {
 	// Insert writes the aggregate row with the given initial state and
 	// version 1. It owns every column the applier does not know about.
 	Insert func(ctx context.Context, tx pgx.Tx, state S) error
+
+	// ExtraTopics are queued in addition to the aggregate's own topic.
+	ExtraTopics []string
 
 	Effects Effects[S]
 }
@@ -392,6 +422,10 @@ func applyTx[S ~string](ctx context.Context, a *Applier, tx pgx.Tx, c Change[S])
 		return zero, err
 	}
 
+	if err := publish(ctx, a, tx, c.TenantID, ap.EventID, c.Machine.Name(), c.ExtraTopics); err != nil {
+		return zero, err
+	}
+
 	if a.hooks.AfterEvent != nil {
 		if err := a.hooks.AfterEvent(ctx); err != nil {
 			return zero, err
@@ -451,6 +485,10 @@ func createTx[S ~string](ctx context.Context, a *Applier, tx pgx.Tx, c Creation[
 		creation:      true,
 	})
 	if err != nil {
+		return zero, err
+	}
+
+	if err := publish(ctx, a, tx, c.TenantID, ap.EventID, c.Machine.Name(), c.ExtraTopics); err != nil {
 		return zero, err
 	}
 
@@ -551,6 +589,22 @@ func writeEvent[S ~string](ctx context.Context, a *Applier, tx pgx.Tx, in eventI
 		From: in.from, To: in.to, Version: in.version,
 		EventID: eventID, OccurredAt: occurredAt,
 	}, nil
+}
+
+// publish queues the transition's messages. Every transition publishes on its
+// aggregate's own topic: a state change that reaches the database but not its
+// consumers is exactly what the outbox exists to prevent, so it is not something
+// a caller has to remember to ask for.
+func publish(ctx context.Context, a *Applier, tx pgx.Tx, tenantID, eventID uuid.UUID, aggregateType string, extra []string) error {
+	if a.outbox == nil {
+		return nil
+	}
+	for _, topic := range append([]string{aggregateType}, extra...) {
+		if err := a.outbox.Enqueue(ctx, tx, tenantID, eventID, topic); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type auditInput struct {
