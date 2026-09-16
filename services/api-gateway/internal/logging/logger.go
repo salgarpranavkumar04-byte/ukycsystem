@@ -29,7 +29,7 @@ func NewLoggerWithWriter(w io.Writer) *slog.Logger {
 			return a
 		},
 	}
-	
+
 	// Use JSON format for structured logging
 	return slog.New(slog.NewJSONHandler(w, opts))
 }

@@ -62,6 +62,16 @@ jobs:
             exit 1
           fi
 
+      - name: gofmt
+        working-directory: services/api-gateway
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "These files are not gofmt-clean:"
+            echo "$unformatted"
+            exit 1
+          fi
+
       - name: Go vet
         working-directory: services/api-gateway
         run: go vet ./...

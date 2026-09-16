@@ -33,10 +33,10 @@ func Load() (*Config, error) {
 	}
 
 	return &Config{
-		Port:         os.Getenv("PORT"),
-		PostgresDSN:  os.Getenv("POSTGRES_DSN"),
-		ValkeyAddr:   os.Getenv("VALKEY_ADDR"),
-		LogLevel:     os.Getenv("LOG_LEVEL"),
-		SecretsPath:  os.Getenv("SECRETS_PATH"),
+		Port:        os.Getenv("PORT"),
+		PostgresDSN: os.Getenv("POSTGRES_DSN"),
+		ValkeyAddr:  os.Getenv("VALKEY_ADDR"),
+		LogLevel:    os.Getenv("LOG_LEVEL"),
+		SecretsPath: os.Getenv("SECRETS_PATH"),
 	}, nil
 }
