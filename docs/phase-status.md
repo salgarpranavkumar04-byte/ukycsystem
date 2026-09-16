@@ -116,9 +116,11 @@ Epics per `docs/phase-1/16-phase-boundaries-and-roadmap.md` §44.
 - [~] P1.1 Kernel — done: typed domain identifiers (`42ede59`); database foundation (`63d7714`)
       with four-role separation, append-only enforcement, tenancy tables and a migration command;
       FSM engine with start-up validation, structured errors, actor gating, the first real machine
-      (Institution §30.1) and a schema parity test that catches Go/database drift.
-      Next: the applier (optimistic concurrency, command idempotency, domain events, audit chain),
-      then the outbox and tenant authentication.
+      (Institution §30.1) and a schema parity test that catches Go/database drift; the applier,
+      which writes the state change, its domain event and its audit-chain record in one transaction
+      with optimistic concurrency and command idempotency.
+      Next: the transactional outbox and leased workers, then tenant authentication and the
+      Idempotency-Key store.
 - [ ] P1.2 Crypto library (strict JCS, Ed25519, AES-256-GCM envelope, KeyProvider, commitments)
 - [ ] P1.3 Verification and stand-ins
 - [ ] P1.4 Gates, scoring stub, policy

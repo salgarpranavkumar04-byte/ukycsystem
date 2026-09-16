@@ -38,8 +38,11 @@ func TestGracefulShutdown(t *testing.T) {
 		t.Fatalf("Failed to start server: %v", err)
 	}
 
-	// Wait for the server to be up
-	deadline := time.Now().Add(5 * time.Second)
+	// Wait for the server to be up. The budget is generous because `go test ./...`
+	// runs packages in parallel: under that load this process competes for CPU
+	// with every other package's tests, and a deadline tuned to an idle machine
+	// turns into an intermittently red build.
+	deadline := time.Now().Add(30 * time.Second)
 	up := false
 	for time.Now().Before(deadline) {
 		resp, err := http.Get("http://localhost:8081/healthz")

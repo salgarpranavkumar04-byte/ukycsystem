@@ -39,7 +39,7 @@ Batched by dependency. Each batch ends green: `go build`, `go vet`, `go test`, `
 | 2 | P1.0 / S6–S7 | Backlog and sprint plan; local tooling parity (this batch) |
 | 3 | P1.1 / S1, S14 | Typed identifiers; migration tooling for Phase 1A; DB roles and append-only trigger helpers |
 | 4 | P1.1 / S2, S3, S6 | FSM engine: static tables with start-up validation, structured rejection of illegal transitions, actor gating, generated `CHECK` constraints and a schema parity test. First real machine (Institution, §30.1) ✅ |
-| 5 | P1.1 / S4, S5, S7, S8 | The applier: optimistic concurrency, command idempotency, domain events and the per-tenant hash-chained audit record, all in one transaction |
+| 5 | P1.1 / S4, S5, S7, S8 | The applier: optimistic concurrency, command idempotency, domain events and the per-tenant hash-chained audit record, all in one transaction ✅ |
 | 6 | P1.1 / S9–S10 | Transactional outbox, leased workers, backoff, dead-letter, documented lock ordering |
 | 7 | P1.1 / S11–S13 | Idempotency-Key store, tenant API-key auth with roles, deny-by-default authorization, shared error model wired through the HTTP layer |
 | 8 | P1.2 / S1–S2 | Strict JSON + JCS with RFC 8785 vectors; Ed25519 with RFC 8032 vectors; domain-separated signing object |
@@ -50,6 +50,20 @@ Batched by dependency. Each batch ends green: `go build`, `go vet`, `go test`, `
 **Practical note on Batch 3.** Database roles and append-only triggers are specified in P1.0 but land
 here, because roles and grants need tables to grant on. Creating them empty in P1.0 and granting later
 would split one change across two batches for no benefit.
+
+**Practical note on Batch 5.** Two deviations from [10 §30.0](10-state-machines.md#300-kernel-rules-and-legend),
+both deliberate:
+
+- The kernel rules list effects before the state write. They run *after* the domain event instead, so
+  they can reference its `event_id` — which the outbox row in batch 6 needs. Same transaction either
+  way, so the atomicity guarantee is unchanged.
+- The audit record is written last, after effects, so the tenant's chain head is locked for the
+  shortest possible part of the transaction. That also fixes the lock order: aggregate rows are always
+  taken before the chain head, and nothing holding the head goes on to wait for an aggregate row, so
+  the two cannot form a cycle.
+
+`audit_records.model_versions` was added to migration 000004 while writing this batch; §32.2 lists it
+and the first draft of the table omitted it.
 
 **Practical note on Batches 4 and 5.** Optimistic concurrency (S4) and command idempotency (S5) moved
 from batch 4 to batch 5. Both are properties of *applying* a transition, and applying one writes the
@@ -62,10 +76,10 @@ the schema constraint that mirrors it.
 - [ ] All Batch 1–11 stories complete
 - [ ] Every legal transition succeeds and every illegal one is rejected, for at least two example
       aggregates, with both suites generated from the transition tables
-- [ ] Concurrency test: N goroutines competing on one aggregate produce exactly one winner, no lost update
-- [ ] Atomicity test: a fault injected between the state write and the audit write rolls back everything
-- [ ] Audit chain verification detects a modified row and a deleted row
-- [ ] Append-only triggers reject `UPDATE`, `DELETE` and `TRUNCATE` for the runtime role
+- [x] Concurrency test: N goroutines competing on one aggregate produce exactly one winner, no lost update
+- [x] Atomicity test: a fault injected between the state write and the audit write rolls back everything
+- [x] Audit chain verification detects a modified row and a deleted row
+- [x] Append-only triggers reject `UPDATE`, `DELETE` and `TRUNCATE` for the runtime role
 - [ ] RFC 8785 and RFC 8032 vectors pass
 - [ ] Encryption negative suite passes: modified ciphertext, nonce, tag, wrong key, AAD swap across rows
       and tenants, chunk reorder and truncation
