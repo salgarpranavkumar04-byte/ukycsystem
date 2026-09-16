@@ -60,9 +60,10 @@ Tracked against your Phase Structure (rule #7):
 - **What went well:** contract-first pipeline (OpenAPI -> oapi-codegen) proved itself before real
   endpoints existed; the PII-scrub logging boundary landed before anything sensitive could be logged;
   CI caught real issues (golangci-lint v2 schema, 9 errcheck findings, hardcoded Go path).
-- **What to change for Phase 1:** install Docker locally (integration tests currently rely on CI,
-  which slows the feedback loop considerably for a phase this size); install `golangci-lint` locally
-  so lint failures surface before pushing.
+- **What to change for Phase 1:** run integration tests locally rather than only in CI. Resolved
+  2026-09-16 without Docker: PostgreSQL 18 and Redis are already installed as Homebrew services on
+  the dev machine, so the suite runs natively (see README "Local services"). `golangci-lint`
+  installed locally the same day.
 - **Carried into Phase 1 (epic P1.0):** shared-schemas v0 corrections CR1-CR8
   (`docs/phase-1/12-api-contract.md` §34.6), Compose/CI image alignment to PostgreSQL 18 / Valkey 9,
   DB role split, depguard rules, PII-lint script.
@@ -110,8 +111,10 @@ Epics per `docs/phase-1/16-phase-boundaries-and-roadmap.md` §44.
 
 - [~] P1.0 Gate and contract preparation — 5 of 7 stories done (`a73d704`): CR1–CR7 contract
       corrections, codegen freshness gate, depguard rules, PII lint, PostgreSQL 18 / Valkey 9.
-      Open: S7 Docker Desktop for local integration tests.
-- [ ] P1.1 Kernel (ids, FSM engine, audit chain, outbox, idempotency, auth, error model)
+      S7 resolved without Docker: integration tests run against native Homebrew PostgreSQL 18 and
+      Redis. Docker Compose remains the CI-equivalent option.
+- [~] P1.1 Kernel — typed domain identifiers done (`42ede59`). Next: FSM engine, audit chain,
+      outbox, idempotency, auth, error model.
 - [ ] P1.2 Crypto library (strict JCS, Ed25519, AES-256-GCM envelope, KeyProvider, commitments)
 - [ ] P1.3 Verification and stand-ins
 - [ ] P1.4 Gates, scoring stub, policy
