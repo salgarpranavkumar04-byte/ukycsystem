@@ -22,6 +22,9 @@ type Binding struct {
 	Column    string
 	States    []string
 	Doc       string
+	// Machine is the type-erased machine, so conformance tests and tooling can
+	// walk every registered aggregate without knowing its state type.
+	Machine Erased
 }
 
 // ConstraintName is the conventional name for the generated CHECK constraint.
@@ -63,7 +66,7 @@ var (
 // available to the schema parity test without that test needing to know about
 // each aggregate individually. Registering the same aggregate twice is a
 // programming error and panics at start-up.
-func Register(table, column string, m Described) {
+func Register(table, column string, m Erased) {
 	registryMu.Lock()
 	defer registryMu.Unlock()
 
@@ -76,6 +79,7 @@ func Register(table, column string, m Described) {
 		Column:    column,
 		States:    m.SortedStates(),
 		Doc:       m.Doc(),
+		Machine:   m,
 	}
 }
 

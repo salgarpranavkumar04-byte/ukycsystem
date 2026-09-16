@@ -109,7 +109,7 @@ Tracked against your Phase Structure (rule #7):
 
 Epics per `docs/phase-1/16-phase-boundaries-and-roadmap.md` §44.
 
-- [~] P1.0 Gate and contract preparation — 5 of 7 stories done (`a73d704`): CR1–CR7 contract
+- [x] P1.0 Gate and contract preparation — 7 stories (`a73d704`): CR1–CR7 contract
       corrections, codegen freshness gate, depguard rules, PII lint, PostgreSQL 18 / Valkey 9.
       S7 resolved without Docker: integration tests run against native Homebrew PostgreSQL 18 and
       Redis. Docker Compose remains the CI-equivalent option.
@@ -130,6 +130,11 @@ Epics per `docs/phase-1/16-phase-boundaries-and-roadmap.md` §44.
       chunking; `KeyProvider` with a local development keyring, rotation by rewrap, purpose-of-use
       authorisation and audit; per-claim salted commitments; keyed digests and institution-scoped
       indexes. `trustctl` provides `keyring init` and `audit verify`.
+
+**Sprint 1.1 is complete** (epics P1.0–P1.2, eleven batches). Review and retrospective are in
+`docs/phase-1/sprint-1.1-plan.md`. Sprint 1.2 builds the domain on these foundations and ends at
+Gate 1A.
+
 - [ ] P1.3 Verification and stand-ins
 - [ ] P1.4 Gates, scoring stub, policy
 - [ ] P1.5 Identity Block and holder biometric reference

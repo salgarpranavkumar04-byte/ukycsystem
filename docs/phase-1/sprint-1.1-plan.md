@@ -45,7 +45,7 @@ Batched by dependency. Each batch ends green: `go build`, `go vet`, `go test`, `
 | 8 | P1.2 / S1–S2 | Strict JSON + JCS with RFC 8785 vectors; Ed25519 with RFC 8032 vectors; domain-separated signing object ✅ |
 | 9 | P1.2 / S3–S7 | AES-256-GCM envelope with split AAD, STREAM chunking, `KeyProvider` + local keyring, rotation/rewrap, purpose-of-use authorisation and audit ✅ |
 | 10 | P1.2 / S8–S9 | Per-claim salted commitments; keyed HMAC digests and institution-scoped indexes ✅ |
-| 11 | — | Sprint review: negative tests for each depguard rule, chain-verification tool, retrospective |
+| 11 | — | Sprint review: negative tests for each depguard rule, chain-verification tool, retrospective ✅ |
 
 **Practical note on Batch 3.** Database roles and append-only triggers are specified in P1.0 but land
 here, because roles and grants need tables to grant on. Creating them empty in P1.0 and granting later
@@ -148,9 +148,12 @@ the schema constraint that mirrors it.
 
 ## Definition of Done (Sprint 1.1)
 
-- [ ] All Batch 1–11 stories complete
-- [ ] Every legal transition succeeds and every illegal one is rejected, for at least two example
-      aggregates, with both suites generated from the transition tables
+- [x] All Batch 1–11 stories complete
+- [~] Every legal transition succeeds and every illegal one is rejected, with both suites generated
+      from the transition tables. **One aggregate, not two.** The suite is driven by the machine
+      registry rather than written per aggregate, so the second is covered the moment it registers;
+      Sprint 1.1 is kernel-only and the domain aggregates arrive in Sprint 1.2. Building a second
+      aggregate now to satisfy the wording would have meant implementing Sprint 1.2 scope early.
 - [x] Concurrency test: N goroutines competing on one aggregate produce exactly one winner, no lost update
 - [x] Atomicity test: a fault injected between the state write and the audit write rolls back everything
 - [x] Audit chain verification detects a modified row and a deleted row
@@ -159,9 +162,9 @@ the schema constraint that mirrors it.
 - [x] Encryption negative suite passes: modified ciphertext, nonce, tag, wrong key, AAD swap across rows
       and tenants, chunk reorder and truncation
 - [x] `KeyProvider` refuses to start when `ENV=prod`; no key material in the database, logs or errors
-- [ ] Each depguard rule proven by a negative test that fails the build when violated
-- [ ] `golangci-lint` 0 issues; PII lint clean; CI green
-- [ ] `docs/phase-status.md` updated
+- [x] Each depguard rule proven by a negative test that fails the build when violated
+- [x] `golangci-lint` 0 issues; PII lint clean; CI green
+- [x] `docs/phase-status.md` updated
 
 ## Out of Scope for Sprint 1.1
 
@@ -182,8 +185,71 @@ transfer, delivery, reliance links, liveness adapter.
 
 ## Sprint Review
 
-*(to be filled after the sprint runs — what was built, deviations, evidence for the DoD items)*
+**Delivered.** Epics P1.0, P1.1 and P1.2 in eleven batches.
+
+| Area | What exists now |
+|---|---|
+| Kernel | Typed identifiers; static FSM tables with start-up validation and generated `CHECK` constraints; the applier (optimistic concurrency, command idempotency, domain events, hash-chained audit, outbox — one transaction); transactional outbox with leased workers, backoff and dead-letter; documented lock order |
+| HTTP | Argon2id tenant API keys with roles and institution capabilities; deny-by-default authorization; PostgreSQL Idempotency-Key store; one error shape for every non-2xx response |
+| Crypto | RFC 8785 canonical JSON under a strict profile; Ed25519 over domain-separated signing objects; AES-256-GCM envelope with split AAD and STREAM chunking; `KeyProvider` with local keyring, rewrap rotation, purpose-of-use authorisation and audit; per-claim salted commitments; keyed digests and institution-scoped indexes |
+| Tools | `migrate` (up/down/steps/version/force); `trustctl keyring init`; `trustctl audit verify` |
+| Schema | Seven migrations: tenancy and roles, FSM constraint naming, events and audit, outbox, idempotency, wrapped DEKs |
+
+**Evidence for the Definition of Done.** Each of these was also confirmed to *fail* when the property
+it tests is removed, because a test that passes either way proves nothing:
+
+| Claim | Evidence |
+|---|---|
+| Exactly one winner under concurrency | Ten goroutines racing one aggregate; plus a deterministic guard-barrier test forcing a stale-version write. Both fail with the version predicate removed |
+| Atomicity | A fault injected between the state write and the audit write leaves no row, no event, no outbox message and an unmoved chain head |
+| Command idempotency | A replay returns the original outcome; eight concurrent replays apply once. Both fail with the recovery path removed |
+| Tamper evidence | `trustctl audit verify` named the exact altered record after a row was rewritten with the trigger disabled, and passed again after restore |
+| Append-only | The runtime role cannot `UPDATE` or `DELETE` `audit_records`, `domain_events`, `outbox_dead_letters` or `outbox_consumer_progress` |
+| RFC 8785 | All six published vectors, vendored from the reference repository |
+| RFC 8032 | All five §7.1 vectors, extracted from the RFC text |
+| Encryption negative suite | Modified ciphertext, nonce and tag; wrong key; AAD moved across row, field, object type, tenant, institution and schema version; chunk reorder, drop, truncation and extension |
+| `KeyProvider` refuses prod | Construction fails for any casing of `prod`; group- or world-readable key files are refused |
+| Depguard | All three rules violated deliberately in one lint run; each fired by name |
+
+**Deviations from the design, all recorded in the practical notes above.** Effects run after the
+domain event rather than before the state write, so they can reference the event id. The audit record
+is written last, which also fixes the lock order. Argon2id runs at 19 MiB rather than 64, because the
+first parameter set made authentication a denial-of-service amplifier.
+
+**Not done, and why.** The exhaustive transition suite covers one aggregate, not the two the DoD
+asks for. It is registry-driven, so the second is covered automatically when Sprint 1.2 registers it;
+building one now would have meant implementing Sprint 1.2 scope early.
 
 ## Retrospective
 
-*(to be filled after the sprint runs)*
+**What worked.**
+
+- *Writing the negative test before believing the positive one.* Five properties that looked proven
+  were only proven after the guard was removed and the test was watched to fail: the version
+  predicate, the idempotency recovery, the §34.5 parity check, the depguard rules and the audit
+  chain. One of them — replay recovery — was genuinely broken and passing.
+- *Integration tests against real PostgreSQL rather than fakes.* Every defect found in this sprint
+  came from the database behaving like a database: `RETURNING` has no defined order, Go duration
+  strings are not intervals, a concurrent loser can fail three different ways.
+- *Vendoring the conformance vectors.* The suite runs offline and an upstream change cannot silently
+  alter what the repository claims to pass.
+
+**What to change.**
+
+- *Parameters need measuring, not choosing.* Argon2id at 64 MiB was picked because it sounded
+  cautious and turned out to be a per-request denial-of-service amplifier. Benchmarking it took two
+  minutes and changed the decision. Anything on a request path gets measured from now on.
+- *Alphabets and separators need checking together.* Base64's URL alphabet contains the character
+  used as the API key's field separator, so roughly one key in twenty was malformed. It reads as
+  corruption rather than as a bug, and only an integration test across many keys found it.
+- *`-race` changes timing enough to be a different test run.* The replay defect appeared only under
+  the race detector. Running the suite both ways before claiming a batch is done is now the habit.
+
+**Carried into Sprint 1.2.**
+
+| Item | Why |
+|---|---|
+| A verification cache in front of Argon2id | 5 ms and 19 MiB per authenticated request is survivable, not good. Phase 2 item, recorded so it is not forgotten |
+| Second aggregate for the transition suite | Arrives with the domain work; the suite already covers it |
+| Wiring `keyprovider.AuditSink` to the real audit chain | The port exists and is enforced; the implementation that writes `DEK_UNWRAPPED` into `audit_records` belongs with the domain services that unwrap |
+| Outbox workers wired into service start-up | The worker is built and tested; nothing yet publishes, because nothing yet consumes |
