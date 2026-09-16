@@ -43,8 +43,8 @@ Batched by dependency. Each batch ends green: `go build`, `go vet`, `go test`, `
 | 6 | P1.1 / S9–S10 | Transactional outbox, leased workers, backoff, dead-letter, documented lock ordering ✅ |
 | 7 | P1.1 / S11–S13 | Idempotency-Key store, tenant API-key auth with roles, deny-by-default authorization, shared error model wired through the HTTP layer ✅ |
 | 8 | P1.2 / S1–S2 | Strict JSON + JCS with RFC 8785 vectors; Ed25519 with RFC 8032 vectors; domain-separated signing object ✅ |
-| 9 | P1.2 / S3–S7 | AES-256-GCM envelope with split AAD, STREAM chunking, `KeyProvider` + local keyring, rotation/rewrap, purpose-of-use authorisation and audit |
-| 10 | P1.2 / S8–S9 | Per-claim salted commitments; keyed HMAC digests and institution-scoped indexes |
+| 9 | P1.2 / S3–S7 | AES-256-GCM envelope with split AAD, STREAM chunking, `KeyProvider` + local keyring, rotation/rewrap, purpose-of-use authorisation and audit ✅ |
+| 10 | P1.2 / S8–S9 | Per-claim salted commitments; keyed HMAC digests and institution-scoped indexes ✅ |
 | 11 | — | Sprint review: negative tests for each depguard rule, chain-verification tool, retrospective |
 
 **Practical note on Batch 3.** Database roles and append-only triggers are specified in P1.0 but land
@@ -64,6 +64,25 @@ both deliberate:
 
 `audit_records.model_versions` was added to migration 000004 while writing this batch; §32.2 lists it
 and the first draft of the table omitted it.
+
+**Practical note on Batches 9 and 10.**
+
+- **No record, no key.** An unwrap whose audit record cannot be written is refused, and the provider
+  cannot be constructed without an audit sink at all. An attacker who can break the audit store would
+  otherwise get unlogged decryption, which is the best position to be in.
+- **Denials are audited as carefully as successes,** with a reason code naming the rule that refused.
+  A run of denials is what attempted misuse looks like, and it is invisible if only successes are
+  recorded.
+- **Stream framing.** Each chunk's nonce carries the object's random prefix and the chunk counter, and
+  each chunk's AAD carries its index and whether it is the last. An empty file still gets one final
+  chunk, so "empty" and "truncated to nothing" are different. The chunk-length field is attacker-
+  controlled and is bounded before anything is allocated.
+- **One keyed-digest implementation.** `applier.StaticKeys` is gone; the applier's `Keys` port now
+  takes a plain string purpose, which `digest.Keyring` satisfies directly. Batch 5 introduced the
+  placeholder deliberately and this is where it was meant to be replaced.
+- **The keyring is honest about what it is.** It refuses `ENV=prod`, refuses group- or world-readable
+  key files, and `trustctl keyring init` prints a warning saying a key on the application's own
+  filesystem is not custody.
 
 **Practical note on Batch 8.** Both vector suites are vendored from their authoritative sources
 (`testdata/*/SOURCE.md` records where and when), so the suite runs offline and an upstream change
@@ -137,9 +156,9 @@ the schema constraint that mirrors it.
 - [x] Audit chain verification detects a modified row and a deleted row
 - [x] Append-only triggers reject `UPDATE`, `DELETE` and `TRUNCATE` for the runtime role
 - [x] RFC 8785 and RFC 8032 vectors pass
-- [ ] Encryption negative suite passes: modified ciphertext, nonce, tag, wrong key, AAD swap across rows
+- [x] Encryption negative suite passes: modified ciphertext, nonce, tag, wrong key, AAD swap across rows
       and tenants, chunk reorder and truncation
-- [ ] `KeyProvider` refuses to start when `ENV=prod`; no key material in the database, logs or errors
+- [x] `KeyProvider` refuses to start when `ENV=prod`; no key material in the database, logs or errors
 - [ ] Each depguard rule proven by a negative test that fails the build when violated
 - [ ] `golangci-lint` 0 issues; PII lint clean; CI green
 - [ ] `docs/phase-status.md` updated

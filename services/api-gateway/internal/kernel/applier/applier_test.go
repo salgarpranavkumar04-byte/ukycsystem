@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"ukyc/services/api-gateway/internal/crypto/digest"
 	"ukyc/services/api-gateway/internal/domain/institution"
 	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/audit"
@@ -54,12 +55,13 @@ func pool(t *testing.T) *pgxpool.Pool {
 
 func keys(t *testing.T) applier.Keys {
 	t.Helper()
-	k, err := applier.NewStaticKeys(1, map[applier.Purpose][]byte{
-		applier.PurposeEvent: []byte("test-event-key-0123456789abcdefgh"),
-		applier.PurposeAudit: []byte("test-audit-key-0123456789abcdefgh"),
+	k, err := digest.NewKeyring(1, map[string][]byte{
+		digest.PurposeEvent: []byte("test-event-key-0123456789abcdefgh"),
+		digest.PurposeAudit: []byte("test-audit-key-0123456789abcdefgh"),
+		digest.PurposeIndex: []byte("test-index-key-0123456789abcdefgh"),
 	})
 	if err != nil {
-		t.Fatalf("NewStaticKeys: %v", err)
+		t.Fatalf("digest.NewKeyring: %v", err)
 	}
 	return k
 }
@@ -735,23 +737,14 @@ func TestPayloadIsStoredAndCoveredByTheEventDigest(t *testing.T) {
 	}
 }
 
-func TestStaticKeysRefusesWeakOrMissingMaterial(t *testing.T) {
-	full := map[applier.Purpose][]byte{
-		applier.PurposeEvent: []byte("0123456789abcdef0123456789abcdef"),
-		applier.PurposeAudit: []byte("abcdef0123456789abcdef0123456789"),
-	}
+func TestTheApplierRefusesToRunWithoutUsableKeys(t *testing.T) {
+	f := newFixture(t)
 
-	if _, err := applier.NewStaticKeys(0, full); err == nil {
-		t.Error("accepted key version 0")
+	if _, err := applier.New(f.pool, nil); err == nil {
+		t.Fatal("an applier was built with no keys")
 	}
-	if _, err := applier.NewStaticKeys(1, map[applier.Purpose][]byte{applier.PurposeEvent: full[applier.PurposeEvent]}); err == nil {
-		t.Error("accepted a key set with no audit key")
-	}
-	if _, err := applier.NewStaticKeys(1, map[applier.Purpose][]byte{
-		applier.PurposeEvent: []byte("short"),
-		applier.PurposeAudit: full[applier.PurposeAudit],
-	}); err == nil {
-		t.Error("accepted a key shorter than the digest it produces")
+	if _, err := applier.New(nil, keys(t)); err == nil {
+		t.Fatal("an applier was built with no database")
 	}
 }
 
