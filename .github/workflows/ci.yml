@@ -44,6 +44,9 @@ jobs:
       MIGRATE_DSN: "postgres://ukyc_migrator:ukyc_dev@localhost:5432/ukyc?sslmode=disable"
       VALKEY_ADDR: "localhost:6379"
       LOG_LEVEL: "info"
+      # /tmp is fine on an ephemeral runner. Local development uses a
+      # persistent directory instead, because a keyring lost on reboot makes
+      # previously encrypted development data unreadable (see .env.example).
       SECRETS_PATH: "/tmp/ukyc-secrets"
 
     steps:

@@ -49,6 +49,25 @@ with four roles: `ukyc_migrator` owns the schema, `ukyc_app` is the service's
 runtime identity (no DDL, no deletes), and `ukyc_verifier` / `ukyc_audit_reader`
 are read-only roles used from Phase 1B.
 
+### Environment
+
+Copy the template and create the local keyring directory:
+
+```bash
+cp .env.example .env          # .env is gitignored
+$EDITOR .env                  # set SECRETS_PATH to a real path you own
+mkdir -p ~/.ukyc/secrets && chmod 700 ~/.ukyc/secrets
+```
+
+The service reads plain environment variables, so source `.env` before running
+anything locally. Integration tests **skip silently** when `POSTGRES_DSN`,
+`APP_DSN` or `VALKEY_ADDR` is unset, which makes the suite look greener than it
+actually is.
+
+```bash
+set -a && source .env && set +a
+```
+
 ### Migrations
 
 The service never migrates on start-up, because a process that can change the
@@ -65,16 +84,7 @@ go run ./cmd/migrate down      # roll everything back; destroys data
 
 ### Running the service and tests
 
-Integration tests skip when `POSTGRES_DSN` or `VALKEY_ADDR` is unset, so export
-them before running the suite or the coverage is silently narrower than it looks.
-
 ```bash
-export PORT=8080
-export POSTGRES_DSN="postgres://ukyc:ukyc_dev@localhost:5432/ukyc?sslmode=disable"
-export VALKEY_ADDR="localhost:6379"
-export LOG_LEVEL=info
-export SECRETS_PATH=/tmp/ukyc-secrets
-
 cd services/api-gateway
 go run ./cmd/api-gateway
 
@@ -97,10 +107,16 @@ every file is gofmt-clean.
 ## Project Structure
 
 ```
-services/api-gateway/     # Main Go service
+services/api-gateway/
+  cmd/api-gateway/        # the service
+  cmd/migrate/            # schema migrations (separate binary, schema-owner role)
+  internal/kernel/        # ids, and the FSM/audit/outbox kernel as it lands
+  internal/db/            # connection pools and the migration runner
+  migrations/             # SQL, embedded into the migrate binary
 packages/shared-schemas/  # OpenAPI specs and shared contracts
-deploy/                   # Docker Compose and deployment configs
-docs/                     # Phase plans, architecture, backlogs
+scripts/                  # db-bootstrap.sql, lint-pii.py
+deploy/                   # Docker Compose
+docs/                     # Phase plans, architecture, ADRs, backlogs
 ```
 
 ## Documentation
