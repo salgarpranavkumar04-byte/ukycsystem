@@ -94,7 +94,10 @@ Tracked against your Phase Structure (rule #7):
       full advanced core. `identity-gateway-roadmap.md` and `identity-gateway-tech-stack.md` amended
       accordingly.
 - [x] Scope decision: build **everything as designed** (both gates), not the lean/demo-first variant.
-- [ ] Phase 1A backlog and sprint plan — epic P1.0.
+- [x] Phase 1A backlog (`docs/phase-1/backlog-1a.md`): 6 epics, 22 features, 52 stories with
+      acceptance criteria.
+- [x] Sprint 1.1 plan (`docs/phase-1/sprint-1.1-plan.md`): kernel + crypto foundations, 11 batches.
+      Sprint 1.2 (domain, Gate 1A) is planned after 1.1 closes.
 - [ ] Open decisions OD-2 … OD-17 in `docs/phase-1/16-phase-boundaries-and-roadmap.md` §47; each is
       needed before the epic that depends on it, not all up front.
 - Engine-side work (Provider Contract v1 change list E1–E22) is tracked for the liveness engine repo,
@@ -105,7 +108,9 @@ Tracked against your Phase Structure (rule #7):
 
 Epics per `docs/phase-1/16-phase-boundaries-and-roadmap.md` §44.
 
-- [ ] P1.0 Gate and contract preparation
+- [~] P1.0 Gate and contract preparation — 5 of 7 stories done (`a73d704`): CR1–CR7 contract
+      corrections, codegen freshness gate, depguard rules, PII lint, PostgreSQL 18 / Valkey 9.
+      Open: S7 Docker Desktop for local integration tests.
 - [ ] P1.1 Kernel (ids, FSM engine, audit chain, outbox, idempotency, auth, error model)
 - [ ] P1.2 Crypto library (strict JCS, Ed25519, AES-256-GCM envelope, KeyProvider, commitments)
 - [ ] P1.3 Verification and stand-ins

@@ -1,0 +1,93 @@
+# uKYC — Phase 1A: Sprint 1.1 Plan
+
+**Phase:** 1A — Core Onboarding Skeleton
+**Sprint:** 1.1 — Kernel and Crypto Foundations (epics P1.0–P1.2)
+**Depends on:** `backlog-1a.md`
+**Pace assumption:** heavy (6–8 h/day of driven sessions)
+
+Phase 1A is split across two sprints rather than one. Sprint 1.1 delivers the foundations that
+have no domain semantics (kernel, crypto). Sprint 1.2 builds the domain on top (verification, gates,
+scoring stub, policy, Identity Block) and ends at Gate 1A. Splitting here means the riskiest,
+most-reused code gets its own review point before domain work multiplies its blast radius.
+
+---
+
+## Sprint Goal
+
+A running service where any aggregate can be driven through a static, table-driven state machine with
+optimistic concurrency, writing a domain event and a tamper-evident audit record in the same
+transaction, and where sensitive values can be encrypted, signed and committed to using vetted
+primitives with golden-vector coverage. No KYC domain logic yet.
+
+## Definition of Ready
+
+- [x] Phase 0 gate passed (2026-09-16)
+- [x] ADR-001 accepted; roadmap and tech stack amended
+- [x] `backlog-1a.md` written
+- [x] `golangci-lint` available locally
+- [ ] Docker Desktop installed locally — **strongly recommended before Batch 2**; without it, every
+      integration test runs only in CI and the feedback loop lengthens materially
+
+## Sprint Backlog (execution order)
+
+Batched by dependency. Each batch ends green: `go build`, `go vet`, `go test`, `golangci-lint`, PII lint.
+
+| Batch | Stories | Delivers |
+|---|---|---|
+| 1 | P1.0 / S1–S5 | Contract corrections CR1–CR7, codegen freshness check, depguard, PII lint, image alignment ✅ `a73d704` |
+| 2 | P1.0 / S6–S7 | Backlog and sprint plan; local tooling parity (this batch) |
+| 3 | P1.1 / S1, S14 | Typed identifiers; migration tooling for Phase 1A; DB roles and append-only trigger helpers |
+| 4 | P1.1 / S2–S6 | FSM engine: static tables, guards, structured errors, optimistic concurrency, command idempotency, generated `CHECK` constraints |
+| 5 | P1.1 / S7–S8 | Domain events and the per-tenant hash-chained audit record, written transactionally |
+| 6 | P1.1 / S9–S10 | Transactional outbox, leased workers, backoff, dead-letter, documented lock ordering |
+| 7 | P1.1 / S11–S13 | Idempotency-Key store, tenant API-key auth with roles, deny-by-default authorization, shared error model wired through the HTTP layer |
+| 8 | P1.2 / S1–S2 | Strict JSON + JCS with RFC 8785 vectors; Ed25519 with RFC 8032 vectors; domain-separated signing object |
+| 9 | P1.2 / S3–S7 | AES-256-GCM envelope with split AAD, STREAM chunking, `KeyProvider` + local keyring, rotation/rewrap, purpose-of-use authorisation and audit |
+| 10 | P1.2 / S8–S9 | Per-claim salted commitments; keyed HMAC digests and institution-scoped indexes |
+| 11 | — | Sprint review: negative tests for each depguard rule, chain-verification tool, retrospective |
+
+**Practical note on Batch 3.** Database roles and append-only triggers are specified in P1.0 but land
+here, because roles and grants need tables to grant on. Creating them empty in P1.0 and granting later
+would split one change across two batches for no benefit.
+
+## Definition of Done (Sprint 1.1)
+
+- [ ] All Batch 1–11 stories complete
+- [ ] Every legal transition succeeds and every illegal one is rejected, for at least two example
+      aggregates, with both suites generated from the transition tables
+- [ ] Concurrency test: N goroutines competing on one aggregate produce exactly one winner, no lost update
+- [ ] Atomicity test: a fault injected between the state write and the audit write rolls back everything
+- [ ] Audit chain verification detects a modified row and a deleted row
+- [ ] Append-only triggers reject `UPDATE`, `DELETE` and `TRUNCATE` for the runtime role
+- [ ] RFC 8785 and RFC 8032 vectors pass
+- [ ] Encryption negative suite passes: modified ciphertext, nonce, tag, wrong key, AAD swap across rows
+      and tenants, chunk reorder and truncation
+- [ ] `KeyProvider` refuses to start when `ENV=prod`; no key material in the database, logs or errors
+- [ ] Each depguard rule proven by a negative test that fails the build when violated
+- [ ] `golangci-lint` 0 issues; PII lint clean; CI green
+- [ ] `docs/phase-status.md` updated
+
+## Out of Scope for Sprint 1.1
+
+Deferred to Sprint 1.2: verification sessions, checks, evidence, OVD, stand-in providers, hard gates,
+scoring stub, policy engine, Identity Block, biometric reference.
+
+Deferred to Phase 1B: signing agents, trust registry, issuance, verifier module, holder channel,
+transfer, delivery, reliance links, liveness adapter.
+
+## Risks Carried Into This Sprint
+
+| Risk | Mitigation |
+|---|---|
+| R-03 no Docker locally: integration tests only run in CI | Install Docker before Batch 3; until then, keep unit-testable seams wide and accept slower feedback |
+| R-09 crypto implementation defects | Golden vectors before use; negative suites; external review before Phase 2 |
+| R-11 kernel concurrency defects | Property tests over random command sequences; documented lock ordering; deadlock soak test |
+| R-01 scope overrun | Batch boundaries are review points; anything domain-shaped is pushed to Sprint 1.2 |
+
+## Sprint Review
+
+*(to be filled after the sprint runs — what was built, deviations, evidence for the DoD items)*
+
+## Retrospective
+
+*(to be filled after the sprint runs)*
