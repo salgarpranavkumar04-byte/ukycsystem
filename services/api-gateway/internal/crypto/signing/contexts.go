@@ -1,0 +1,125 @@
+package signing
+
+import "sort"
+
+// Context is the domain-separation tag every signature carries (§20.2).
+//
+// A signature is made over bytes that begin with its context, so a signature
+// produced for one artefact can never be replayed as another — a status list
+// cannot be reinterpreted as a credential, and a proof of possession cannot be
+// reinterpreted as an institution's approval.
+type Context string
+
+const (
+	CtxCredential          Context = "ukyc/credential/v1"
+	CtxStatusList          Context = "ukyc/status-list/v1"
+	CtxKeyRegistrationPoP  Context = "ukyc/key-registration-pop/v1"
+	CtxInstitutionCosign   Context = "ukyc/institution-cosign/v1"
+	CtxRegistryEntry       Context = "ukyc/registry-entry/v1"
+	CtxRegistryCheckpoint  Context = "ukyc/registry-checkpoint/v1"
+	CtxAuditCheckpoint     Context = "ukyc/audit-checkpoint/v1"
+	CtxIssuanceReceipt     Context = "ukyc/issuance-receipt/v1"
+	CtxPresentationReceipt Context = "ukyc/presentation-receipt/v1"
+	CtxRootCertification   Context = "ukyc/root-certification/v1"
+	CtxSourceDocument      Context = "ukyc/source-document/v1"
+)
+
+// Purpose is what a key is for (§20.2). A key has exactly one, and may sign
+// only the contexts listed for it.
+type Purpose string
+
+const (
+	PurposeCredentialSigning   Purpose = "credential_signing"
+	PurposeStatusSigning       Purpose = "status_signing"
+	PurposeInstitutionAdmin    Purpose = "institution_admin"
+	PurposeRegistryOps         Purpose = "registry_ops"
+	PurposeTrustLog            Purpose = "trust_log"
+	PurposePresentationBinding Purpose = "presentation_binding"
+	PurposeTrustRoot           Purpose = "trust_root"
+	PurposeDocumentIssuer      Purpose = "document_issuer"
+	// PurposeKeyRegistration is the new key proving possession of itself. It is
+	// not stored as a key's purpose; a key uses it once, before it has one.
+	PurposeKeyRegistration Purpose = "key_registration"
+)
+
+// purposeContexts is the §20.2 table.
+//
+// The separation it encodes is the point: platform keys (registry_ops,
+// trust_log, presentation_binding) never appear against a credential or
+// status-list context. A compromised trust log can mis-state what was logged;
+// it cannot mint a credential that verifies as Bank A's.
+var purposeContexts = map[Purpose][]Context{
+	PurposeCredentialSigning:   {CtxCredential},
+	PurposeStatusSigning:       {CtxStatusList},
+	PurposeInstitutionAdmin:    {CtxInstitutionCosign},
+	PurposeRegistryOps:         {CtxRegistryEntry, CtxRegistryCheckpoint, CtxAuditCheckpoint},
+	PurposeTrustLog:            {CtxIssuanceReceipt},
+	PurposePresentationBinding: {CtxPresentationReceipt},
+	PurposeTrustRoot:           {CtxRootCertification},
+	PurposeDocumentIssuer:      {CtxSourceDocument},
+	PurposeKeyRegistration:     {CtxKeyRegistrationPoP},
+}
+
+// Allows reports whether a key of this purpose may sign this context.
+func (p Purpose) Allows(ctx Context) bool {
+	for _, allowed := range purposeContexts[p] {
+		if allowed == ctx {
+			return true
+		}
+	}
+	return false
+}
+
+// Contexts lists the contexts a purpose may sign, sorted.
+func (p Purpose) Contexts() []Context {
+	out := append([]Context(nil), purposeContexts[p]...)
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// Known reports whether the purpose is one the system defines.
+func (p Purpose) Known() bool {
+	_, ok := purposeContexts[p]
+	return ok
+}
+
+// Purposes lists every purpose, sorted.
+func Purposes() []Purpose {
+	out := make([]Purpose, 0, len(purposeContexts))
+	for p := range purposeContexts {
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// Contexts lists every context, sorted.
+func Contexts() []Context {
+	seen := map[Context]struct{}{}
+	var out []Context
+	for _, ctxs := range purposeContexts {
+		for _, c := range ctxs {
+			if _, dup := seen[c]; dup {
+				continue
+			}
+			seen[c] = struct{}{}
+			out = append(out, c)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// PurposeFor returns the purpose permitted to sign a context, and whether the
+// context is known. Exactly one purpose signs each context, which is what makes
+// "who could have produced this signature" answerable.
+func PurposeFor(ctx Context) (Purpose, bool) {
+	for p, ctxs := range purposeContexts {
+		for _, c := range ctxs {
+			if c == ctx {
+				return p, true
+			}
+		}
+	}
+	return "", false
+}

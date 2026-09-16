@@ -48,8 +48,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"ukyc/services/api-gateway/internal/crypto/canonjson"
 	"ukyc/services/api-gateway/internal/kernel/audit"
-	"ukyc/services/api-gateway/internal/kernel/canonical"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
 )
 
@@ -562,7 +562,7 @@ func writeEvent[S ~string](ctx context.Context, a *Applier, tx pgx.Tx, in eventI
 		payload[k] = v
 	}
 
-	encoded, err := canonical.JSON(payload)
+	encoded, err := canonjson.Marshal(payload)
 	if err != nil {
 		return zero, fmt.Errorf("applier: encode event payload: %w", err)
 	}
@@ -650,7 +650,7 @@ func writeAudit(ctx context.Context, a *Applier, tx pgx.Tx, in auditInput) (uuid
 		return uuid.Nil, 0, fmt.Errorf("applier: claim audit chain head: %w", err)
 	}
 
-	encoded, err := canonical.JSON(in.payload)
+	encoded, err := canonjson.Marshal(in.payload)
 	if err != nil {
 		return uuid.Nil, 0, fmt.Errorf("applier: encode audit payload: %w", err)
 	}

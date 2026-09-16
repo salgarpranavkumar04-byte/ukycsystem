@@ -42,7 +42,7 @@ Batched by dependency. Each batch ends green: `go build`, `go vet`, `go test`, `
 | 5 | P1.1 / S4, S5, S7, S8 | The applier: optimistic concurrency, command idempotency, domain events and the per-tenant hash-chained audit record, all in one transaction ✅ |
 | 6 | P1.1 / S9–S10 | Transactional outbox, leased workers, backoff, dead-letter, documented lock ordering ✅ |
 | 7 | P1.1 / S11–S13 | Idempotency-Key store, tenant API-key auth with roles, deny-by-default authorization, shared error model wired through the HTTP layer ✅ |
-| 8 | P1.2 / S1–S2 | Strict JSON + JCS with RFC 8785 vectors; Ed25519 with RFC 8032 vectors; domain-separated signing object |
+| 8 | P1.2 / S1–S2 | Strict JSON + JCS with RFC 8785 vectors; Ed25519 with RFC 8032 vectors; domain-separated signing object ✅ |
 | 9 | P1.2 / S3–S7 | AES-256-GCM envelope with split AAD, STREAM chunking, `KeyProvider` + local keyring, rotation/rewrap, purpose-of-use authorisation and audit |
 | 10 | P1.2 / S8–S9 | Per-claim salted commitments; keyed HMAC digests and institution-scoped indexes |
 | 11 | — | Sprint review: negative tests for each depguard rule, chain-verification tool, retrospective |
@@ -64,6 +64,24 @@ both deliberate:
 
 `audit_records.model_versions` was added to migration 000004 while writing this batch; §32.2 lists it
 and the first draft of the table omitted it.
+
+**Practical note on Batch 8.** Both vector suites are vendored from their authoritative sources
+(`testdata/*/SOURCE.md` records where and when), so the suite runs offline and an upstream change
+cannot silently alter what this repository claims to pass.
+
+- **Two profiles, deliberately.** `Strict` is what the system signs and verifies with: RFC 8785 plus
+  no duplicate keys, no floats, integers bounded by 2^53, no nulls, no unpaired surrogates, bounded
+  depth and size. `RFC8785` is plain JCS and exists only so the published vectors can be run —
+  nothing signs under it. The published float suite therefore runs against `RFC8785`, and a separate
+  test asserts `Strict` rejects every number in it. Forbidding floats outright is the design's own
+  answer to JCS's number pitfalls, so implementing ECMAScript number serialisation was still needed
+  for conformance but is a path no signed artefact takes.
+- **Key ordering is by UTF-16 code unit, not by byte.** A code point above U+FFFF encodes in UTF-16
+  as a surrogate pair starting at 0xD800, so it sorts *below* U+E000–U+FFFF, while its UTF-8 bytes
+  sort above them. The published `weird.json` vector contains exactly that case and fails under byte
+  ordering.
+- **`internal/kernel/canonical` is gone.** Batch 5 left it as a seam for this work; the applier now
+  calls `canonjson` directly, so there is one canonicaliser rather than a wrapper around it.
 
 **Practical note on Batch 7.** Three decisions and one correction:
 
@@ -118,7 +136,7 @@ the schema constraint that mirrors it.
 - [x] Atomicity test: a fault injected between the state write and the audit write rolls back everything
 - [x] Audit chain verification detects a modified row and a deleted row
 - [x] Append-only triggers reject `UPDATE`, `DELETE` and `TRUNCATE` for the runtime role
-- [ ] RFC 8785 and RFC 8032 vectors pass
+- [x] RFC 8785 and RFC 8032 vectors pass
 - [ ] Encryption negative suite passes: modified ciphertext, nonce, tag, wrong key, AAD swap across rows
       and tenants, chunk reorder and truncation
 - [ ] `KeyProvider` refuses to start when `ENV=prod`; no key material in the database, logs or errors

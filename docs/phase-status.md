@@ -124,7 +124,11 @@ Epics per `docs/phase-1/16-phase-boundaries-and-roadmap.md` §44.
       institution capabilities, a deny-by-default authorization table, the PostgreSQL
       Idempotency-Key store and the shared error model wired through the router.
       P1.1 is complete. Next: P1.2, the crypto library.
-- [ ] P1.2 Crypto library (strict JCS, Ed25519, AES-256-GCM envelope, KeyProvider, commitments)
+- [~] P1.2 Crypto library — done: RFC 8785 canonical JSON under a strict profile (no duplicate keys,
+      no floats, no nulls, no unpaired surrogates, bounded depth and size), passing the published
+      conformance vectors; Ed25519 signing over domain-separated signing objects with the key-purpose
+      table, passing the RFC 8032 vectors.
+      Next: the AES-256-GCM envelope, KeyProvider and per-claim commitments.
 - [ ] P1.3 Verification and stand-ins
 - [ ] P1.4 Gates, scoring stub, policy
 - [ ] P1.5 Identity Block and holder biometric reference
