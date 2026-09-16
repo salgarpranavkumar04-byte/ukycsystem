@@ -12,7 +12,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:18-alpine
         env:
           POSTGRES_USER: ukyc
           POSTGRES_PASSWORD: ukyc_dev
@@ -26,7 +26,7 @@ jobs:
           --health-retries 5
 
       valkey:
-        image: valkey/valkey:8-alpine
+        image: valkey/valkey:9-alpine
         ports:
           - 6379:6379
         options: >-
@@ -48,6 +48,19 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: services/api-gateway/go.mod
+
+      - name: PII lint (audit/event surfaces and sensitive-package logging)
+        run: python3 scripts/lint-pii.py
+
+      - name: Generated code is up to date
+        working-directory: services/api-gateway
+        run: |
+          go generate ./...
+          if ! git diff --quiet -- generated/; then
+            echo "generated/ is stale. Run 'go generate ./...' in services/api-gateway and commit the result."
+            git diff --stat -- generated/
+            exit 1
+          fi
 
       - name: Go vet
         working-directory: services/api-gateway

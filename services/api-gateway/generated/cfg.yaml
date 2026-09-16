@@ -4,3 +4,8 @@ generate:
   models: true
   strict-server: true
   std-http-server: true
+output-options:
+  # Contract-only entity shapes are not referenced by any endpoint yet (endpoints
+  # arrive with the Phase 1A epics). Without skip-prune, oapi-codegen drops every
+  # unreferenced schema and the shared shapes never reach Go at all.
+  skip-prune: true

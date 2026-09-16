@@ -7,6 +7,50 @@ linters:
     - errcheck
     - unused
     - ineffassign
+    - depguard
+
+  settings:
+    depguard:
+      rules:
+        # The verifier module must be able to run on nothing but credential bytes,
+        # a trust-registry snapshot and status lists. Keeping it free of domain and
+        # database imports is what makes "Bank B verifies independently" testable.
+        # See docs/phase-1/01-overview-scope-principles.md §5.5 and ADR-008.
+        verifier-isolation:
+          files:
+            - "**/internal/verifier/**"
+          deny:
+            - pkg: ukyc/services/api-gateway/internal/domain
+              desc: "verifier must not import domain packages (ADR-008, principle N3)"
+            - pkg: ukyc/services/api-gateway/internal/httpapi
+              desc: "verifier must not import the HTTP layer (ADR-008, principle N3)"
+            - pkg: ukyc/services/api-gateway/internal/db
+              desc: "verifier must not touch the database; it receives snapshots as values (ADR-008)"
+            - pkg: github.com/jackc/pgx/v5
+              desc: "verifier must not touch the database; it receives snapshots as values (ADR-008)"
+            - pkg: github.com/redis/go-redis/v9
+              desc: "verifier must not read caches; status data is passed in (ADR-011)"
+
+        # Only the key provider reads key material from disk. Anything else doing
+        # file I/O for secrets is a bug worth failing the build over.
+        # See docs/phase-1/07-encryption.md §22.6.
+        keyprovider-only-secrets:
+          files:
+            - "**/internal/crypto/**"
+            - "!**/internal/crypto/keyprovider/**"
+          deny:
+            - pkg: os
+              desc: "only internal/crypto/keyprovider may read key material from disk (ADR-010)"
+
+        # Domain services depend on provider interfaces, never on concrete adapters,
+        # so stand-ins and real providers stay swappable.
+        # See docs/phase-1/03-verification-ovd-evidence.md and ADR-013.
+        domain-no-concrete-providers:
+          files:
+            - "**/internal/domain/**"
+          deny:
+            - pkg: ukyc/services/api-gateway/internal/providers
+              desc: "domain must depend on provider interfaces, not concrete adapters (ADR-013)"
 
   exclusions:
     paths:
