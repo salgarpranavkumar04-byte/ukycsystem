@@ -1,6 +1,6 @@
 # uKYC Phase 1 — Events, Audit, Data Model and Cache
 
-> **Status:** DRAFT. Kernel pieces in Phase 1A; transfer/trust tables in Phase 1B. See [README](README.md).
+> **Status:** Accepted 2026-09-16 — implementation baseline. Kernel pieces in Phase 1A; transfer/trust tables in Phase 1B. See [README](README.md).
 > Related: [ADR-011](adr/ADR-011-postgresql-authoritative-state.md), [ADR-012](adr/ADR-012-valkey-default-redis-compatible-abstraction.md),
 > [ADR-025](adr/ADR-025-static-fsm-tables-and-transactional-audit.md).
 

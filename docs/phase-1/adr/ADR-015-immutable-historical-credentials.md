@@ -1,6 +1,6 @@
 # ADR-015: Immutable Historical Credentials
 
-- **Status:** Proposed (2026-09-15)
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15)
 - **Phase impact:** 1B
 - **Related:** [04 §14.5](../04-credential-and-presentation.md#145-immutability-and-re-issuance), [10 §30.12](../10-state-machines.md#3012-issuance-job), [10 §30.13](../10-state-machines.md#3013-credential)
 

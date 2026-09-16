@@ -1,6 +1,6 @@
 # ADR-023: Per-Claim Salted Commitments and Keyed Audit Hashes
 
-- **Status:** Proposed (2026-09-15)
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15)
 - **Phase impact:** 1A (library), 1B (credentials)
 - **Related:** [04 §14.3](../04-credential-and-presentation.md#143-salted-commitments), [11 §32.2](../11-events-audit-data-model-cache.md#322-audit-record)
 

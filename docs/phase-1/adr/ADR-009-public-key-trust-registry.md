@@ -1,6 +1,6 @@
 # ADR-009: Public-Key Trust Registry with Co-Signatures, Checkpoints and Log Positions
 
-- **Status:** Proposed (2026-09-15)
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15)
 - **Phase impact:** 1B; quorum governance and external anchoring Phase 5
 - **Related:** [06 §21](../06-signatures-trust-registry-keys.md#21-public-key-trust-registry), [ADR-019](ADR-019-issuance-receipts-and-signed-status-lists.md)
 

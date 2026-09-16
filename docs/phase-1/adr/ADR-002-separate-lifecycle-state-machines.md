@@ -1,6 +1,6 @@
 # ADR-002: Separate Lifecycle State Machines
 
-- **Status:** Proposed (2026-09-15)
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15)
 - **Phase impact:** 1A (kernel), 1B (trust and transfer FSMs)
 - **Related:** [10 §29](../10-state-machines.md#29-state-machine-inventory), [ADR-025](ADR-025-static-fsm-tables-and-transactional-audit.md)
 

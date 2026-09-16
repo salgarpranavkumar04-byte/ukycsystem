@@ -1,6 +1,6 @@
 # ADR-014: Scoring Engine Design Deferred; Contract and Stub Now
 
-- **Status:** Proposed (2026-09-15). Product owner decision recorded in the Master Prompt.
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15). Product owner decision recorded in the Master Prompt.
 - **Phase impact:** 1A (contract + `score-stub-v0`); algorithm when scoring implementation begins
 - **Related:** [09 §27](../09-scoring-and-policy-boundaries.md#27-scoring-boundary)
 

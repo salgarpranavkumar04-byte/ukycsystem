@@ -1,6 +1,6 @@
 # ADR-006: Separate Initial KYC Liveness and Transfer-Time Liveness
 
-- **Status:** Proposed (2026-09-15)
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15)
 - **Phase impact:** 1A (initial), 1B (transfer)
 - **Related:** [04 §16](../04-credential-and-presentation.md#16-initial-liveness), [04 §17](../04-credential-and-presentation.md#17-transfer-time-liveness)
 

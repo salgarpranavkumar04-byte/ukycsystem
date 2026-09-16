@@ -1,6 +1,6 @@
 # ADR-003: Separate Identity Block and Credential
 
-- **Status:** Proposed (2026-09-15)
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15)
 - **Phase impact:** 1A (Identity Block), 1B (Credential)
 - **Related:** [02 §7](../02-identity-blocks-and-reliance-graph.md#7-identity-block-architecture), [04 §14](../04-credential-and-presentation.md#14-credential-architecture)
 

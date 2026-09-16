@@ -1,6 +1,6 @@
 # uKYC Phase 1 — Scoring and Policy Boundaries
 
-> **Status:** DRAFT — Phase 1A. See [README](README.md).
+> **Status:** Accepted 2026-09-16 — implementation baseline; Phase 1A. See [README](README.md).
 > Related: [ADR-014](adr/ADR-014-scoring-engine-deferred-design.md), [ADR-016](adr/ADR-016-no-implicit-global-score.md).
 
 **Product owner decision (Master Prompt):** do not design the mathematical scoring engine now. Phase 1

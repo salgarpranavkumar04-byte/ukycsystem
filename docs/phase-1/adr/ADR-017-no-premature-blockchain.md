@@ -1,6 +1,6 @@
 # ADR-017: No Premature Blockchain
 
-- **Status:** Proposed (2026-09-15)
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15)
 - **Phase impact:** Phase 5 evaluation unchanged
 - **Related:** [06 §21](../06-signatures-trust-registry-keys.md#21-public-key-trust-registry), `docs/identity-gateway-tech-stack.md` §10
 

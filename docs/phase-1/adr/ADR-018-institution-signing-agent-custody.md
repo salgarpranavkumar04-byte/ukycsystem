@@ -1,6 +1,6 @@
 # ADR-018: Institution Signing Agent Custody
 
-- **Status:** Proposed (2026-09-15). Custody option selected by the product owner during planning.
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15). Custody option selected by the product owner during planning.
 - **Phase impact:** 1B; OpenBao/HSM-backed agents Phase 2; institution-operated agents Phase 5
 - **Related:** [06 §20.3](../06-signatures-trust-registry-keys.md#203-institution-signing-agent), [01 §5.3](../01-overview-scope-principles.md#53-trust-statement)
 

@@ -1,6 +1,6 @@
 # uKYC Phase 1 — State Machines
 
-> **Status:** DRAFT. **This file is the canonical source of state names** for the Phase 1 package; other
+> **Status:** Accepted 2026-09-16 — implementation baseline. **This file is the canonical source of state names** for the Phase 1 package; other
 > files reference it. See [README](README.md). Related: [ADR-002](adr/ADR-002-separate-lifecycle-state-machines.md),
 > [ADR-025](adr/ADR-025-static-fsm-tables-and-transactional-audit.md).
 

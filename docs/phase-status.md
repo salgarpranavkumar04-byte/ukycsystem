@@ -1,9 +1,8 @@
 # uKYC — Project Phase Status
 
-_Last updated: 2026-09-15 — Phase 0 Sprint 0.1: all 8 implementation batches committed on
-`feature/phase-0-sprint-0.1-batch-1`; PR open against `main`; awaiting CI green + acceptance.
-Phase 1 pre-gate planning: DRAFT architecture package written in `docs/phase-1/` on branch
-`docs/phase-1-architecture-draft` (not yet committed). Phase 1 remains LOCKED._
+_Last updated: 2026-09-16 — **Phase 0 Gate PASSED** (accepted by the product owner).
+**Phase 1 is UNLOCKED** and **ADR-001 is ACCEPTED**: Phase 1 is delivered as Phase 1A then Phase 1B,
+building the full advanced reusable-KYC core per `docs/phase-1/`. Implementation has started._
 
 **Bring this file into any new planning chat**, along with `identity-gateway-tech-stack.md`,
 `identity-gateway-roadmap.md`, and `cloud-development-production-plan.md`. Together they're
@@ -17,8 +16,9 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 ## Phase-Level Status
 
 ```
-Phase 0 — Foundations                          IN PROGRESS (PR open, awaiting CI green + acceptance)
-Phase 1 — Core Walking Skeleton                LOCKED (DRAFT architecture package exists; proposed split 1A/1B pending ADR-001)
+Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-16)
+Phase 1A — Core Onboarding Skeleton            IN PROGRESS (advanced core, see docs/phase-1/)
+Phase 1B — Reusable Credential Core            NOT STARTED (starts after Gate 1A)
 Phase 2 — Core Hardening                       LOCKED
 Phase 3 — AI/ML Platform                       LOCKED
 Phase 4 — Mock Ecosystem                       LOCKED
@@ -47,16 +47,29 @@ Tracked against your Phase Structure (rule #7):
   - Batch 6 `b2e3a23`: SECRETS_PATH placeholder + known-issues entry
   - Batch 7 `062da5b`: Docker Compose stack (postgres + valkey + api-gateway) + .env.example
   - Batch 8 `56b3917`: CI workflow (GitHub Actions, Postgres+Valkey service containers) + golangci-lint config
-- [ ] Testing — integration tests written and committed; CI run on PR confirms pass/fail
-- [ ] Security Review — manual check: no secrets in source control (visual pass done; scanner tooling is Phase 2)
-- [ ] Sprint Review — to be filled after PR merges and you accept
-- [ ] Retrospective — to be filled after PR merges
-- [ ] Phase Review — to be filled after PR merges
-- [ ] Phase Gate — **not yet passed** (requires CI green + your explicit acceptance)
+- [x] Testing — integration tests written and committed; locally `go vet` clean, `go build` clean,
+      `go test ./...` all packages pass (verified 2026-09-16)
+- [x] Security Review — manual check: no secrets in source control (visual pass done; scanner tooling is Phase 2)
+- [x] Sprint Review — scaffolding delivered as planned; 21 of 23 stories, 2 deferred by design
+- [x] Retrospective — see "Phase 0 Retrospective" below
+- [x] Phase Review — foundations serve Phase 1 without rework; contract corrections folded into Phase 1 epic P1.0
+- [x] Phase Gate — **PASSED 2026-09-16** by explicit product-owner acceptance
 
-## Open Items Before Phase Gate
+## Phase 0 Retrospective
 
-1. **CI must go green** on the PR. Fixes so far:
+- **What went well:** contract-first pipeline (OpenAPI -> oapi-codegen) proved itself before real
+  endpoints existed; the PII-scrub logging boundary landed before anything sensitive could be logged;
+  CI caught real issues (golangci-lint v2 schema, 9 errcheck findings, hardcoded Go path).
+- **What to change for Phase 1:** install Docker locally (integration tests currently rely on CI,
+  which slows the feedback loop considerably for a phase this size); install `golangci-lint` locally
+  so lint failures surface before pushing.
+- **Carried into Phase 1 (epic P1.0):** shared-schemas v0 corrections CR1-CR8
+  (`docs/phase-1/12-api-contract.md` §34.6), Compose/CI image alignment to PostgreSQL 18 / Valkey 9,
+  DB role split, depguard rules, PII-lint script.
+
+## Closed Items From the Phase 0 Gate
+
+1. **CI** on the PR. Fixes applied:
    - golangci-lint v2 config schema (`fe2ad43`, `d85fa3a`)
    - 9 `errcheck` findings (unchecked `Close`/`Remove`/`Kill`/`Setenv`) fixed; tests now use `t.Setenv`
    - `main_test.go` no longer hardcodes `/usr/local/go/bin/go` (breaks on Actions runners)
@@ -65,20 +78,40 @@ Tracked against your Phase Structure (rule #7):
    verified locally (no Docker on this machine) — CI confirms.
 2. **DoD spot-checks** — `/healthz` 503 test actually stops a container (integration test exists in
    `postgres_test.go`/`valkey_test.go`); confirm CI catches a deliberate bad push.
-3. **Your explicit acceptance** — you say "Phase 0 done" -> Phase Gate passes -> Phase 1 unlocks.
-4. Non-blocking deferred: S6 (LICENSE file), S7 (final Go module path — mechanical find-replace once org/repo name decided).
+3. **Explicit acceptance** — GIVEN 2026-09-16. Phase Gate passed; Phase 1 unlocked.
+4. Still deferred, non-blocking: S6 (LICENSE file), S7 (final Go module path — mechanical
+   find-replace once org/repo name is decided). Tracked in `docs/phase-0/known-issues.md`.
+5. **Open PR** `feature/phase-0-sprint-0.1-batch-1` -> `main` should still be merged on GitHub;
+   Phase 1 work branches from it in the meantime.
 
-## Phase 1 — Pre-Gate Planning (does not unlock Phase 1)
+## Phase 1 — Planning Status
 
-- [x] Architecture review and redesign of the *Phase 1 Advanced Reusable-KYC Core* baseline, written as a
-      **DRAFT** package in `docs/phase-1/` (README, 18 topic files, 25 ADRs). Covers the critique of the
-      baseline, the earlier baseline's reviewer notes (A1/A2), the `kyc-liveness-system` engine and the Phase 0 contracts.
-- [ ] **ADR-001 acceptance** (Phase 1 split into Gate 1A + Gate 1B; roadmap amendment). Until accepted,
-      `identity-gateway-roadmap.md`, `identity-gateway-tech-stack.md` and `cloud-development-production-plan.md`
-      stay as committed.
-- [ ] Open decisions OD-1 … OD-17 in `docs/phase-1/16-phase-boundaries-and-roadmap.md` §47.
-- [ ] Phase 1A backlog and sprint plan: after the Phase 0 gate passes and ADR-001 is accepted (epic P1.0).
-- Engine-side work (Provider Contract v1 change list E1–E22) is tracked for the liveness engine repo, not this repo.
+- [x] Architecture review and redesign of the *Phase 1 Advanced Reusable-KYC Core* baseline:
+      `docs/phase-1/` (README, 18 topic files, 25 ADRs, commit `5492cfa`). Covers the critique of the
+      baseline, the earlier baseline's reviewer notes (A1/A2), the `kyc-liveness-system` engine and
+      the Phase 0 contracts.
+- [x] **ADR-001 ACCEPTED (2026-09-16)** — Phase 1 delivered as Gate 1A then Gate 1B, building the
+      full advanced core. `identity-gateway-roadmap.md` and `identity-gateway-tech-stack.md` amended
+      accordingly.
+- [x] Scope decision: build **everything as designed** (both gates), not the lean/demo-first variant.
+- [ ] Phase 1A backlog and sprint plan — epic P1.0.
+- [ ] Open decisions OD-2 … OD-17 in `docs/phase-1/16-phase-boundaries-and-roadmap.md` §47; each is
+      needed before the epic that depends on it, not all up front.
+- Engine-side work (Provider Contract v1 change list E1–E22) is tracked for the liveness engine repo,
+  not this repo. **Ask the product owner for the current engine path before P1.12** — a newer copy
+  lives outside `~/Desktop/liveness/`.
+
+## Phase 1A — Implementation Progress
+
+Epics per `docs/phase-1/16-phase-boundaries-and-roadmap.md` §44.
+
+- [ ] P1.0 Gate and contract preparation
+- [ ] P1.1 Kernel (ids, FSM engine, audit chain, outbox, idempotency, auth, error model)
+- [ ] P1.2 Crypto library (strict JCS, Ed25519, AES-256-GCM envelope, KeyProvider, commitments)
+- [ ] P1.3 Verification and stand-ins
+- [ ] P1.4 Gates, scoring stub, policy
+- [ ] P1.5 Identity Block and holder biometric reference
+- [ ] **Gate 1A review**
 
 ## Decisions Log
 
@@ -99,6 +132,9 @@ Tracked against your Phase Structure (rule #7):
 - **Phase 1 planning (2026-09-15):** the advanced baseline conflicts with the committed roadmap
   (crypto Phase 2, ML Phase 3, consent/reuse Phase 5). Decision: write a DRAFT package and propose the
   amendment via ADR-001; do not edit the roadmap until accepted. (Source: `docs/phase-1/README.md`)
+- **Phase 0 gate + ADR-001 (2026-09-16):** product owner accepted Phase 0 as done and accepted
+  ADR-001, choosing to build the complete advanced core (Gate 1A then Gate 1B) rather than the lean
+  variant. Roadmap and tech stack amended the same day.
 - **Phase 1 key custody (proposed):** each institution's signing keys live in a separate signing-agent
   process with its own secrets mount; never in PostgreSQL or the core. (Source: ADR-018)
 - **Phase 1 liveness integration (proposed):** Liveness Provider Contract v1 + engine change list; the core

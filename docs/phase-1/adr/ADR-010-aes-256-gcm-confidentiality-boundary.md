@@ -1,6 +1,6 @@
 # ADR-010: AES-256-GCM Confidentiality Boundary with Envelope Encryption
 
-- **Status:** Proposed (2026-09-15)
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15)
 - **Phase impact:** 1A (at-rest envelope, local keyring); Phase 2 (OpenBao, HPKE delivery, epoch KEKs); Phase 6 (KMS/HSM)
 - **Related:** [07 §22](../07-encryption.md#22-aes-encryption)
 

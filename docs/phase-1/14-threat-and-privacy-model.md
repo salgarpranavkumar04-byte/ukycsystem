@@ -1,6 +1,6 @@
 # uKYC Phase 1 — Threat Model and Privacy Model
 
-> **Status:** DRAFT. See [README](README.md). This is a design-time threat model. The roadmap requires the
+> **Status:** Accepted 2026-09-16 — implementation baseline. See [README](README.md). This is a design-time threat model. The roadmap requires the
 > Phase 2 "threat model v1" to map threats to controls that exist *in code*; this document supplies the
 > control design those mappings will cite.
 

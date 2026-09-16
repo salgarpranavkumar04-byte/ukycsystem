@@ -1,6 +1,6 @@
 # ADR-005: Non-Transitive Relationship Semantics
 
-- **Status:** Proposed (2026-09-15)
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15)
 - **Phase impact:** 1B
 - **Related:** [02 §9.4 Q15–Q16](../02-identity-blocks-and-reliance-graph.md#94-answers-to-the-sixteen-hard-questions), [04 §14.6](../04-credential-and-presentation.md#146-reliance-based-issuance-cap-non-transitivity)
 

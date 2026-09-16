@@ -1,6 +1,6 @@
 # ADR-008: Bank A Signs; Bank B Verifies with Bank A's Registered Public Key
 
-- **Status:** Proposed (2026-09-15). Non-negotiable per the Master Prompt.
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15). Non-negotiable per the Master Prompt.
 - **Phase impact:** 1B; custody hardening Phase 2; institution-operated agents Phase 5
 - **Related:** [06 §20](../06-signatures-trust-registry-keys.md#20-bank-signature-architecture), [ADR-009](ADR-009-public-key-trust-registry.md), [ADR-018](ADR-018-institution-signing-agent-custody.md)
 

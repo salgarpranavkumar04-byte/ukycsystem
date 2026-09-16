@@ -1,6 +1,6 @@
 # ADR-020: Single-Capture Holder Verification Bound to Consent
 
-- **Status:** Proposed (2026-09-15)
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15)
 - **Phase impact:** 1B; device-key binding Phase 2; injection detection Phase 3–4
 - **Related:** [04 §17](../04-credential-and-presentation.md#17-transfer-time-liveness), [04 §18](../04-credential-and-presentation.md#18-holder-matching), [08 §23.4](../08-consent-authorization-revocation.md#234-capture-and-binding)
 

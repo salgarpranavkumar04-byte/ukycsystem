@@ -1,6 +1,6 @@
 # uKYC Phase 1 — API Contract Direction
 
-> **Status:** DRAFT. This is the contract direction to be normalised into OpenAPI 3.1 in
+> **Status:** Accepted 2026-09-16 — implementation baseline. This is the contract direction to be normalised into OpenAPI 3.1 in
 > `packages/shared-schemas/openapi/` at the start of Phase 1 (P1.0/P1.1). **`ukyc.yaml` is not changed by
 > this package**, because adding paths changes the generated strict-server interface and would break the
 > Phase 0 build. See [README](README.md).

@@ -1,6 +1,6 @@
 # uKYC Phase 1 — Encryption Architecture
 
-> **Status:** DRAFT — crypto library in Phase 1A; materialisation in Phase 1B. See [README](README.md).
+> **Status:** Accepted 2026-09-16 — implementation baseline; crypto library in Phase 1A; materialisation in Phase 1B. See [README](README.md).
 > Related: [ADR-010](adr/ADR-010-aes-256-gcm-confidentiality-boundary.md).
 
 ## 22. AES Encryption

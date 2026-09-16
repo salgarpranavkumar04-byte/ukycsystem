@@ -1,6 +1,6 @@
 # uKYC Phase 1 — Credentials, Transfer, Liveness and Holder Matching
 
-> **Status:** DRAFT — Phase 1B (initial liveness and identity match evidence land in Phase 1A). See [README](README.md).
+> **Status:** Accepted 2026-09-16 — implementation baseline; Phase 1B (initial liveness and identity-match evidence land in Phase 1A). See [README](README.md).
 > Canonical state names: [10-state-machines.md](10-state-machines.md). Related ADRs:
 > [ADR-006](adr/ADR-006-separate-initial-and-transfer-liveness.md), [ADR-007](adr/ADR-007-separate-liveness-and-holder-match.md),
 > [ADR-015](adr/ADR-015-immutable-historical-credentials.md), [ADR-016](adr/ADR-016-no-implicit-global-score.md),

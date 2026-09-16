@@ -1,6 +1,6 @@
 # uKYC Phase 1 — Bank Signatures, Trust Registry and Keys
 
-> **Status:** DRAFT — Phase 1B scope (contracts and crypto library land in 1A). See [README](README.md).
+> **Status:** Accepted 2026-09-16 — implementation baseline; Phase 1B scope (contracts and crypto library land in 1A). See [README](README.md).
 > Related: [ADR-008](adr/ADR-008-bank-a-signs-bank-b-verifies.md), [ADR-009](adr/ADR-009-public-key-trust-registry.md),
 > [ADR-018](adr/ADR-018-institution-signing-agent-custody.md), [ADR-019](adr/ADR-019-issuance-receipts-and-signed-status-lists.md).
 

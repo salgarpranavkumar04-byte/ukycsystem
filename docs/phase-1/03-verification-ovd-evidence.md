@@ -1,6 +1,6 @@
 # uKYC Phase 1 — Verification, OVD and Evidence
 
-> **Status:** DRAFT — Phase 1A. See [README](README.md). Canonical states: [10-state-machines.md](10-state-machines.md).
+> **Status:** Accepted 2026-09-16 — implementation baseline; Phase 1A. See [README](README.md). Canonical states: [10-state-machines.md](10-state-machines.md).
 > Related: [ADR-002](adr/ADR-002-separate-lifecycle-state-machines.md), [ADR-013](adr/ADR-013-ml-engine-separated-from-kyc-policy.md).
 
 ## 11. Verification Architecture

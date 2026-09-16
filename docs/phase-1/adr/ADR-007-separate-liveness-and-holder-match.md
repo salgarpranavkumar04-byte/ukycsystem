@@ -1,6 +1,6 @@
 # ADR-007: Separate Liveness and Holder Match Assertions
 
-- **Status:** Proposed (2026-09-15)
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15)
 - **Phase impact:** 1A, 1B
 - **Related:** [04 §18.2](../04-credential-and-presentation.md#182-outcome-matrix), [ADR-020](ADR-020-single-capture-holder-verification.md)
 

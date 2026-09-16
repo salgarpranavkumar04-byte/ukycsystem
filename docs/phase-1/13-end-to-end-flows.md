@@ -1,6 +1,6 @@
 # uKYC Phase 1 — End-to-End Flows and Failure Recovery
 
-> **Status:** DRAFT. See [README](README.md). State names: [10-state-machines.md](10-state-machines.md).
+> **Status:** Accepted 2026-09-16 — implementation baseline. See [README](README.md). State names: [10-state-machines.md](10-state-machines.md).
 > Diagrams show the happy path unless labelled; every alternative ends in an explicit terminal state listed in §39.
 
 ## 36. Initial KYC Sequence Diagram

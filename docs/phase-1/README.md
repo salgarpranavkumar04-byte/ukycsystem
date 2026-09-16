@@ -1,10 +1,11 @@
 # uKYC Phase 1 — Advanced Reusable-KYC Core: Architecture Package
 
-> **Status: DRAFT (pre-gate planning).**
-> - **Phase 1 is LOCKED.** Per `docs/phase-status.md`, the Phase 0 gate has not yet passed.
-> - This package is architecture and planning documentation only. It authorises no implementation.
-> - It proposes a roadmap amendment ([ADR-001](adr/ADR-001-advanced-phase-1-core.md)) that the product owner must accept before `docs/identity-gateway-roadmap.md` and `docs/identity-gateway-tech-stack.md` are changed.
-> - Last updated: 2026-09-15.
+> **Status: ACCEPTED — this is the implementation baseline for Phase 1.**
+> - **Phase 0 gate passed and Phase 1 is unlocked** (2026-09-16). See `docs/phase-status.md`.
+> - **All 25 ADRs are accepted**, including [ADR-001](adr/ADR-001-advanced-phase-1-core.md) (Phase 1A then Phase 1B, building the full advanced core).
+> - `docs/identity-gateway-roadmap.md` and `docs/identity-gateway-tech-stack.md` have been amended to match.
+> - Implementation progress is tracked in `docs/phase-status.md`; epics are in [16 §44](16-phase-boundaries-and-roadmap.md#44-implementation-roadmap).
+> - Last updated: 2026-09-16.
 
 ## What This Package Is
 
@@ -26,12 +27,13 @@ Prompt*. It:
    - no premature blockchain;
 3. makes the result implementation-ready and phase-aware (Phase 1A / 1B split).
 
-## Planning Decisions Recorded (2026-09-15)
+## Decisions Recorded
 
 | Decision | Choice |
 |---|---|
-| Treatment of the phase-gate conflict | Draft package + proposed roadmap amendment; roadmap files untouched until acceptance |
+| Treatment of the phase-gate conflict | 2026-09-15: draft package + proposed amendment. 2026-09-16: **accepted**; roadmap and tech stack amended |
 | Package format | Multi-file markdown under `docs/phase-1/`, one file per ADR |
+| Phase 1 scope (2026-09-16) | Build **everything as designed**: Gate 1A then Gate 1B, not the lean or demo-first variant |
 | Bank signing-key custody in Phase 1 | Separate per-institution signing-agent process; dev keys from a mounted secrets path, never PostgreSQL |
 | Liveness engine integration | Provider Contract v1 + engine change list; core uses a labelled stand-in and an HTTP adapter flagged `UNVALIDATED_MODEL` |
 
@@ -114,7 +116,7 @@ Prompt*. It:
 
 ## 45. ADRs
 
-All ADRs have status **Proposed**.
+All ADRs have status **Accepted** (2026-09-16).
 
 **Required by the Master Prompt:**
 

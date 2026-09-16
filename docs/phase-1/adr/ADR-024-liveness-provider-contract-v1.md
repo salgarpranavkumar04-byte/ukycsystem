@@ -1,6 +1,6 @@
 # ADR-024: Liveness Provider Contract v1
 
-- **Status:** Proposed (2026-09-15). Integration approach selected by the product owner during planning.
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15). Integration approach selected by the product owner during planning.
 - **Phase impact:** 1A (contract), 1B (adapter, conformance), Phase 3 (validated implementation)
 - **Related:** [05 §19.2](../05-liveness-engine-integration.md#192-provider-contract-v1), [05 §19.3](../05-liveness-engine-integration.md#193-required-engine-change-list)
 

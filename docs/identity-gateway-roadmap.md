@@ -24,14 +24,26 @@ So: you'll act as both roles sequentially, but the contract boundary in `/packag
 | Phase | Focus | Depends on | Exit criteria |
 |---|---|---|---|
 | 0 | Foundations | — | Repo, contracts, local infra running |
-| 1 | Core walking skeleton | 0 | End-to-end single-institution flow, deterministic score-v1 |
-| 2 | Core hardening | 1 | Real crypto, webhooks, step-up, observability, threat model v1 |
+| 1A | Core onboarding skeleton (single institution) | 0 | End-to-end single-institution flow with stand-ins, hard gates, `score-stub-v0`, encrypted versioned Identity Block, hash-chained audit |
+| 1B | Reusable credential core (simulated institutions) | 1A | Bank A signs, Bank B verifies via trust registry + status list, consented single-capture holder verification, delivery, reliance links |
+| 2 | Core hardening | 1B | Key custody outside the host (OpenBao), HPKE delivery, WebAuthn holder binding, webhooks, step-up, observability, threat model v1 mapped to code |
 | 3 | AI/ML platform | 2 | Real liveness, document AI, matching feed real scoring features |
 | 4 | Mock ecosystem | 3 | Adversarial test harness Core+ML survive |
 | 5 | Multi-institution trust mesh + ledger | 4 | Cross-institution reuse + consent, privacy-preserving |
 | 6 | Production ops & scale | 5 | Deployed, measured, DR-tested, legally reviewed |
 
 Phases 0–3 are where most of the "does this system actually work" risk lives. Phases 5–6 are large and important but should **not** block getting Phases 0–3 solid — the source doc is explicit about this (§84, §24 in the ML doc): don't let consortium/blockchain ambition gate a working single-institution flow.
+
+> **Amendment (2026-09-16, ADR-001 accepted).** Phase 1 was originally a single-institution walking
+> skeleton. It is now delivered as **Phase 1A** (that original scope, unchanged in intent) followed by
+> **Phase 1B**, which builds the reusable-credential core — issuer signing, trust registry, consent,
+> holder verification and credential reuse — inside one deployment hosting simulated institutions.
+> Each sub-phase has its own full Phase Gate. Narrow parts of Phases 2 and 5 move earlier in minimal
+> form only; the rest of those phases is unchanged. The reasoning, the item-by-item reconciliation and
+> the justification for each moved item are in
+> [`docs/phase-1/16-phase-boundaries-and-roadmap.md`](phase-1/16-phase-boundaries-and-roadmap.md) and
+> [`ADR-001`](phase-1/adr/ADR-001-advanced-phase-1-core.md). The full architecture is in
+> [`docs/phase-1/`](phase-1/README.md).
 
 ---
 
@@ -66,9 +78,13 @@ Phases 0–3 are where most of the "does this system actually work" risk lives. 
 
 ---
 
-## 3. Phase 1 — Core Walking Skeleton (single institution)
+## 3. Phase 1A — Core Onboarding Skeleton (single institution)
 
-**Goal:** prove the entire pipeline end-to-end with deliberately simple stand-ins for anything not built yet. This is the single most important phase to get *architecturally* right, because everything downstream plugs into these seams.
+**Goal:** prove the entire onboarding pipeline end-to-end with deliberately simple stand-ins for anything not built yet. This is the single most important phase to get *architecturally* right, because everything downstream plugs into these seams.
+
+> Detailed design: [`docs/phase-1/`](phase-1/README.md). Epics P1.0–P1.5 in
+> [§44 of the phase-boundaries doc](phase-1/16-phase-boundaries-and-roadmap.md#44-implementation-roadmap).
+> The items below are the roadmap-level commitments; the Phase 1 package refines each one.
 
 ### 3.1 Session state machine (§41 of master doc)
 - [ ] States: `CREATED → DOCUMENT_PENDING → DOCUMENT_VERIFIED → LIVENESS_PENDING → LIVENESS_VERIFIED → IDENTITY_PENDING → IDENTITY_VERIFIED → SCORING → DECISION_MADE`, plus terminal `VERIFIED / REJECTED / MANUAL_REVIEW / EXPIRED / CANCELLED`.
@@ -89,18 +105,19 @@ Phases 0–3 are where most of the "does this system actually work" risk lives. 
   // to the real Mock Ecosystem later.
   ```
 
-### 3.4 Scoring Engine v1 — **the corrected architecture, from day one**
-Do **not** implement `SUM(w_i·f_i) × PRODUCT(1−p_j)` as the production model. Implement the layered version immediately, just with a small feature set:
+### 3.4 Scoring boundary — **amended 2026-09-16 (ADR-014)**
+The layered pipeline stays exactly as below, and hard gates are implemented for real. What changed: the **mathematical model is deferred** to the phase in which the scoring engine is actually designed. Phase 1A ships the contract plus a deterministic, clearly labelled stub.
 
 ```
-Evidence → Signal → Feature → Hard Gates → Base Score → Bounded Adjustment → Clamp[0,1000] → Tier → Decision
+Evidence → Signal → Feature → Hard Gates → [Scoring Engine] → ScoreResult → Policy → Decision
 ```
 
-- [ ] Feature set for v1: `identity_assurance`, `document_authenticity`, `liveness_assurance` (fed by stand-ins for now).
-- [ ] One hard gate implemented for real: invalid/missing evidence signature → immediate `REJECTED`, never just a score penalty (§15).
-- [ ] Weights live in a versioned policy config file, not in code (§26): `policy-v1.json`.
-- [ ] `ScoreResult` audit record: `score, tier, decision, model_version="score-v1", policy_version="policy-v1", input_hash, reason_codes`.
-- [ ] Determinism test: identical input → identical score, every run, forever (until you deliberately bump `model_version`).
+- [ ] Hard gates evaluated **outside and before** scoring; a gate failure means the engine is never called (§15). Full catalogue in [`09 §28.2`](phase-1/09-scoring-and-policy-boundaries.md#282-hard-gate-catalogue).
+- [ ] `ScoringEngine` interface + `ScoringInput v1` / `ScoreResult v1` contracts, with `status = GENERATED | NOT_SCORED | ERRORED`.
+- [ ] `score-stub-v0`: deterministic, bounded `[0,1000]`, `tier="STUB"`, `use_score=false` in policy. Not a risk measure.
+- [ ] Weights, features, calibration and tiers: **deferred**, designed when the scoring engine is built. `score-v1` in §9 below shifts accordingly.
+- [ ] `ScoreResult` audit record keeps its shape: `score, tier, model_version, policy_version, feature_schema_version, input_hash (keyed), reason_codes`.
+- [ ] Determinism test: identical input → identical result, every run, forever (until you deliberately bump `model_version`).
 
 ### 3.5 Policy Engine v1
 - [ ] Outcomes: `VERIFIED`, `MANUAL_REVIEW`, `REJECTED` (defer `STEP_UP_REQUIRED` to Phase 2, since step-up needs WebAuthn/re-evaluation machinery that isn't built yet).
@@ -114,7 +131,26 @@ Evidence → Signal → Feature → Hard Gates → Base Score → Bounded Adjust
 - [ ] Scoring: determinism, bounds (`0 ≤ score ≤ 1000`), hard-gate-cannot-be-overridden-by-score.
 - [ ] End-to-end: create session → feed stand-in evidence → get decision + full audit trail.
 
-**Exit criteria:** you can create a session, push it through the whole pipeline with canned evidence, and get a reproducible, auditable decision with reason codes — no ML, no real crypto yet, no blockchain, one institution.
+**Exit criteria (Gate 1A):** you can create a session, push it through the whole pipeline with labelled stand-in evidence, and get a reproducible, auditable decision with reason codes, ending in an activated, encrypted, versioned Identity Block with a hash-chained audit trail — no ML, no issuer signing yet, no blockchain, one institution. Full checklist: [`16 §44.1`](phase-1/16-phase-boundaries-and-roadmap.md#441-gate-checklists).
+
+---
+
+## 3B. Phase 1B — Reusable Credential Core (simulated institutions)
+
+**Goal:** prove the product's central proposition inside one deployment: KYC performed once by Bank A becomes a signed, auditable credential that Bank B can rely on after fresh holder verification and explicit consent.
+
+Epics P1.6–P1.13. Detailed design in [`docs/phase-1/`](phase-1/README.md); the highlights:
+
+- [ ] **Institution signing agents** (ADR-018): per-institution key custody in a separate process; the core never holds a bank signing key.
+- [ ] **Trust registry** (ADR-009): append-only hash chain, pinned offline root, root-certified operational keys, institution co-signatures on key registration, signed checkpoints.
+- [ ] **Issuance** (ADR-019): Ed25519 over strict RFC 8785 JCS, transparency receipts, issuer-signed status lists, immutable credentials with lineage.
+- [ ] **Isolated verifier**: sees only credential bytes, a registry snapshot and status lists; enforced by `depguard` and a restricted DB role.
+- [ ] **Holder channel + consent** (ADR-020): platform-rendered consent, single challenge-bound capture producing separate liveness and 1:1 holder-match evidence, consent granted only with a verified holder.
+- [ ] **Transfer + delivery**: signature and status verified before any biometric capture; re-checks at authorization and release; claims materialised into the relying institution's own custody.
+- [ ] **Reuse onboarding + reliance links** (ADR-021): relier-owned, presentation-derived, non-transitive; the issuer never learns who relied.
+- [ ] **Liveness Provider Contract v1** (ADR-024): signals only, never decisions; engine results labelled `UNVALIDATED_MODEL` and blocked outside dev/test.
+
+**Exit criteria (Gate 1B):** Bank A's agent issues a receipted credential; Bank B verifies it independently, the holder consents and passes single-capture verification, claims are delivered, Bank B completes its own reuse onboarding, and a reliance link exists — with every failure path terminating explicitly and audibly. Full checklist: [`16 §44.1`](phase-1/16-phase-boundaries-and-roadmap.md#441-gate-checklists).
 
 ---
 
@@ -122,7 +158,7 @@ Evidence → Signal → Feature → Hard Gates → Base Score → Bounded Adjust
 
 **Goal:** the parts of "production-grade" that are pure engineering discipline, independent of ML or multi-institution complexity.
 
-- [ ] **Document encryption** (§35): ephemeral symmetric key + AEAD, key wrapped via a properly-designed public-key mechanism (X25519 + HKDF + AEAD, or HPKE directly) — not "AES with the bank's public key."
+- [ ] **Document delivery encryption** (§35): HPKE (RFC 9180) to the relying institution's registered encryption key — not "AES with the bank's public key". *(Amended: AES-256-GCM envelope encryption **at rest** already lands in Phase 1A, because Phase 1 persists real claim data and biometric templates. Phase 2 adds push delivery and moves key custody into OpenBao.)*
 - [ ] **Webhook security** (§36): signing, timestamp, nonce/idempotency, replay prevention, retry with backoff, dead-letter queue.
 - [ ] **WebAuthn/passkeys** (§33) via a vetted library — never hand-rolled.
 - [ ] **Step-up flow** (§22): `STEP_UP_REQUIRED` outcome, additional-evidence submission, full decision history preserved (initial score → step-up → final score, both visible in audit).
@@ -201,7 +237,8 @@ Since you flagged this as something you'll keep advancing — here's the intende
 
 | Version | Introduced | What changes |
 |---|---|---|
-| `score-v1` | Phase 1 | 3 stand-in features, 1 hard gate, weighted base score, bounded adjustment |
+| `score-stub-v0` | Phase 1A | Contract only: deterministic, bounded, labelled stub. Hard gates are real; `use_score=false`. Not a risk measure (ADR-014) |
+| `score-v1` | When the scoring engine is designed | Features, weights, normalisation, bounded adjustment, tiers, calibration — the work deliberately deferred out of Phase 1 |
 | `score-v2` | Phase 3 | Real ML-derived features (liveness, document authenticity, biometric match) with genuine confidence/quality/freshness weighting |
 | `score-v3`+ | Phase 5–6 | Cross-institution risk-signal features, consortium reputation feature category, richer conflicting-signal precedence |
 | ML-assisted (optional, future) | Post-Phase 6 | Deterministic rules stay authoritative; an ML model runs alongside as a *challenger* signal, never replacing the policy layer (§66 of ML doc) |

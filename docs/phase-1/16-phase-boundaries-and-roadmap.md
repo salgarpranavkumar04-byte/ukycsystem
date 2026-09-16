@@ -1,8 +1,7 @@
 # uKYC Phase 1 — Phase Boundaries, Roadmap and Open Decisions
 
-> **Status:** DRAFT — **proposal**. Nothing here changes `docs/identity-gateway-roadmap.md`,
-> `docs/identity-gateway-tech-stack.md` or `docs/cloud-development-production-plan.md` until the product owner
-> accepts [ADR-001](adr/ADR-001-advanced-phase-1-core.md). Phase 1 stays **LOCKED** until the Phase 0 gate passes.
+> **Status:** Accepted 2026-09-16 — implementation baseline. [ADR-001](adr/ADR-001-advanced-phase-1-core.md) was accepted on 2026-09-16 and
+> `docs/identity-gateway-roadmap.md` plus `docs/identity-gateway-tech-stack.md` have been amended to match.
 
 ## 43. Phase Boundaries
 

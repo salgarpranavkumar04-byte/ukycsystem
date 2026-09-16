@@ -1,6 +1,6 @@
 # ADR-011: PostgreSQL Is Authoritative for Security-Relevant State
 
-- **Status:** Proposed (2026-09-15)
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15)
 - **Phase impact:** 1A onward
 - **Related:** [11 §33](../11-events-audit-data-model-cache.md#33-database-model), [11 §35](../11-events-audit-data-model-cache.md#35-cache-valkey-and-redis-strategy)
 

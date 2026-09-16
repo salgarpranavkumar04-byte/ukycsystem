@@ -1,6 +1,6 @@
 # uKYC Phase 1 — Identity Blocks and the Reliance Graph
 
-> **Status:** DRAFT — Identity Block in Phase 1A; reliance links in Phase 1B. See [README](README.md).
+> **Status:** Accepted 2026-09-16 — implementation baseline; Identity Block in Phase 1A; reliance links in Phase 1B. See [README](README.md).
 > Related: [ADR-003](adr/ADR-003-separate-identity-block-and-credential.md), [ADR-004](adr/ADR-004-identity-block-graph-not-global-record.md),
 > [ADR-005](adr/ADR-005-non-transitive-relationships.md), [ADR-021](adr/ADR-021-relier-owned-presentation-derived-links.md).
 

@@ -1,6 +1,6 @@
 # ADR-004: Identity Block Graph Rather Than Global Customer Record
 
-- **Status:** Proposed (2026-09-15)
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15)
 - **Phase impact:** 1B (reliance links); Phase 5 (match-derived links, pairwise identifiers)
 - **Related:** [02 §8](../02-identity-blocks-and-reliance-graph.md#8-identity-block-graph), [ADR-005](ADR-005-non-transitive-relationships.md), [ADR-021](ADR-021-relier-owned-presentation-derived-links.md)
 

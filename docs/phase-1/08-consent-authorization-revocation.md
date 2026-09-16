@@ -1,6 +1,6 @@
 # uKYC Phase 1 — Consent, Authorization and Revocation
 
-> **Status:** DRAFT — Phase 1B (tenant authentication and authorization kernel in Phase 1A). See [README](README.md).
+> **Status:** Accepted 2026-09-16 — implementation baseline; Phase 1B (tenant authentication and authorization kernel in Phase 1A). See [README](README.md).
 > FSMs: [30.15 Consent](10-state-machines.md#3015-consent), [30.16 Authorization](10-state-machines.md#3016-authorization),
 > [30.13 Credential](10-state-machines.md#3013-credential).
 

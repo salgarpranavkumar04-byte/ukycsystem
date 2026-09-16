@@ -1,6 +1,6 @@
 # ADR-001: Advanced Phase 1 Core, Delivered as Phase 1A and Phase 1B
 
-- **Status:** Proposed (2026-09-15). Requires product-owner acceptance **before** any Phase 1 implementation.
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15). Accepted by the product owner together with the Phase 0 gate.
 - **Phase impact:** Amends `docs/identity-gateway-roadmap.md` Phase 1 exit criteria and moves narrow parts of Phase 2 and Phase 5 earlier (see [16 Roadmap Reconciliation](../16-phase-boundaries-and-roadmap.md#roadmap-reconciliation)).
 - **Related:** [00 H8](../00-baseline-critique.md#b-high-findings), [16 §43](../16-phase-boundaries-and-roadmap.md#43-phase-boundaries), [ADR-014](ADR-014-scoring-engine-deferred-design.md)
 

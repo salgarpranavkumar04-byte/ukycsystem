@@ -1,6 +1,6 @@
 # uKYC Phase 1 — Risk Register and Architecture Quality Assessment
 
-> **Status:** DRAFT. See [README](README.md).
+> **Status:** Accepted 2026-09-16 — implementation baseline. See [README](README.md).
 
 ## 46. Risk Register
 

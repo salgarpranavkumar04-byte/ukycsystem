@@ -1,6 +1,6 @@
 # uKYC Phase 1 — Liveness Engine Integration
 
-> **Status:** DRAFT — contract in Phase 1A, adapter and conformance tests in Phase 1B. See [README](README.md).
+> **Status:** Accepted 2026-09-16 — implementation baseline; contract in Phase 1A, adapter and conformance tests in Phase 1B. See [README](README.md).
 > Related: [ADR-013](adr/ADR-013-ml-engine-separated-from-kyc-policy.md), [ADR-024](adr/ADR-024-liveness-provider-contract-v1.md).
 > Engine paths below are relative to `~/Desktop/liveness/test 1/kyc-liveness-system/` (outside this repo).
 

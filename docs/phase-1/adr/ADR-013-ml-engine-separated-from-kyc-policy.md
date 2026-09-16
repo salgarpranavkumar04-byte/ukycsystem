@@ -1,6 +1,6 @@
 # ADR-013: ML Engine Separated from KYC Policy and Decisions
 
-- **Status:** Proposed (2026-09-15)
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15)
 - **Phase impact:** 1A (contract, stand-ins), 1B (adapter), Phase 3 (validated models)
 - **Related:** [05](../05-liveness-engine-integration.md), [ADR-024](ADR-024-liveness-provider-contract-v1.md)
 

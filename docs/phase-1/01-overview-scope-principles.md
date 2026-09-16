@@ -1,7 +1,7 @@
 # uKYC Phase 1 — Overview, Scope and Principles
 
-> **Status:** DRAFT — Phase 1 architecture package ([README](README.md)). Phase 1 is **LOCKED** until the
-> Phase 0 gate passes and [ADR-001](adr/ADR-001-advanced-phase-1-core.md) is accepted.
+> **Status:** Accepted 2026-09-16 — Phase 1 implementation baseline ([README](README.md)).
+> Phase 1 is unlocked; [ADR-001](adr/ADR-001-advanced-phase-1-core.md) is accepted.
 
 ## 1. Executive Summary
 

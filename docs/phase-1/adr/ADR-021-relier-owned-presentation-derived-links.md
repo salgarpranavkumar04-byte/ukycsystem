@@ -1,6 +1,6 @@
 # ADR-021: Relier-Owned, Presentation-Derived Reliance Links
 
-- **Status:** Proposed (2026-09-15)
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15)
 - **Phase impact:** 1B; match-derived links Phase 5
 - **Related:** [02 §8](../02-identity-blocks-and-reliance-graph.md#8-identity-block-graph), [02 §9](../02-identity-blocks-and-reliance-graph.md#9-link-semantics)
 

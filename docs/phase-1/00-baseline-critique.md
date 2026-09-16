@@ -1,7 +1,7 @@
 # uKYC Phase 1 — Architectural Critique of the Baseline
 
-> **Status:** DRAFT — part of the Phase 1 architecture package ([README](README.md)). Phase 1 remains
-> **LOCKED** until the Phase 0 gate passes and ADR-001 is accepted.
+> **Status:** Accepted 2026-09-16 — part of the Phase 1 implementation baseline ([README](README.md)).
+> Phase 1 is unlocked; all 25 ADRs are accepted.
 
 This document is the "required architectural critique" of the Master Prompt. It does not rubber-stamp
 anything. Every finding carries evidence, a severity, the concrete consequence, and a pointer to the

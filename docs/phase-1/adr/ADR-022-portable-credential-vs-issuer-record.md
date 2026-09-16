@@ -1,6 +1,6 @@
 # ADR-022: PortableCredential Separate from IssuerCredentialRecord
 
-- **Status:** Proposed (2026-09-15). Open decision OD-2 asks the product owner to confirm.
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15). Open decision OD-2 asks the product owner to confirm.
 - **Phase impact:** 1B
 - **Related:** [04 §14.1–14.2](../04-credential-and-presentation.md#141-two-records-one-credential), [ADR-016](ADR-016-no-implicit-global-score.md)
 

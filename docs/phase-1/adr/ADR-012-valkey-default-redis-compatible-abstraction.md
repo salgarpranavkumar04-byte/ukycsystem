@@ -1,6 +1,6 @@
 # ADR-012: Valkey Default, Redis-Compatible Abstraction, Narrow Cache Role
 
-- **Status:** Proposed (2026-09-15)
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15)
 - **Phase impact:** 1A onward; Valkey Streams optional in Phase 3
 - **Related:** [11 §35](../11-events-audit-data-model-cache.md#35-cache-valkey-and-redis-strategy)
 

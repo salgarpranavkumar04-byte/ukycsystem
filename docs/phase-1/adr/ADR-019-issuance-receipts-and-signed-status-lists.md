@@ -1,6 +1,6 @@
 # ADR-019: Issuance Transparency Receipts and Issuer-Signed Status Lists
 
-- **Status:** Proposed (2026-09-15)
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15)
 - **Phase impact:** 1B
 - **Related:** [06 §21.2](../06-signatures-trust-registry-keys.md#212-registry-structure), [08 §25.2](../08-consent-authorization-revocation.md#252-credential-status-mechanism)
 

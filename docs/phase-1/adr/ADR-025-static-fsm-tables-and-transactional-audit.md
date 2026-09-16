@@ -1,6 +1,6 @@
 # ADR-025: Static FSM Tables with Transactional Events, Audit and Outbox
 
-- **Status:** Proposed (2026-09-15)
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15)
 - **Phase impact:** 1A
 - **Related:** [10 §30.0](../10-state-machines.md#300-kernel-rules-and-legend), [11 §31–32](../11-events-audit-data-model-cache.md#31-event-model)
 

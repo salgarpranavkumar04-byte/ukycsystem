@@ -1,6 +1,6 @@
 # uKYC Phase 1 — Testing Strategy
 
-> **Status:** DRAFT. See [README](README.md). Tooling follows `docs/identity-gateway-tech-stack.md` §11.
+> **Status:** Accepted 2026-09-16 — implementation baseline. See [README](README.md). Tooling follows `docs/identity-gateway-tech-stack.md` §11.
 
 ## 42. Testing Strategy
 

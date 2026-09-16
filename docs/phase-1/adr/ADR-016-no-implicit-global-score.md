@@ -1,6 +1,6 @@
 # ADR-016: No Implicit Global Score
 
-- **Status:** Proposed (2026-09-15)
+- **Status:** Accepted (2026-09-16; proposed 2026-09-15)
 - **Phase impact:** 1A, 1B
 - **Related:** [04 §14.1](../04-credential-and-presentation.md#141-two-records-one-credential), [ADR-022](ADR-022-portable-credential-vs-issuer-record.md)
 
