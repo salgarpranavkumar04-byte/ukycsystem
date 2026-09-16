@@ -1,7 +1,9 @@
 # uKYC — Project Phase Status
 
-_Last updated: Phase 0 Sprint 0.1 — all 8 implementation batches committed on
-`feature/phase-0-sprint-0.1-batch-1`; PR open against `main`; awaiting CI green + acceptance._
+_Last updated: 2026-09-15 — Phase 0 Sprint 0.1: all 8 implementation batches committed on
+`feature/phase-0-sprint-0.1-batch-1`; PR open against `main`; awaiting CI green + acceptance.
+Phase 1 pre-gate planning: DRAFT architecture package written in `docs/phase-1/` on branch
+`docs/phase-1-architecture-draft` (not yet committed). Phase 1 remains LOCKED._
 
 **Bring this file into any new planning chat**, along with `identity-gateway-tech-stack.md`,
 `identity-gateway-roadmap.md`, and `cloud-development-production-plan.md`. Together they're
@@ -16,7 +18,7 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 
 ```
 Phase 0 — Foundations                          IN PROGRESS (PR open, awaiting CI green + acceptance)
-Phase 1 — Core Walking Skeleton                LOCKED
+Phase 1 — Core Walking Skeleton                LOCKED (DRAFT architecture package exists; proposed split 1A/1B pending ADR-001)
 Phase 2 — Core Hardening                       LOCKED
 Phase 3 — AI/ML Platform                       LOCKED
 Phase 4 — Mock Ecosystem                       LOCKED
@@ -66,6 +68,18 @@ Tracked against your Phase Structure (rule #7):
 3. **Your explicit acceptance** — you say "Phase 0 done" -> Phase Gate passes -> Phase 1 unlocks.
 4. Non-blocking deferred: S6 (LICENSE file), S7 (final Go module path — mechanical find-replace once org/repo name decided).
 
+## Phase 1 — Pre-Gate Planning (does not unlock Phase 1)
+
+- [x] Architecture review and redesign of the *Phase 1 Advanced Reusable-KYC Core* baseline, written as a
+      **DRAFT** package in `docs/phase-1/` (README, 18 topic files, 25 ADRs). Covers the critique of the
+      baseline, the earlier baseline's reviewer notes (A1/A2), the `kyc-liveness-system` engine and the Phase 0 contracts.
+- [ ] **ADR-001 acceptance** (Phase 1 split into Gate 1A + Gate 1B; roadmap amendment). Until accepted,
+      `identity-gateway-roadmap.md`, `identity-gateway-tech-stack.md` and `cloud-development-production-plan.md`
+      stay as committed.
+- [ ] Open decisions OD-1 … OD-17 in `docs/phase-1/16-phase-boundaries-and-roadmap.md` §47.
+- [ ] Phase 1A backlog and sprint plan: after the Phase 0 gate passes and ADR-001 is accepted (epic P1.0).
+- Engine-side work (Provider Contract v1 change list E1–E22) is tracked for the liveness engine repo, not this repo.
+
 ## Decisions Log
 
 - **Code host:** GitHub, private repository, throughout development. GitHub Actions for CI.
@@ -82,6 +96,14 @@ Tracked against your Phase Structure (rule #7):
   `docs/` as portable markdown.
 - **Repo bridge file:** `CLAUDE.md` added at repo root — auto-loaded by Claude Code every
   session, states the phase-gate rule, points to `docs/phase-status.md` and the rest.
+- **Phase 1 planning (2026-09-15):** the advanced baseline conflicts with the committed roadmap
+  (crypto Phase 2, ML Phase 3, consent/reuse Phase 5). Decision: write a DRAFT package and propose the
+  amendment via ADR-001; do not edit the roadmap until accepted. (Source: `docs/phase-1/README.md`)
+- **Phase 1 key custody (proposed):** each institution's signing keys live in a separate signing-agent
+  process with its own secrets mount; never in PostgreSQL or the core. (Source: ADR-018)
+- **Phase 1 liveness integration (proposed):** Liveness Provider Contract v1 + engine change list; the core
+  uses a labelled stand-in and an HTTP adapter whose results are always `UNVALIDATED_MODEL`. (Source: ADR-024)
+- **Phase 1 package format:** multi-file markdown under `docs/phase-1/`, one file per ADR.
 
 ## Workflow
 
