@@ -41,7 +41,7 @@ Batched by dependency. Each batch ends green: `go build`, `go vet`, `go test`, `
 | 4 | P1.1 / S2, S3, S6 | FSM engine: static tables with start-up validation, structured rejection of illegal transitions, actor gating, generated `CHECK` constraints and a schema parity test. First real machine (Institution, §30.1) ✅ |
 | 5 | P1.1 / S4, S5, S7, S8 | The applier: optimistic concurrency, command idempotency, domain events and the per-tenant hash-chained audit record, all in one transaction ✅ |
 | 6 | P1.1 / S9–S10 | Transactional outbox, leased workers, backoff, dead-letter, documented lock ordering ✅ |
-| 7 | P1.1 / S11–S13 | Idempotency-Key store, tenant API-key auth with roles, deny-by-default authorization, shared error model wired through the HTTP layer |
+| 7 | P1.1 / S11–S13 | Idempotency-Key store, tenant API-key auth with roles, deny-by-default authorization, shared error model wired through the HTTP layer ✅ |
 | 8 | P1.2 / S1–S2 | Strict JSON + JCS with RFC 8785 vectors; Ed25519 with RFC 8032 vectors; domain-separated signing object |
 | 9 | P1.2 / S3–S7 | AES-256-GCM envelope with split AAD, STREAM chunking, `KeyProvider` + local keyring, rotation/rewrap, purpose-of-use authorisation and audit |
 | 10 | P1.2 / S8–S9 | Per-claim salted commitments; keyed HMAC digests and institution-scoped indexes |
@@ -64,6 +64,29 @@ both deliberate:
 
 `audit_records.model_versions` was added to migration 000004 while writing this batch; §32.2 lists it
 and the first draft of the table omitted it.
+
+**Practical note on Batch 7.** Three decisions and one correction:
+
+- **Argon2id parameters.** 19 MiB, two passes, four lanes — OWASP's recommended memory, measured at
+  5 ms on the dev machine. The first attempt used 64 MiB and measured 20 ms, which made the auth path
+  a denial-of-service amplifier: the unknown-prefix path deliberately does the same work, so an
+  unauthenticated caller could force that cost per request. The attack a slow KDF defends against is
+  an offline guess at a stolen hash, and a 256-bit random secret is not guessable at any work factor,
+  so the hashing is defence in depth rather than the thing protecting the account. **Phase 2 should
+  add a short-lived verification cache**, which removes the per-request cost entirely and is the
+  proper fix.
+- **Key encoding.** Key parts are base32, not base64. Base64's URL alphabet includes the underscore,
+  which is the key's field separator, so roughly one key in twenty split into the wrong number of
+  parts — an intermittent failure that reads as a corrupt key. Caught by the store tests.
+- **Authentication failures are identical to each other but not to "no credential".** Which half of a
+  presented key was wrong is a fact about which keys exist, so every presented-credential failure
+  returns the same body. A request with no `Authorization` header at all is told so plainly: it
+  reveals nothing, and a distinct message there is what tells a developer what they forgot.
+- **Applier correction.** A command overtaken by a concurrent replay of itself failed with
+  `CONFLICT` or `ILLEGAL_TRANSITION` instead of returning the original outcome. The batch-5 recovery
+  only handled the unique violation, which is just one of the three ways a loser can fail. Recovery
+  now runs after any failure: a command id is unique per aggregate, so finding its event is proof the
+  command ran, whatever this attempt hit.
 
 **Practical note on Batch 6.** Three things the design left open, decided here:
 

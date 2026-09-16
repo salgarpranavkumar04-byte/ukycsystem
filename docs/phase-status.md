@@ -113,16 +113,17 @@ Epics per `docs/phase-1/16-phase-boundaries-and-roadmap.md` §44.
       corrections, codegen freshness gate, depguard rules, PII lint, PostgreSQL 18 / Valkey 9.
       S7 resolved without Docker: integration tests run against native Homebrew PostgreSQL 18 and
       Redis. Docker Compose remains the CI-equivalent option.
-- [~] P1.1 Kernel — done: typed domain identifiers (`42ede59`); database foundation (`63d7714`)
+- [x] P1.1 Kernel — done: typed domain identifiers (`42ede59`); database foundation (`63d7714`)
       with four-role separation, append-only enforcement, tenancy tables and a migration command;
       FSM engine with start-up validation, structured errors, actor gating, the first real machine
       (Institution §30.1) and a schema parity test that catches Go/database drift; the applier,
       which writes the state change, its domain event and its audit-chain record in one transaction
       with optimistic concurrency and command idempotency; the transactional outbox with leased
       workers, exponential backoff, dead-letter parking and a documented lock order proven by a
-      cross-tenant soak test.
-      Next: tenant API-key authentication, deny-by-default authorization and the Idempotency-Key
-      store.
+      cross-tenant soak test; the HTTP surface primitives — Argon2id tenant API keys with roles and
+      institution capabilities, a deny-by-default authorization table, the PostgreSQL
+      Idempotency-Key store and the shared error model wired through the router.
+      P1.1 is complete. Next: P1.2, the crypto library.
 - [ ] P1.2 Crypto library (strict JCS, Ed25519, AES-256-GCM envelope, KeyProvider, commitments)
 - [ ] P1.3 Verification and stand-ins
 - [ ] P1.4 Gates, scoring stub, policy

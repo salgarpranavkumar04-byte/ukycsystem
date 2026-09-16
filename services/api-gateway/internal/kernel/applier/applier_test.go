@@ -1074,3 +1074,66 @@ func TestSustainedCrossTenantLoadDoesNotDeadlock(t *testing.T) {
 		}
 	}
 }
+
+func TestACommandOvertakenByItsOwnReplayReturnsTheOriginalOutcome(t *testing.T) {
+	// The concurrent replay test can only reach this by luck of timing. This
+	// forces it: a transaction that has already read the row and resolved its
+	// transition, overtaken by another attempt at the *same* command.
+	//
+	// The overtaken attempt fails — with CONFLICT here, with ILLEGAL_TRANSITION
+	// if it had read later, with a unique violation if it had got as far as the
+	// event insert. All three mean the command was applied, and the caller must
+	// be told the original outcome, not an error.
+	f := newFixture(t)
+	f.create(t)
+
+	loaded := make(chan struct{})
+	overtaken := make(chan struct{})
+
+	cmd := f.command(institution.TriggerSubmitProof)
+
+	slow := f.change(institution.TriggerSubmitProof)
+	slow.Command = cmd
+	slow.Guard = func(context.Context, pgx.Tx, applier.Snapshot[institution.State]) error {
+		close(loaded)
+		<-overtaken
+		return nil
+	}
+
+	type outcome struct {
+		res applier.Result[institution.State]
+		err error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		res, err := applier.Apply(context.Background(), f.app, slow)
+		done <- outcome{res, err}
+	}()
+
+	<-loaded
+
+	winner := f.change(institution.TriggerSubmitProof)
+	winner.Command = cmd // the same command id: this is a replay, not a rival
+	first, err := applier.Apply(context.Background(), f.app, winner)
+	if err != nil {
+		t.Fatalf("the winning attempt failed: %v", err)
+	}
+	close(overtaken)
+
+	got := <-done
+	if got.err != nil {
+		t.Fatalf("the overtaken attempt returned %v, want the original outcome", got.err)
+	}
+	if !got.res.Replayed {
+		t.Fatal("the overtaken attempt was not reported as a replay")
+	}
+	if got.res.EventID != first.EventID || got.res.To != first.To || got.res.Version != first.Version {
+		t.Fatalf("replay returned %s v%d (%s), want the original %s v%d (%s)",
+			got.res.To, got.res.Version, got.res.EventID,
+			first.To, first.Version, first.EventID)
+	}
+
+	if _, v := f.state(t); v != 2 {
+		t.Fatalf("version is %d, want 2: the command was applied more than once", v)
+	}
+}

@@ -47,7 +47,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 
 	"ukyc/services/api-gateway/internal/kernel/audit"
 	"ukyc/services/api-gateway/internal/kernel/canonical"
@@ -285,14 +284,7 @@ func Apply[S ~string](ctx context.Context, a *Applier, c Change[S]) (Result[S], 
 		return res, nil
 	}
 
-	// Lost the race against a concurrent replay of the same command. The row
-	// the other transaction wrote is the authoritative outcome.
-	if isCommandReplay(err) {
-		if res, ok, lookupErr := replayed[S](ctx, a.db, c.ID, c.Command.CommandID); lookupErr == nil && ok {
-			return res, nil
-		}
-	}
-	return zero, err
+	return recoverReplay[S](ctx, a, c.ID, c.Command.CommandID, err)
 }
 
 // Create brings an aggregate into existence through a creation transition.
@@ -315,12 +307,31 @@ func Create[S ~string](ctx context.Context, a *Applier, c Creation[S]) (Result[S
 	if err == nil {
 		return res, nil
 	}
-	if isCommandReplay(err) {
-		if res, ok, lookupErr := replayed[S](ctx, a.db, c.ID, c.Command.CommandID); lookupErr == nil && ok {
-			return res, nil
-		}
+	return recoverReplay[S](ctx, a, c.ID, c.Command.CommandID, err)
+}
+
+// recoverReplay turns a failed attempt into the original outcome when the
+// command turns out to have been applied by someone else meanwhile.
+//
+// The check runs for *any* failure, not just the unique violation, because a
+// concurrent winner can make a loser fail in several ways depending on when it
+// read: CONFLICT if it read the old version, ILLEGAL_TRANSITION if it read the
+// new state and the trigger no longer applies, a unique violation if it got as
+// far as the event insert. All three mean the same thing — this command was
+// applied — and the contract says a replayed command returns the original
+// outcome rather than an error.
+//
+// A command id is unique per aggregate, so finding an event for it is proof the
+// command ran. The extra query costs one round trip on a path that already
+// failed.
+func recoverReplay[S ~string](ctx context.Context, a *Applier, aggregateID uuid.UUID, commandID string, cause error) (Result[S], error) {
+	var zero Result[S]
+
+	res, ok, lookupErr := replayed[S](ctx, a.db, aggregateID, commandID)
+	if lookupErr != nil || !ok {
+		return zero, cause
 	}
-	return zero, err
+	return res, nil
 }
 
 // inTx runs fn in a transaction, rolling back on any error. A free function
@@ -774,15 +785,6 @@ func replayed[S ~string](ctx context.Context, q DB, aggregateID uuid.UUID, comma
 		res.AuditSeq = *auditSeq
 	}
 	return res, true, nil
-}
-
-// isCommandReplay reports the unique violation that means another transaction
-// applied this command first.
-func isCommandReplay(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) &&
-		pgErr.Code == "23505" &&
-		pgErr.ConstraintName == "domain_events_command_unique"
 }
 
 func (c Change[S]) validate() error {

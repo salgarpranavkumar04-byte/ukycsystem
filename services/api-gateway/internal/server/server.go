@@ -8,6 +8,7 @@ import (
 
 	"ukyc/services/api-gateway/generated"
 	"ukyc/services/api-gateway/internal/config"
+	"ukyc/services/api-gateway/internal/httpapi"
 )
 
 type HealthPinger interface {
@@ -31,17 +32,50 @@ func NewServer(cfg *config.Config, logger *slog.Logger, pg HealthPinger, valkey 
 		valkey: valkey,
 	}
 
-	strictHandler := generated.NewStrictHandler(s, nil)
-	handler := generated.Handler(strictHandler)
-
 	s.httpServer = &http.Server{
 		Addr:         ":" + cfg.Port,
-		Handler:      handler,
+		Handler:      s.router(),
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
 	}
 
 	return s
+}
+
+// router builds the handler chain.
+//
+// Every response that is not a handler's own 2xx passes through httpapi.Write:
+// the generated decoder's rejections, the strict server's encoder failures, and
+// requests that matched no route at all. A client therefore parses one error
+// shape, never net/http's plain text (story P1.1/S13).
+func (s *Server) router() http.Handler {
+	mux := http.NewServeMux()
+	// Catch-all, registered first so the generated routes override it.
+	mux.Handle("/", httpapi.NotFound(s.logger))
+
+	strictHandler := generated.NewStrictHandlerWithOptions(s, nil, generated.StrictHTTPServerOptions{
+		RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
+			httpapi.Write(w, r, s.logger,
+				httpapi.Errorf(httpapi.CodeValidationFailed, "the request could not be read").WithCause(err))
+		},
+		ResponseErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
+			httpapi.Write(w, r, s.logger,
+				httpapi.Errorf(httpapi.CodeInternal, "the response could not be written").WithCause(err))
+		},
+	})
+
+	handler := generated.HandlerWithOptions(strictHandler, generated.StdHTTPServerOptions{
+		BaseRouter: mux,
+		ErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
+			httpapi.Write(w, r, s.logger,
+				httpapi.Errorf(httpapi.CodeValidationFailed, "the request could not be read").WithCause(err))
+		},
+		// Route runs inside the mux, where the matched pattern is known.
+		Middlewares: []generated.MiddlewareFunc{httpapi.Route},
+	})
+
+	// RequestID is outermost so even an unrouted request gets an id to quote.
+	return httpapi.Chain(handler, httpapi.RequestID)
 }
 
 // Start starts the HTTP server.
