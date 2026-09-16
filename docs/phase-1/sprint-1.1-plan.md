@@ -37,8 +37,8 @@ Batched by dependency. Each batch ends green: `go build`, `go vet`, `go test`, `
 | 1 | P1.0 / S1–S5 | Contract corrections CR1–CR7, codegen freshness check, depguard, PII lint, image alignment ✅ `a73d704` |
 | 2 | P1.0 / S6–S7 | Backlog and sprint plan; local tooling parity (this batch) |
 | 3 | P1.1 / S1, S14 | Typed identifiers; migration tooling for Phase 1A; DB roles and append-only trigger helpers |
-| 4 | P1.1 / S2–S6 | FSM engine: static tables, guards, structured errors, optimistic concurrency, command idempotency, generated `CHECK` constraints |
-| 5 | P1.1 / S7–S8 | Domain events and the per-tenant hash-chained audit record, written transactionally |
+| 4 | P1.1 / S2, S3, S6 | FSM engine: static tables with start-up validation, structured rejection of illegal transitions, actor gating, generated `CHECK` constraints and a schema parity test. First real machine (Institution, §30.1) ✅ |
+| 5 | P1.1 / S4, S5, S7, S8 | The applier: optimistic concurrency, command idempotency, domain events and the per-tenant hash-chained audit record, all in one transaction |
 | 6 | P1.1 / S9–S10 | Transactional outbox, leased workers, backoff, dead-letter, documented lock ordering |
 | 7 | P1.1 / S11–S13 | Idempotency-Key store, tenant API-key auth with roles, deny-by-default authorization, shared error model wired through the HTTP layer |
 | 8 | P1.2 / S1–S2 | Strict JSON + JCS with RFC 8785 vectors; Ed25519 with RFC 8032 vectors; domain-separated signing object |
@@ -49,6 +49,12 @@ Batched by dependency. Each batch ends green: `go build`, `go vet`, `go test`, `
 **Practical note on Batch 3.** Database roles and append-only triggers are specified in P1.0 but land
 here, because roles and grants need tables to grant on. Creating them empty in P1.0 and granting later
 would split one change across two batches for no benefit.
+
+**Practical note on Batches 4 and 5.** Optimistic concurrency (S4) and command idempotency (S5) moved
+from batch 4 to batch 5. Both are properties of *applying* a transition, and applying one writes the
+domain event and audit record in the same transaction, so implementing them apart from batch 5 would
+have meant building the write path twice. Batch 4 is therefore the pure machine: legality, actors and
+the schema constraint that mirrors it.
 
 ## Definition of Done (Sprint 1.1)
 
