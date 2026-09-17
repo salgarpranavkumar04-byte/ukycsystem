@@ -38,7 +38,7 @@ PII lint.
 | Batch | Stories | Delivers |
 |---|---|---|
 | 1 | P1.3 / S1 | Session, Check and Evidence state machines (§30.4–30.6) with generated constraints; schema for sessions, checks, evidence and evidence status events ✅ |
-| 2 | P1.3 / S4, S6 | Check attempts and supersession; immutable evidence with mandatory provenance; exhaustion evidence at the attempt cap |
+| 2 | P1.3 / S4, S6 | Check attempts and supersession; immutable evidence with mandatory provenance; exhaustion evidence at the attempt cap ✅ |
 | 3 | P1.3 / S5 | Provider calls off the transaction path: outbox-driven check workers, leases, timeouts, late-result discard |
 | 4 | P1.3 / S10, S11 | Stand-in providers behind the `dev` build tag, signed responses, nonce echo, PASS/FAIL/UNKNOWN fixtures |
 | 5 | P1.3 / S7, S8, S9 | OVD Record and Raw Document Material as distinct aggregates; streamed encryption; purge by key destruction; `SourceDocumentVerifier` |
@@ -57,6 +57,28 @@ any change. It was confirmed load-bearing by disabling it and watching the test 
 evidence types additionally require `model_id`, `model_version` and `weights_digest`; for a document
 signature check there is no model, so the design's "mandatory" is read as mandatory where it applies.
 
+**Practical note on Batch 2.** Two kernel changes the domain needed, both caught by tests rather than
+by review:
+
+- **Units: several transitions in one transaction.** A completed check and its evidence must commit
+  together, which the single-aggregate applier could not do. `Applier.RunUnit` adds that, with audit
+  records deferred to the end so chain heads are still locked last and in tenant order. The first
+  version still deadlocked **56 times in 120 runs**: deferring audit fixes the head order but not the
+  aggregate-row order, and two units taking rows A→B and B→A deadlock regardless. `Unit.Lock` now
+  takes every row a unit will transition, sorted canonically, before any transition runs, and
+  `ApplyIn` refuses a row that was not locked — so the rule cannot be forgotten by the next caller.
+  Without the sort the same test deadlocks 99 times.
+- **Replayed creations.** `UNIQUE (aggregate_id, causation_id)` makes a replay a no-op only if the
+  replay names the same aggregate. A creation generates its id, so a replay arrives with a new one and
+  looks like a first attempt. Sprint 1.1's replay test passed only because its fixture reused a fixed
+  id. Migration 000009 adds `domain_events_creation_unique (tenant_id, aggregate_type, causation_id)
+  WHERE aggregate_version = 1`, and creations are looked up that way. It is tested on sessions,
+  because an aggregate with its own natural key would hide whether the index does anything: with it
+  dropped, one command raced ten times created **five** sessions.
+
+Leases are computed by PostgreSQL (`now() + make_interval`), not by the application, so clock skew
+cannot expire them early or late (§30.0 rule 6).
+
 **Why orchestration comes late (batch 11).** The session FSM lands in batch 1 because everything else
 hangs off its states, but *driving* it needs checks, evidence, gates, scoring and policy to exist.
 Writing the orchestrator first would mean writing it twice.
@@ -74,7 +96,7 @@ through hand-made fixtures.
 - [ ] A hard-gate `FAIL` yields `REJECTED` whatever the score says (property test), and the scoring
       engine is never invoked
 - [ ] `UNKNOWN` evidence and exhausted attempts produce `INSUFFICIENT_EVIDENCE`, never a pass or a zero
-- [ ] A retry is a new check row; a `COMPLETED` check produces exactly one evidence record;
+- [x] A retry is a new check row; a `COMPLETED` check produces exactly one evidence record;
       `ERRORED`/`TIMED_OUT` produce none
 - [x] An evidence record missing provenance is rejected at insert
 - [ ] A worker crash yields `TIMED_OUT` via lease expiry and a new attempt; a late result for a

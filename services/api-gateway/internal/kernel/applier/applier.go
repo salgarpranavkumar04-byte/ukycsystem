@@ -53,6 +53,11 @@ import (
 	"ukyc/services/api-gateway/internal/kernel/fsm"
 )
 
+// querier is anything that can read one row: a pool or a transaction.
+type querier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
 // DB is the part of a pgx pool the applier needs.
 type DB interface {
 	Begin(ctx context.Context) (pgx.Tx, error)
@@ -233,6 +238,11 @@ type Creation[S ~string] struct {
 
 // Result is what the caller gets back.
 type Result[S ~string] struct {
+	// AggregateID is the aggregate transitioned. For a replayed creation it is
+	// the id the original run created, which may differ from the id the replay
+	// proposed.
+	AggregateID uuid.UUID
+
 	From    S
 	To      S
 	Version int
@@ -278,7 +288,7 @@ func Apply[S ~string](ctx context.Context, a *Applier, c Change[S]) (Result[S], 
 	}
 
 	res, err := inTx(ctx, a, func(tx pgx.Tx) (Result[S], error) {
-		return applyTx(ctx, a, tx, c)
+		return applyTx(ctx, a, tx, c, immediateAudit{})
 	})
 	if err == nil {
 		return res, nil
@@ -295,19 +305,22 @@ func Create[S ~string](ctx context.Context, a *Applier, c Creation[S]) (Result[S
 		return zero, err
 	}
 
-	if res, ok, err := replayed[S](ctx, a.db, c.ID, c.Command.CommandID); err != nil {
+	if res, ok, err := replayedCreation[S](ctx, a.db, c.TenantID, c.Machine.Name(), c.Command.CommandID); err != nil {
 		return zero, err
 	} else if ok {
 		return res, nil
 	}
 
 	res, err := inTx(ctx, a, func(tx pgx.Tx) (Result[S], error) {
-		return createTx(ctx, a, tx, c)
+		return createTx(ctx, a, tx, c, immediateAudit{})
 	})
 	if err == nil {
 		return res, nil
 	}
-	return recoverReplay[S](ctx, a, c.ID, c.Command.CommandID, err)
+	if replay, ok, lookupErr := replayedCreation[S](ctx, a.db, c.TenantID, c.Machine.Name(), c.Command.CommandID); lookupErr == nil && ok {
+		return replay, nil
+	}
+	return zero, err
 }
 
 // recoverReplay turns a failed attempt into the original outcome when the
@@ -356,7 +369,7 @@ func inTx[S ~string](ctx context.Context, a *Applier, fn func(pgx.Tx) (Result[S]
 	return res, nil
 }
 
-func applyTx[S ~string](ctx context.Context, a *Applier, tx pgx.Tx, c Change[S]) (Result[S], error) {
+func applyTx[S ~string](ctx context.Context, a *Applier, tx pgx.Tx, c Change[S], sink auditSink) (Result[S], error) {
 	var zero Result[S]
 
 	// 1. Load the row. A row belonging to another tenant is reported as absent:
@@ -449,7 +462,7 @@ func applyTx[S ~string](ctx context.Context, a *Applier, tx pgx.Tx, c Change[S])
 		}
 	}
 
-	auditID, seq, err := writeAudit(ctx, a, tx, auditInput{
+	auditID, seq, err := sink.write(ctx, a, tx, auditInput{
 		tenantID:   c.TenantID,
 		eventID:    &ap.EventID,
 		auditType:  tr.Audit,
@@ -464,12 +477,13 @@ func applyTx[S ~string](ctx context.Context, a *Applier, tx pgx.Tx, c Change[S])
 	}
 
 	return Result[S]{
-		From: current, To: tr.To, Version: newVersion,
+		AggregateID: c.ID,
+		From:        current, To: tr.To, Version: newVersion,
 		EventID: ap.EventID, AuditID: auditID, AuditSeq: seq,
 	}, nil
 }
 
-func createTx[S ~string](ctx context.Context, a *Applier, tx pgx.Tx, c Creation[S]) (Result[S], error) {
+func createTx[S ~string](ctx context.Context, a *Applier, tx pgx.Tx, c Creation[S], sink auditSink) (Result[S], error) {
 	var zero Result[S]
 
 	tr, err := c.Machine.Creation(c.Command.Trigger)
@@ -515,7 +529,7 @@ func createTx[S ~string](ctx context.Context, a *Applier, tx pgx.Tx, c Creation[
 		}
 	}
 
-	auditID, seq, err := writeAudit(ctx, a, tx, auditInput{
+	auditID, seq, err := sink.write(ctx, a, tx, auditInput{
 		tenantID:   c.TenantID,
 		eventID:    &ap.EventID,
 		auditType:  tr.Audit,
@@ -530,7 +544,8 @@ func createTx[S ~string](ctx context.Context, a *Applier, tx pgx.Tx, c Creation[
 	}
 
 	return Result[S]{
-		To: tr.To, Version: 1,
+		AggregateID: c.ID,
+		To:          tr.To, Version: 1,
 		EventID: ap.EventID, AuditID: auditID, AuditSeq: seq,
 	}, nil
 }
@@ -747,7 +762,7 @@ func auditPayload(
 }
 
 // replayed reports the outcome of a command already applied to this aggregate.
-func replayed[S ~string](ctx context.Context, q DB, aggregateID uuid.UUID, commandID string) (Result[S], bool, error) {
+func replayed[S ~string](ctx context.Context, q querier, aggregateID uuid.UUID, commandID string) (Result[S], bool, error) {
 	var zero Result[S]
 
 	const lookup = `
@@ -771,7 +786,7 @@ func replayed[S ~string](ctx context.Context, q DB, aggregateID uuid.UUID, comma
 		return zero, false, fmt.Errorf("applier: look up replayed command: %w", err)
 	}
 
-	res := Result[S]{Version: version, EventID: eventID, Replayed: true}
+	res := Result[S]{AggregateID: aggregateID, Version: version, EventID: eventID, Replayed: true}
 	if s, ok := payload[payloadFrom].(string); ok {
 		res.From = S(s)
 	}
@@ -785,6 +800,30 @@ func replayed[S ~string](ctx context.Context, q DB, aggregateID uuid.UUID, comma
 		res.AuditSeq = *auditSeq
 	}
 	return res, true, nil
+}
+
+// replayedCreation reports the outcome of a creation command already applied.
+//
+// A creation is looked up by tenant, aggregate type and command rather than by
+// aggregate id, because a replayed creation usually proposes a fresh id and
+// would otherwise never match (migration 000009).
+func replayedCreation[S ~string](ctx context.Context, q querier, tenantID uuid.UUID, aggregateType, commandID string) (Result[S], bool, error) {
+	var zero Result[S]
+
+	const lookup = `
+		SELECT e.aggregate_id
+		  FROM domain_events e
+		 WHERE e.tenant_id = $1 AND e.aggregate_type = $2 AND e.causation_id = $3
+		   AND e.aggregate_version = 1`
+
+	var aggregateID uuid.UUID
+	switch err := q.QueryRow(ctx, lookup, tenantID, aggregateType, commandID).Scan(&aggregateID); {
+	case errors.Is(err, pgx.ErrNoRows):
+		return zero, false, nil
+	case err != nil:
+		return zero, false, fmt.Errorf("applier: look up replayed creation: %w", err)
+	}
+	return replayed[S](ctx, q, aggregateID, commandID)
 }
 
 func (c Change[S]) validate() error {
