@@ -1,9 +1,9 @@
 # uKYC — Gate 1A Record
 
 **Gate:** 1A, Core Onboarding Skeleton ([16 §44.1](16-phase-boundaries-and-roadmap.md#441-gate-checklists))
-**Status:** **NOT PASSED — evaluation in progress.** 7 items met, 1 partial, 1 open (product-owner acceptance). Updated during Sprint 1.3.
+**Status:** **NOT PASSED — evaluation in progress.** 5 items met, 3 partial, 1 open (product-owner acceptance). Updated during Sprint 1.3.
 **Evaluated:** 2026-09-17, at the end of Sprint 1.2
-**Branch:** `feature/phase-1a-p1.0-contract-prep` (not yet merged to `main`)
+**Branch:** Sprint 1.2 merged to `main` (PR #3); Sprint 1.3 on `feature/phase-1a-sprint-1.3-gate-closure`
 
 This record says, item by item, what the evidence is and what is missing. An item is *met* only if its
 evidence is a test or artefact that exists in the repository and passes. Open work is planned in
@@ -13,7 +13,7 @@ evidence is a test or artefact that exists in the repository and passes. Open wo
 
 | # | Gate 1A item | Status | Evidence | Missing |
 |---|---|---|---|---|
-| 1 | G-01: ADR-001 accepted; roadmap and tech-stack amendments merged | **Partial** | ADR-001 accepted 2026-09-16; amendments in `ce076d7` | Not merged: neither the Phase 0 PR nor this branch has reached `main`. The branch was pushed 2026-09-17. Its first GitHub CI run passed lint, tests and the dev-tag E2E suite, but the Docker build failed: the image was `golang:1.25` and `go.mod` requires 1.26. That is fixed, and a test now catches the drift. A green run is still to be shown |
+| 1 | G-01: ADR-001 accepted; roadmap and tech-stack amendments merged | **Partial** | ADR-001 accepted 2026-09-16; amendments in `ce076d7` | Merged to `main` in PR #3 (2026-09-17); Sprint 1.3 work is on `feature/phase-1a-sprint-1.3-gate-closure`. Its first GitHub CI run passed lint, tests and the dev-tag E2E suite, but the Docker build failed: the image was `golang:1.25` and `go.mod` requires 1.26. That is fixed, and a test now catches the drift. A green run is still to be shown |
 | 2 | Session → stand-in evidence → gates → `score-stub-v0` → policy → decision → Identity Block `ACTIVE`, reproducibly, with reason codes and versions | **Met** | `internal/e2e` (dev tag) — see [below](#item-2-end-to-end) | — |
 | 3 | Every legal and illegal transition test generated and green for 1A FSMs | **Met** | `internal/schemacheck` conformance suite: 11 machines, 707 state/trigger pairs, 101 legal. The reverse parity check fails if a machine's package is left out of the suite | — |
 | 4 | Audit chain verifies; checkpoints issued; no PII in events, audit or logs (PII lint + log scan) | **Partial** | Chain verification in every domain suite and E2E. `scripts/lint-pii.py` in CI. E2E scans domain events and worker logs for fixture identifiers (the log scan fails if the worker's raw provider error is logged again) | Audit checkpoints are built and tested (Sprint 1.3 batch 1) but **not yet scheduled** by the running service (batch 5). No scan of the service's captured logs in CI |
