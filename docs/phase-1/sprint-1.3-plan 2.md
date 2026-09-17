@@ -1,0 +1,41 @@
+# uKYC — Phase 1A: Sprint 1.3 Plan
+
+**Phase:** 1A — Core Onboarding Skeleton
+**Sprint:** 1.3 — Gate 1A closure
+**Depends on:** `sprint-1.2-plan.md` (complete), [`gate-1a-record.md`](gate-1a-record.md)
+**Pace assumption:** heavy (6–8 h/day of driven sessions)
+
+## Sprint Goal
+
+Close every open or partial Gate 1A item in the gate record, then ask the product owner for acceptance.
+This sprint adds no new product capability beyond what the gate checklist requires.
+
+## Sprint Backlog (execution order)
+
+| Batch | Gate item | Delivers |
+|---|---|---|
+| 1 | 4 | **Audit checkpoints (§30.20).** Signed per-tenant chain checkpoints and checkpoint acknowledgment (T-AU-06); `trustctl audit verify` checks a chain against its checkpoints |
+| 2 | 7 | **Tenant API for Phase 1A (§34).** OpenAPI paths and strict-server handlers for sessions (create, get, cancel), onboarding consents, document receipt, capture submission, review (resolve, re-check, re-score) and identity blocks (get, suspend, reinstate, close, revoke). All go through authentication, the authz table and Idempotency-Key |
+| 3 | 7 | **BOLA suite (T-AZ-02).** Every object route, called across tenants, answers 404, and the suite is generated from the route table so a new route cannot skip it |
+| 4 | 6 | **T-FR-04.** UNKNOWN(LOW_QUALITY) findings are retried as new attempts within the cap before they stand. The document-source-unavailable variant of T-FR-01 produces exhaustion evidence |
+| 5 | — (known issue 4) | **Runtime wiring.** The gateway starts the outbox relay, check workers and the sweepers (session and review expiry, consent expiry, reference expiry and destruction, block archive and purge). A dev-only entry point wires the stand-ins; the gateway binary never imports them |
+| 6 | 4, 5 | **CI controls.** A secret scan of the repository, and a scan of the service logs captured during the E2E run for fixture identifiers and PII-shaped values |
+| 7 | 1, 9 | **Gate 1A review.** Re-run the checklist; merge the Phase 0 PR and this branch with CI green on GitHub; sprint review and retrospective; request explicit acceptance |
+
+## Decisions Needed From the Product Owner
+
+| Decision | Needed by | Recommendation |
+|---|---|---|
+| Move orchestrated holder biometric enrollment to Gate 1B with P1.12 | Batch 7 | Yes. The template-extraction contract is part of the liveness engine integration |
+| The current liveness engine path | Before P1.12 (Phase 1B) | — |
+
+## Definition of Done (Sprint 1.3)
+
+- [ ] Every Gate 1A item in `gate-1a-record.md` is *met*, with its evidence named
+- [ ] CI green on GitHub for the merged branch
+- [ ] `docs/phase-status.md` updated
+- [ ] Product-owner acceptance recorded
+
+## Out of Scope
+
+Everything in Phase 1B, including orchestrated biometric enrollment if the decision above is accepted.

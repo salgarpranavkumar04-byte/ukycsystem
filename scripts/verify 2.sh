@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Local mirror of CI. Exits non-zero on the first failure, so it can gate a
+# commit: `scripts/verify.sh && git commit ...`.
+#
+# It exists because a hand-written verification line once joined the test run
+# and the commit with ';', and a commit went in with a failing test. A script
+# that stops on the first error cannot make that mistake.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+svc="$root/services/api-gateway"
+
+if [ -f "$root/.env" ]; then
+  set -a
+  # shellcheck disable=SC1091
+  . "$root/.env"
+  set +a
+fi
+export PATH="$HOME/go/bin:$PATH"
+
+step() { printf '\n==> %s\n' "$1"; }
+
+cd "$svc"
+
+step "gofmt"
+unformatted="$(gofmt -l .)"
+if [ -n "$unformatted" ]; then
+  echo "not gofmt-clean:"; echo "$unformatted"; exit 1
+fi
+
+step "go vet"
+go vet ./...
+
+step "golangci-lint"
+golangci-lint run
+
+# Stand-in providers compile only under the dev build tag. Without these two
+# passes their code would never be vetted, linted or tested.
+step "go vet (dev build tag)"
+go vet -tags dev ./...
+
+step "golangci-lint (dev build tag)"
+golangci-lint run --build-tags dev
+
+step "migrations are current"
+go run ./cmd/migrate up
+
+step "tests (race detector)"
+out="$(mktemp)"
+if ! go test -race -count=1 ./... >"$out" 2>&1; then
+  grep -vE '\[no test files\]|^ok' "$out" || true
+  rm -f "$out"
+  exit 1
+fi
+grep -cE '^ok' "$out" | xargs printf '%s packages passed\n'
+rm -f "$out"
+
+step "tests under the dev build tag (stand-in providers, end to end)"
+go test -race -count=1 -tags dev ./internal/providers/... ./internal/e2e/...
+
+step "PII lint"
+cd "$root"
+python3 scripts/lint-pii.py
+
+printf '\nverify: all checks passed\n'

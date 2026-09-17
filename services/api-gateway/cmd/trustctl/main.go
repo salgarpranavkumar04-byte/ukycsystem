@@ -2,8 +2,9 @@
 //
 // Two things live here in Phase 1A:
 //
-//	trustctl keyring init  — generate development key-encryption keys
-//	trustctl audit verify  — recompute a tenant's audit chain from the database
+//	trustctl keyring init      — generate development key-encryption keys
+//	trustctl keyring platform  — generate a development platform signing key
+//	trustctl audit verify      — recompute a tenant's audit chain and check its signed checkpoints
 //
 // Both are deliberately separate from the service binary. Generating keys is not
 // something a running gateway should ever do, and verifying an audit chain is
@@ -40,6 +41,8 @@ func run(args []string) error {
 	switch strings.Join(args[:2], " ") {
 	case "keyring init":
 		return keyringInit(args[2:])
+	case "keyring platform":
+		return keyringPlatform(args[2:])
 	case "audit verify":
 		return auditVerify(ctx, args[2:])
 	default:
@@ -54,9 +57,14 @@ func usage() {
         Generate a new key-encryption key version. Development only: the local
         keyring refuses to run with ENV=prod.
 
-  trustctl audit verify --tenant <uuid> [--from-seq <n>] [--dsn <dsn>]
+  trustctl keyring platform --purpose registry_ops [--path <secrets path>]
+        Generate a new platform signing key version and print its public key,
+        which institutions pin to verify audit checkpoints. Development only.
+
+  trustctl audit verify --tenant <uuid> [--from-seq <n>] [--pin-key <base64url>] [--dsn <dsn>]
         Recompute a tenant's audit hash chain from the stored rows and report
-        the first record that does not match.
+        the first record that does not match. From genesis, also verify every
+        signed checkpoint against the pinned registry_ops public key.
 
 Environment:
   SECRETS_PATH   keyring root (default $HOME/.ukyc/secrets)

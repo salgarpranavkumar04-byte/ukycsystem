@@ -14,13 +14,34 @@ This sprint adds no new product capability beyond what the gate checklist requir
 
 | Batch | Gate item | Delivers |
 |---|---|---|
-| 1 | 4 | **Audit checkpoints (§30.20).** Signed per-tenant chain checkpoints and checkpoint acknowledgment (T-AU-06); `trustctl audit verify` checks a chain against its checkpoints |
+| 1 | 4 | **Audit checkpoints (§30.20).** Signed per-tenant chain checkpoints and checkpoint acknowledgment (T-AU-06); `trustctl audit verify` checks a chain against its checkpoints ✅ |
 | 2 | 7 | **Tenant API for Phase 1A (§34).** OpenAPI paths and strict-server handlers for sessions (create, get, cancel), onboarding consents, document receipt, capture submission, review (resolve, re-check, re-score) and identity blocks (get, suspend, reinstate, close, revoke). All go through authentication, the authz table and Idempotency-Key |
 | 3 | 7 | **BOLA suite (T-AZ-02).** Every object route, called across tenants, answers 404, and the suite is generated from the route table so a new route cannot skip it |
 | 4 | 6 | **T-FR-04.** UNKNOWN(LOW_QUALITY) findings are retried as new attempts within the cap before they stand. The document-source-unavailable variant of T-FR-01 produces exhaustion evidence |
 | 5 | — (known issue 4) | **Runtime wiring.** The gateway starts the outbox relay, check workers and the sweepers (session and review expiry, consent expiry, reference expiry and destruction, block archive and purge). A dev-only entry point wires the stand-ins; the gateway binary never imports them |
 | 6 | 4, 5 | **CI controls.** A secret scan of the repository, and a scan of the service logs captured during the E2E run for fixture identifiers and PII-shaped values |
 | 7 | 1, 9 | **Gate 1A review.** Re-run the checklist; merge the Phase 0 PR and this branch with CI green on GitHub; sprint review and retrospective; request explicit acceptance |
+
+**Practical note on Batch 1.**
+
+- **Checkpoints are built as described in [10 §30.20](10-state-machines.md#3020-audit-record-and-checkpoint).**
+  - `trustctl keyring platform` generates the `registry_ops` key.
+  - `trustctl audit verify` checks every checkpoint against a pinned key and warns when no key is pinned.
+  - Scheduling the issuer is batch 5.
+- **A Sprint 1.1 defect found on the way.** Audit records with no domain event behind them were written
+  with Go's zero time, year 0001: decryption audits, discarded late results, checkpoint records. The
+  chain still verified, because the wrong time was hashed consistently, so nothing noticed. The
+  checkpoint cadence test found it. Those records now take the database clock, and a test of their time
+  failed before the fix. Rows already written that way exist only in development databases.
+- **Tests cover the attacks that matter.** Each was confirmed by a mutation:
+  - a checkpoint verified under an unpinned key
+  - columns changed after signing, consistently with the chain
+  - a record rewritten with every later hash recomputed, so the chain verifies on its own
+  - an owner-level rewrite after the checkpoint (simulated as the migrator with triggers disabled)
+  - a wrong echoed head
+  - an idle tenant checkpointed repeatedly
+- **Two mutations first survived.** The forgery tests had broken the chain as well as the columns, so
+  either check alone caught them. They now isolate each check.
 
 ## Decisions Needed From the Product Owner
 

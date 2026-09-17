@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"ukyc/services/api-gateway/internal/kernel/audit"
+	"ukyc/services/api-gateway/internal/kernel/checkpoint"
 )
 
 // auditVerify recomputes a tenant's audit chain from the stored rows.
@@ -25,6 +28,7 @@ func auditVerify(ctx context.Context, args []string) error {
 	tenant := fs.String("tenant", "", "tenant id whose chain to verify")
 	fromSeq := fs.Int64("from-seq", 1, "sequence to start from; 1 verifies from genesis")
 	dsn := fs.String("dsn", "", "connection string; defaults to AUDIT_DSN, APP_DSN, then POSTGRES_DSN")
+	pin := fs.String("pin-key", "", "base64url registry_ops public key to verify checkpoints against")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -100,6 +104,48 @@ func auditVerify(ctx context.Context, args []string) error {
 
 	fmt.Printf("OK      tenant %s, %d records verified, seq %d to %d, head matches\n",
 		tenantID, len(links), links[0].Seq, last.Seq)
+
+	if *fromSeq != 1 {
+		return nil
+	}
+	return verifyCheckpoints(ctx, conn, tenantID, links, *pin)
+}
+
+// verifyCheckpoints checks every signed checkpoint against the chain just
+// recomputed. A checkpoint is only as trustworthy as the key it is checked
+// against, so without a pinned key the result says so.
+func verifyCheckpoints(ctx context.Context, conn *pgx.Conn, tenantID uuid.UUID, links []audit.Link, pin string) error {
+	checkpoints, err := checkpoint.List(ctx, conn, tenantID)
+	if err != nil {
+		return err
+	}
+	if len(checkpoints) == 0 {
+		fmt.Println("NOTE    no signed checkpoints yet")
+		return nil
+	}
+	for _, cp := range checkpoints {
+		key := cp.SignerPublicKey
+		if pin != "" {
+			pinned, err := base64.RawURLEncoding.DecodeString(pin)
+			if err != nil || len(pinned) != ed25519.PublicKeySize {
+				return errors.New("--pin-key is not a base64url Ed25519 public key")
+			}
+			key = pinned
+		}
+		if err := checkpoint.Verify(cp, key, links); err != nil {
+			fmt.Printf("FAILED  checkpoint %d\n", cp.Seq)
+			return err
+		}
+		ack := "not acknowledged"
+		if cp.Acknowledged() {
+			ack = "acknowledged by " + cp.AcknowledgedBy
+		}
+		fmt.Printf("OK      checkpoint %d covers seq %d, signed by %s, %s\n", cp.Seq, cp.LastSeq, cp.SignerKeyID, ack)
+	}
+	if pin == "" {
+		fmt.Fprintln(os.Stderr, "\nWARNING: checkpoints were checked against the key stored beside them, which proves\n"+
+			"consistency, not authenticity. Pass --pin-key with the key you obtained out of band.")
+	}
 	return nil
 }
 

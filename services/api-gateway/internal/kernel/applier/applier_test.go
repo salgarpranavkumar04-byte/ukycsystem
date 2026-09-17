@@ -1171,3 +1171,39 @@ func TestOnlyANoArgumentFunctionIsAcceptedAsAnExpression(t *testing.T) {
 		}
 	}
 }
+
+// An audit record with no domain event behind it takes its time from the
+// database, like every other record. It used to be written with Go's zero time:
+// year 0001, hashed into the chain, so the chain still verified.
+func TestAnAuditEntryIsTimedByTheDatabase(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	entry := applier.AuditEntry{
+		TenantID: f.tenantID, AuditType: "TEST_AUDIT_ONLY", Actor: applier.Actor{Kind: fsm.ActorService, ID: "svc_test"},
+		Outcome: audit.OutcomeSuccess,
+	}
+	if err := f.app.Audit(ctx, entry); err != nil {
+		t.Fatalf("Audit: %v", err)
+	}
+	err := f.app.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
+		return applier.AuditIn(ctx, u, entry)
+	})
+	if err != nil {
+		t.Fatalf("AuditIn: %v", err)
+	}
+
+	var stale int
+	if err := f.pool.QueryRow(ctx, `
+		SELECT count(*) FROM audit_records
+		 WHERE tenant_id = $1 AND audit_type = 'TEST_AUDIT_ONLY'
+		   AND occurred_at NOT BETWEEN now() - interval '1 minute' AND now() + interval '1 minute'`,
+		f.tenantID).Scan(&stale); err != nil {
+		t.Fatalf("read records: %v", err)
+	}
+	if stale != 0 {
+		t.Fatalf("%d audit-only records carry a time that is not the database's", stale)
+	}
+	if err := audit.VerifyChain(audit.Genesis(), f.chain(t)); err != nil {
+		t.Fatalf("chain: %v", err)
+	}
+}

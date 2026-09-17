@@ -849,6 +849,24 @@ stateDiagram-v2
 | — | ISSUED | Checkpoint created (same tx as above) | SYS:audit | — | Insert checkpoint | AuditCheckpointIssued | AUDIT_CHECKPOINT_ISSUED | TIMER | NAT(tenant_id, checkpoint_seq) | — |
 | ISSUED | ACKNOWLEDGED | Institution acknowledges download | INST (`audit_reader`) | Checkpoint belongs to tenant; `head_hash` echoed | `STD` | AuditCheckpointAcknowledged | AUDIT_CHECKPOINT_ACKNOWLEDGED | CLIENT | IK | Hash mismatch → 422 + integrity alert |
 
+**Phase 1A implementation notes (§30.20)** (`internal/kernel/checkpoint`, migration 000015).
+
+- **States without updates.** `audit_records` and `audit_checkpoints` are append-only (§31), so neither
+  transition updates a row. A record is CHECKPOINTED when a checkpoint's `last_seq` covers its `seq`. A
+  checkpoint is ACKNOWLEDGED when a row exists in the append-only `audit_checkpoint_acknowledgments`.
+- **The database admits only a true checkpoint.** A new checkpoint must be the next number, cover a later
+  record than the one before, and carry that record's actual hash.
+- **Cadence.** A checkpoint is issued every 1000 records or every 5 minutes. The checkpointer's own
+  ISSUED and ACKNOWLEDGED records do not count, so an idle tenant is not checkpointed forever. Concurrent
+  issuers settle on one checkpoint per head.
+- **Acknowledgment.** It fails with an integrity alert on the chain in two cases: the echoed head is not
+  the checkpoint's, or the chain no longer holds that head at `last_seq`. The second case means a rewrite
+  after the checkpoint, detected even if every hash was recomputed.
+- **Signing key.** Checkpoints are signed by a `registry_ops` key from the local keyring
+  (`trustctl keyring platform`). The public key stored beside a checkpoint is not trusted. In Phase 1A
+  institutions pin the key out of band (`trustctl audit verify --pin-key`); the Phase 1B registry
+  certifies it with `ROOT_CERTIFICATION`.
+
 ### 30.21 Single-Use Tokens
 
 Applies to request codes, share codes, capture challenges and registry nonces.
