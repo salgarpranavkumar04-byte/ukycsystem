@@ -444,6 +444,21 @@ stateDiagram-v2
 | ACTIVE, SUSPENDED | REVOKED | Enrollment consent revoked (holder request via institution) or block REVOKED | INST / SYS:orchestrator | — | `STD` + credentials with this binding → REVOKED(`HOLDER_REFERENCE_REVOKED`) | HolderReferenceRevoked | HOLDER_REFERENCE_REVOKED | CLIENT / NONE | IK / CMD | — |
 | EXPIRED, REVOKED | DESTROYED | Shred | SYS:worker | No in-flight `HOLDER_MATCH` lease | `STD` + DEK destroyed | HolderReferenceDestroyed | HOLDER_REFERENCE_DESTROYED | WORKER(10) | CMD | Lease held → retry after lease |
 
+**Phase 1A implementation notes (§30.10).**
+
+- **Expiry never outlives consent.** `expires_at` is the earlier of activation plus maximum age and the
+  enrollment consent's `valid_until`, so the reference cannot outlive the consent that permits it.
+- **A lapsed consent at activation.** If the consent lapsed while the session ran, block activation
+  discards the reference (ENROLLED → DESTROYED) rather than activating it. The block still activates, with
+  no holder binding.
+- **Revoking consent.** A revoked enrollment consent destroys an ENROLLED reference at once and revokes an
+  ACTIVE or SUSPENDED one.
+- **Closing a block.** With no credentials to outlive in Phase 1A, closing a block revokes its reference
+  as revoking the block does. Phase 1B keeps it until the last credential's `valid_until`.
+- **Destruction.** It erases the ciphertext as well as destroying the key; the database refuses a
+  destroyed reference that keeps template bytes. The "no in-flight `HOLDER_MATCH` lease" guard arrives
+  with holder matching in Phase 1B.
+
 ### 30.11 Reliance Link
 
 | State | Kind | Meaning |
@@ -670,6 +685,15 @@ stateDiagram-v2
 | CONSUMED | WITHDRAWN | Holder withdraws after use | HOLDER (new verified holder session) | Type `TRANSFER_DISCLOSURE` | `STD` + deliveries AVAILABLE → REVOKED; authorization INVALIDATED; links → RETENTION_ONLY; notice to recipient | ConsentWithdrawn | CONSENT_WITHDRAWN | CLIENT | IK | — |
 | CAPTURED, GRANTED | REVOKED | Holder revokes before use, transfer terminated, or *(onboarding types)* holder revokes via institution | HOLDER / SYS:transfer / INST | Reason ∈ {`HOLDER_REVOKED`, `SESSION_CANCELLED`, `SESSION_FAILED`} | `STD` (+ reference REVOKED for `BIOMETRIC_REUSE_ENROLLMENT`) | ConsentRevoked | CONSENT_REVOKED | CLIENT / NONE | IK / CMD | — |
 | REQUESTED, CAPTURED, GRANTED | EXPIRED | Validity elapsed or transfer EXPIRED | SYS:sweeper / SYS:transfer | `now() > valid_until` | `STD` | ConsentExpired | CONSENT_EXPIRED | TIMER | CMD | — |
+
+**Phase 1A implementation note (§30.15).** Only the *(onboarding types)* rows are built: `GRANTED`
+(created by the institution), `CONSUMED` (for `SOURCE_DOCUMENT_FETCH` and `BIOMETRIC_AUTH` only; the
+database refuses a consumed enrollment consent), `REVOKED` and `EXPIRED`. `CONSUMED` is terminal until
+Phase 1B adds withdrawal. The scope and validity columns are immutable.
+
+**Carried into Phase 1B.** In Phase 1A, `GRANTED` is an *initial* state. Phase 1B's `CAPTURED → GRANTED`
+transition targets it, and the kernel does not allow transitions into initial states. Phase 1B must
+therefore either allow creation into an intermediate state or split the two grant paths.
 
 ### 30.16 Authorization
 

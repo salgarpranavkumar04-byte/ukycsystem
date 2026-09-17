@@ -46,7 +46,7 @@ PII lint.
 | 7 | P1.4 / S2, S3, S4 | `ScoringEngine` contract and `score-stub-v0`: pure, deterministic, versioned, keyed input hash ✅ |
 | 8 | P1.4 / S5, S6 | Policy engine from versioned configuration; manual review bounded and supersession rather than mutation ✅ |
 | 9 | P1.5 / S1, S2, S3 | Identity Block: append-only versions, encrypted claims, institution-scoped lookup index, cascades ✅ |
-| 10 | P1.5 / S4 | Holder biometric reference: consent-gated enrolment, `biometric` KEK, destruction on withdrawal |
+| 10 | P1.5 / S4 | Holder biometric reference: consent-gated enrolment, `biometric` KEK, destruction on withdrawal ✅ |
 | 11 | P1.3 / S2, S3 | Session orchestration end to end: stage advance, hard-gate short-circuit, `INSUFFICIENT_EVIDENCE`, manual review |
 | 12 | P1.5 / S5 | Gate 1A evidence: end-to-end test, reproducibility, gate checklist, sprint review and retrospective |
 
@@ -271,6 +271,34 @@ another — caught at iteration 15.
   present has been re-run.
 - **Mutation checks.** Twelve code mutations and one trigger mutation were each caught. The legal-hold
   mutation was caught by the material state machine as well as the guard: two layers.
+
+**Practical note on Batch 10.**
+
+- **Onboarding consents had to come first.** Enrollment is conditional on a GRANTED
+  `BIOMETRIC_REUSE_ENROLLMENT` consent, and no consent aggregate existed. The onboarding consent types
+  (epic P1.3) are built here: grant, consume, revoke, expire, and a dependent interface so that ending a
+  consent ends what it permitted. The transfer consent is Phase 1B.
+- **Enrollment preconditions are held twice.** The service and a database trigger both require:
+  - a current enrollment consent for the session
+  - LIVENESS and IDENTITY_MATCH PASS, ACTIVE and `INITIAL_KYC`, on the same capture
+  - an INITIAL session whose block is still provisional
+
+  A CHECK constraint makes `LIVE_CAPTURE` the only possible source, so an Aadhaar or document image cannot
+  be recorded as one. Disabling the trigger made its test fail.
+- **Template handling.** The template is sealed under the `biometric` KEK, and the caller's buffer is
+  erased before `Enroll` returns. On destruction the key is shredded and the ciphertext emptied; the
+  database refuses a destroyed reference that keeps bytes, and refuses replacing a template at all.
+- **The reference is the block's first real dependent.**
+  - Activation activates it, unless the consent lapsed, in which case it is discarded and the block
+    activates without it.
+  - Suspension suspends it, naming the suspension; reinstatement restores only what that suspension
+    suspended, and expires it instead if it passed `expires_at` meanwhile.
+  - Close and revoke revoke it.
+  - Discard and purge destroy it.
+- **The liveness engine was not touched.** Templates come from the caller; batch 11 sources them from
+  the stand-in. The engine integration is Phase 1B, and its path will be asked for first.
+- **Mutation checks.** Fifteen code mutations and one trigger mutation were each caught. One first failed
+  only to compile and was redone.
 
 **Why orchestration comes late (batch 11).** The session FSM lands in batch 1 because everything else
 hangs off its states, but *driving* it needs checks, evidence, gates, scoring and policy to exist.
