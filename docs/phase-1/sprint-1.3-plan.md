@@ -16,7 +16,7 @@ This sprint adds no new product capability beyond what the gate checklist requir
 |---|---|---|
 | 1 | 4 | **Audit checkpoints (§30.20).** Signed per-tenant chain checkpoints and checkpoint acknowledgment (T-AU-06); `trustctl audit verify` checks a chain against its checkpoints ✅ |
 | 2 | 7 | **Tenant API for Phase 1A (§34).** OpenAPI paths and strict-server handlers for sessions (create, get, cancel), onboarding consents, document receipt, capture submission, review (resolve, re-check, re-score) and identity blocks (get, suspend, reinstate, close, revoke). All go through authentication, the authz table and Idempotency-Key ✅ |
-| 3 | 7 | **BOLA suite (T-AZ-02).** Every object route, called across tenants, answers 404, and the suite is generated from the route table so a new route cannot skip it |
+| 3 | 7 | **BOLA suite (T-AZ-02).** Every object route, called across tenants, answers 404, and the suite is generated from the route table so a new route cannot skip it ✅ |
 | 4 | 6 | **T-FR-04.** UNKNOWN(LOW_QUALITY) findings are retried as new attempts within the cap before they stand. The document-source-unavailable variant of T-FR-01 produces exhaustion evidence |
 | 5 | — (known issue 4) | **Runtime wiring.** The gateway starts the outbox relay, check workers and the sweepers (session and review expiry, consent expiry, reference expiry and destruction, block archive and purge). A dev-only entry point wires the stand-ins; the gateway binary never imports them |
 | 6 | 4, 5 | **CI controls.** A secret scan of the repository, and a scan of the service logs captured during the E2E run for fixture identifiers and PII-shaped values |
@@ -67,6 +67,20 @@ This sprint adds no new product capability beyond what the gate checklist requir
   - Request bodies are not schema-validated at the edge; the domain refuses bad values with a precise
     reason. Recorded as an open hardening item.
   - `PolicySet` needed a safe way to add a tenant's policy at runtime.
+
+**Practical note on Batch 3.**
+
+- **The suite is generated from `api.Routes`.** Every object route is called by another tenant whose key
+  holds every role, so authorization cannot be what refuses it. Each call must answer 404 `NOT_FOUND` with
+  the same code and message shape as a resource that does not exist. The owner's session, block, consents,
+  documents, decisions, checkpoint acknowledgments and audit chain must be unchanged afterwards.
+- **A new object route cannot slip past it.** A POST route with no request body in the suite's table fails
+  the suite, and the classification test requires every parameterised route to be marked as an object
+  route.
+- **Mutation checks.** Removing the tenant filter from the session, document, block or checkpoint read
+  failed the suite with a 200 or 422. Removing it from the unit's row lock alone did not: the applier's
+  conditional update is tenant-scoped too, so a lock without the filter still finds no row to change. That
+  is two layers of the same control, recorded rather than removed.
 
 ## Decisions Needed From the Product Owner
 
