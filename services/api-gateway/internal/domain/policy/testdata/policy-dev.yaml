@@ -1,0 +1,29 @@
+# Development policy for one institution. Every change is a new policy_version;
+# the file's SHA-256 is recorded on every decision made under it.
+policy_version: policy-v1.0.0
+institution_id: 0192f000-0000-7000-8000-00000000a001
+environment: dev
+onboarding:
+  initial:
+    gates: [HG-DOC-SIG, HG-DOC-INT, HG-DOC-EXP, HG-LIVE-INIT, HG-IDMATCH, HG-CAPTURE, HG-PROV, HG-FRESH]
+    required_checks: [DOCUMENT_SOURCE_SIGNATURE, DOCUMENT_INTEGRITY, DOCUMENT_EXPIRY, LIVENESS, IDENTITY_MATCH]
+    optional_checks: [DUPLICATE_CHECK, SANCTIONS_SCREENING]
+    attempt_caps:
+      default: 3
+      LIVENESS: 5
+    insufficient_evidence:
+      default: MANUAL_REVIEW
+      PROVIDER_UNAVAILABLE: MANUAL_REVIEW
+      PROVIDER_TIMEOUT: MANUAL_REVIEW
+      LOW_QUALITY: REJECTED
+      TRUST_DATA_STALE: MANUAL_REVIEW
+    rules:
+      duplicate_block_found: MANUAL_REVIEW
+      sanctions_hit: MANUAL_REVIEW
+      sanctions_unknown: MANUAL_REVIEW
+    scoring:
+      model_version: score-stub-v0
+      use_score: false
+    manual_review:
+      sla_hours: 72
+      four_eyes: true

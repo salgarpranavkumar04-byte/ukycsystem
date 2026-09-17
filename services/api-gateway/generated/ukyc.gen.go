@@ -11,7 +11,698 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
+
+	openapi_types "github.com/oapi-codegen/runtime/types"
 )
+
+// Defines values for AuditEventActorType.
+const (
+	AGENT       AuditEventActorType = "AGENT"
+	GOVERNANCE  AuditEventActorType = "GOVERNANCE"
+	HOLDER      AuditEventActorType = "HOLDER"
+	INSTITUTION AuditEventActorType = "INSTITUTION"
+	SERVICE     AuditEventActorType = "SERVICE"
+	TRUSTSIGNER AuditEventActorType = "TRUST_SIGNER"
+)
+
+// Valid indicates whether the value is a known member of the AuditEventActorType enum.
+func (e AuditEventActorType) Valid() bool {
+	switch e {
+	case AGENT:
+		return true
+	case GOVERNANCE:
+		return true
+	case HOLDER:
+		return true
+	case INSTITUTION:
+		return true
+	case SERVICE:
+		return true
+	case TRUSTSIGNER:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AuditEventOutcome.
+const (
+	DENIED  AuditEventOutcome = "DENIED"
+	FAILED  AuditEventOutcome = "FAILED"
+	SUCCESS AuditEventOutcome = "SUCCESS"
+)
+
+// Valid indicates whether the value is a known member of the AuditEventOutcome enum.
+func (e AuditEventOutcome) Valid() bool {
+	switch e {
+	case DENIED:
+		return true
+	case FAILED:
+		return true
+	case SUCCESS:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionBasis.
+const (
+	DecisionBasisAUTOMATED    DecisionBasis = "AUTOMATED"
+	DecisionBasisMANUALREVIEW DecisionBasis = "MANUAL_REVIEW"
+)
+
+// Valid indicates whether the value is a known member of the DecisionBasis enum.
+func (e DecisionBasis) Valid() bool {
+	switch e {
+	case DecisionBasisAUTOMATED:
+		return true
+	case DecisionBasisMANUALREVIEW:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionDecisionType.
+const (
+	MANUALREVIEWRESOLUTION DecisionDecisionType = "MANUAL_REVIEW_RESOLUTION"
+	ONBOARDING             DecisionDecisionType = "ONBOARDING"
+	PREDISCLOSURE          DecisionDecisionType = "PRE_DISCLOSURE"
+)
+
+// Valid indicates whether the value is a known member of the DecisionDecisionType enum.
+func (e DecisionDecisionType) Valid() bool {
+	switch e {
+	case MANUALREVIEWRESOLUTION:
+		return true
+	case ONBOARDING:
+		return true
+	case PREDISCLOSURE:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionGateResults.
+const (
+	DecisionGateResultsFAIL    DecisionGateResults = "FAIL"
+	DecisionGateResultsPASS    DecisionGateResults = "PASS"
+	DecisionGateResultsUNKNOWN DecisionGateResults = "UNKNOWN"
+)
+
+// Valid indicates whether the value is a known member of the DecisionGateResults enum.
+func (e DecisionGateResults) Valid() bool {
+	switch e {
+	case DecisionGateResultsFAIL:
+		return true
+	case DecisionGateResultsPASS:
+		return true
+	case DecisionGateResultsUNKNOWN:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionOutcome.
+const (
+	DecisionOutcomeACCEPT       DecisionOutcome = "ACCEPT"
+	DecisionOutcomeMANUALREVIEW DecisionOutcome = "MANUAL_REVIEW"
+	DecisionOutcomeREJECT       DecisionOutcome = "REJECT"
+	DecisionOutcomeREJECTED     DecisionOutcome = "REJECTED"
+	DecisionOutcomeVERIFIED     DecisionOutcome = "VERIFIED"
+)
+
+// Valid indicates whether the value is a known member of the DecisionOutcome enum.
+func (e DecisionOutcome) Valid() bool {
+	switch e {
+	case DecisionOutcomeACCEPT:
+		return true
+	case DecisionOutcomeMANUALREVIEW:
+		return true
+	case DecisionOutcomeREJECT:
+		return true
+	case DecisionOutcomeREJECTED:
+		return true
+	case DecisionOutcomeVERIFIED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionStatus.
+const (
+	DecisionStatusFINAL      DecisionStatus = "FINAL"
+	DecisionStatusSUPERSEDED DecisionStatus = "SUPERSEDED"
+)
+
+// Valid indicates whether the value is a known member of the DecisionStatus enum.
+func (e DecisionStatus) Valid() bool {
+	switch e {
+	case DecisionStatusFINAL:
+		return true
+	case DecisionStatusSUPERSEDED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EvidenceContext.
+const (
+	EvidenceContextCDDREFRESH             EvidenceContext = "CDD_REFRESH"
+	EvidenceContextCREDENTIALPRESENTATION EvidenceContext = "CREDENTIAL_PRESENTATION"
+	EvidenceContextINITIALKYC             EvidenceContext = "INITIAL_KYC"
+	EvidenceContextONBOARDINGREUSE        EvidenceContext = "ONBOARDING_REUSE"
+)
+
+// Valid indicates whether the value is a known member of the EvidenceContext enum.
+func (e EvidenceContext) Valid() bool {
+	switch e {
+	case EvidenceContextCDDREFRESH:
+		return true
+	case EvidenceContextCREDENTIALPRESENTATION:
+		return true
+	case EvidenceContextINITIALKYC:
+		return true
+	case EvidenceContextONBOARDINGREUSE:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EvidenceEvidenceType.
+const (
+	EvidenceEvidenceTypeBIOMETRICAUTH           EvidenceEvidenceType = "BIOMETRIC_AUTH"
+	EvidenceEvidenceTypeCREDENTIALAUTHENTICITY  EvidenceEvidenceType = "CREDENTIAL_AUTHENTICITY"
+	EvidenceEvidenceTypeCREDENTIALREUSE         EvidenceEvidenceType = "CREDENTIAL_REUSE"
+	EvidenceEvidenceTypeCREDENTIALVALIDITY      EvidenceEvidenceType = "CREDENTIAL_VALIDITY"
+	EvidenceEvidenceTypeDOCUMENTEXPIRY          EvidenceEvidenceType = "DOCUMENT_EXPIRY"
+	EvidenceEvidenceTypeDOCUMENTINTEGRITY       EvidenceEvidenceType = "DOCUMENT_INTEGRITY"
+	EvidenceEvidenceTypeDOCUMENTSOURCESIGNATURE EvidenceEvidenceType = "DOCUMENT_SOURCE_SIGNATURE"
+	EvidenceEvidenceTypeDUPLICATECHECK          EvidenceEvidenceType = "DUPLICATE_CHECK"
+	EvidenceEvidenceTypeHOLDERMATCH             EvidenceEvidenceType = "HOLDER_MATCH"
+	EvidenceEvidenceTypeIDENTITYMATCH           EvidenceEvidenceType = "IDENTITY_MATCH"
+	EvidenceEvidenceTypeINSTITUTIONOSV          EvidenceEvidenceType = "INSTITUTION_OSV"
+	EvidenceEvidenceTypeLIVENESS                EvidenceEvidenceType = "LIVENESS"
+	EvidenceEvidenceTypeSANCTIONSSCREENING      EvidenceEvidenceType = "SANCTIONS_SCREENING"
+)
+
+// Valid indicates whether the value is a known member of the EvidenceEvidenceType enum.
+func (e EvidenceEvidenceType) Valid() bool {
+	switch e {
+	case EvidenceEvidenceTypeBIOMETRICAUTH:
+		return true
+	case EvidenceEvidenceTypeCREDENTIALAUTHENTICITY:
+		return true
+	case EvidenceEvidenceTypeCREDENTIALREUSE:
+		return true
+	case EvidenceEvidenceTypeCREDENTIALVALIDITY:
+		return true
+	case EvidenceEvidenceTypeDOCUMENTEXPIRY:
+		return true
+	case EvidenceEvidenceTypeDOCUMENTINTEGRITY:
+		return true
+	case EvidenceEvidenceTypeDOCUMENTSOURCESIGNATURE:
+		return true
+	case EvidenceEvidenceTypeDUPLICATECHECK:
+		return true
+	case EvidenceEvidenceTypeHOLDERMATCH:
+		return true
+	case EvidenceEvidenceTypeIDENTITYMATCH:
+		return true
+	case EvidenceEvidenceTypeINSTITUTIONOSV:
+		return true
+	case EvidenceEvidenceTypeLIVENESS:
+		return true
+	case EvidenceEvidenceTypeSANCTIONSSCREENING:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EvidenceProviderClass.
+const (
+	STANDIN          EvidenceProviderClass = "STAND_IN"
+	UNVALIDATEDMODEL EvidenceProviderClass = "UNVALIDATED_MODEL"
+	VALIDATED        EvidenceProviderClass = "VALIDATED"
+)
+
+// Valid indicates whether the value is a known member of the EvidenceProviderClass enum.
+func (e EvidenceProviderClass) Valid() bool {
+	switch e {
+	case STANDIN:
+		return true
+	case UNVALIDATEDMODEL:
+		return true
+	case VALIDATED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EvidenceResult.
+const (
+	EvidenceResultFAIL    EvidenceResult = "FAIL"
+	EvidenceResultPASS    EvidenceResult = "PASS"
+	EvidenceResultUNKNOWN EvidenceResult = "UNKNOWN"
+)
+
+// Valid indicates whether the value is a known member of the EvidenceResult enum.
+func (e EvidenceResult) Valid() bool {
+	switch e {
+	case EvidenceResultFAIL:
+		return true
+	case EvidenceResultPASS:
+		return true
+	case EvidenceResultUNKNOWN:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EvidenceStatus.
+const (
+	EvidenceStatusACTIVE      EvidenceStatus = "ACTIVE"
+	EvidenceStatusCONSUMED    EvidenceStatus = "CONSUMED"
+	EvidenceStatusEXPIRED     EvidenceStatus = "EXPIRED"
+	EvidenceStatusINVALIDATED EvidenceStatus = "INVALIDATED"
+	EvidenceStatusSUPERSEDED  EvidenceStatus = "SUPERSEDED"
+)
+
+// Valid indicates whether the value is a known member of the EvidenceStatus enum.
+func (e EvidenceStatus) Valid() bool {
+	switch e {
+	case EvidenceStatusACTIVE:
+		return true
+	case EvidenceStatusCONSUMED:
+		return true
+	case EvidenceStatusEXPIRED:
+		return true
+	case EvidenceStatusINVALIDATED:
+		return true
+	case EvidenceStatusSUPERSEDED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ScoreResultDecisionCandidate.
+const (
+	ScoreResultDecisionCandidateLessThannil  ScoreResultDecisionCandidate = "<nil>"
+	ScoreResultDecisionCandidateMANUALREVIEW ScoreResultDecisionCandidate = "MANUAL_REVIEW"
+	ScoreResultDecisionCandidateREJECTED     ScoreResultDecisionCandidate = "REJECTED"
+	ScoreResultDecisionCandidateVERIFIED     ScoreResultDecisionCandidate = "VERIFIED"
+)
+
+// Valid indicates whether the value is a known member of the ScoreResultDecisionCandidate enum.
+func (e ScoreResultDecisionCandidate) Valid() bool {
+	switch e {
+	case ScoreResultDecisionCandidateLessThannil:
+		return true
+	case ScoreResultDecisionCandidateMANUALREVIEW:
+		return true
+	case ScoreResultDecisionCandidateREJECTED:
+		return true
+	case ScoreResultDecisionCandidateVERIFIED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ScoreResultStatus.
+const (
+	ScoreResultStatusERRORED    ScoreResultStatus = "ERRORED"
+	ScoreResultStatusGENERATED  ScoreResultStatus = "GENERATED"
+	ScoreResultStatusNOTSCORED  ScoreResultStatus = "NOT_SCORED"
+	ScoreResultStatusSUPERSEDED ScoreResultStatus = "SUPERSEDED"
+)
+
+// Valid indicates whether the value is a known member of the ScoreResultStatus enum.
+func (e ScoreResultStatus) Valid() bool {
+	switch e {
+	case ScoreResultStatusERRORED:
+		return true
+	case ScoreResultStatusGENERATED:
+		return true
+	case ScoreResultStatusNOTSCORED:
+		return true
+	case ScoreResultStatusSUPERSEDED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VerificationCheckCheckType.
+const (
+	VerificationCheckCheckTypeBIOMETRICAUTH         VerificationCheckCheckType = "BIOMETRIC_AUTH"
+	VerificationCheckCheckTypeCREDENTIALREUSEINTAKE VerificationCheckCheckType = "CREDENTIAL_REUSE_INTAKE"
+	VerificationCheckCheckTypeDUPLICATEBLOCKCHECK   VerificationCheckCheckType = "DUPLICATE_BLOCK_CHECK"
+	VerificationCheckCheckTypeIDENTITYMATCH         VerificationCheckCheckType = "IDENTITY_MATCH"
+	VerificationCheckCheckTypeINITIALLIVENESS       VerificationCheckCheckType = "INITIAL_LIVENESS"
+	VerificationCheckCheckTypeINSTITUTIONOSVREVIEW  VerificationCheckCheckType = "INSTITUTION_OSV_REVIEW"
+	VerificationCheckCheckTypeOVDEXPIRY             VerificationCheckCheckType = "OVD_EXPIRY"
+	VerificationCheckCheckTypeOVDINTEGRITY          VerificationCheckCheckType = "OVD_INTEGRITY"
+	VerificationCheckCheckTypeOVDSOURCESIGNATURE    VerificationCheckCheckType = "OVD_SOURCE_SIGNATURE"
+	VerificationCheckCheckTypeSANCTIONSSCREENING    VerificationCheckCheckType = "SANCTIONS_SCREENING"
+)
+
+// Valid indicates whether the value is a known member of the VerificationCheckCheckType enum.
+func (e VerificationCheckCheckType) Valid() bool {
+	switch e {
+	case VerificationCheckCheckTypeBIOMETRICAUTH:
+		return true
+	case VerificationCheckCheckTypeCREDENTIALREUSEINTAKE:
+		return true
+	case VerificationCheckCheckTypeDUPLICATEBLOCKCHECK:
+		return true
+	case VerificationCheckCheckTypeIDENTITYMATCH:
+		return true
+	case VerificationCheckCheckTypeINITIALLIVENESS:
+		return true
+	case VerificationCheckCheckTypeINSTITUTIONOSVREVIEW:
+		return true
+	case VerificationCheckCheckTypeOVDEXPIRY:
+		return true
+	case VerificationCheckCheckTypeOVDINTEGRITY:
+		return true
+	case VerificationCheckCheckTypeOVDSOURCESIGNATURE:
+		return true
+	case VerificationCheckCheckTypeSANCTIONSSCREENING:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VerificationCheckState.
+const (
+	VerificationCheckStateCANCELLED  VerificationCheckState = "CANCELLED"
+	VerificationCheckStateCOMPLETED  VerificationCheckState = "COMPLETED"
+	VerificationCheckStateERRORED    VerificationCheckState = "ERRORED"
+	VerificationCheckStateINPROGRESS VerificationCheckState = "IN_PROGRESS"
+	VerificationCheckStateREQUESTED  VerificationCheckState = "REQUESTED"
+	VerificationCheckStateTIMEDOUT   VerificationCheckState = "TIMED_OUT"
+)
+
+// Valid indicates whether the value is a known member of the VerificationCheckState enum.
+func (e VerificationCheckState) Valid() bool {
+	switch e {
+	case VerificationCheckStateCANCELLED:
+		return true
+	case VerificationCheckStateCOMPLETED:
+		return true
+	case VerificationCheckStateERRORED:
+		return true
+	case VerificationCheckStateINPROGRESS:
+		return true
+	case VerificationCheckStateREQUESTED:
+		return true
+	case VerificationCheckStateTIMEDOUT:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VerificationSessionSessionType.
+const (
+	VerificationSessionSessionTypeONBOARDINGFULL  VerificationSessionSessionType = "ONBOARDING_FULL"
+	VerificationSessionSessionTypeONBOARDINGREUSE VerificationSessionSessionType = "ONBOARDING_REUSE"
+)
+
+// Valid indicates whether the value is a known member of the VerificationSessionSessionType enum.
+func (e VerificationSessionSessionType) Valid() bool {
+	switch e {
+	case VerificationSessionSessionTypeONBOARDINGFULL:
+		return true
+	case VerificationSessionSessionTypeONBOARDINGREUSE:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VerificationSessionStatus.
+const (
+	VerificationSessionStatusCANCELLED             VerificationSessionStatus = "CANCELLED"
+	VerificationSessionStatusCREATED               VerificationSessionStatus = "CREATED"
+	VerificationSessionStatusDECISIONMADE          VerificationSessionStatus = "DECISION_MADE"
+	VerificationSessionStatusDOCUMENTPENDING       VerificationSessionStatus = "DOCUMENT_PENDING"
+	VerificationSessionStatusDOCUMENTVERIFIED      VerificationSessionStatus = "DOCUMENT_VERIFIED"
+	VerificationSessionStatusEXPIRED               VerificationSessionStatus = "EXPIRED"
+	VerificationSessionStatusIDENTITYPENDING       VerificationSessionStatus = "IDENTITY_PENDING"
+	VerificationSessionStatusIDENTITYVERIFIED      VerificationSessionStatus = "IDENTITY_VERIFIED"
+	VerificationSessionStatusLIVENESSPENDING       VerificationSessionStatus = "LIVENESS_PENDING"
+	VerificationSessionStatusLIVENESSVERIFIED      VerificationSessionStatus = "LIVENESS_VERIFIED"
+	VerificationSessionStatusMANUALREVIEW          VerificationSessionStatus = "MANUAL_REVIEW"
+	VerificationSessionStatusREJECTED              VerificationSessionStatus = "REJECTED"
+	VerificationSessionStatusREUSEEVIDENCEPENDING  VerificationSessionStatus = "REUSE_EVIDENCE_PENDING"
+	VerificationSessionStatusREUSEEVIDENCEVERIFIED VerificationSessionStatus = "REUSE_EVIDENCE_VERIFIED"
+	VerificationSessionStatusSCORING               VerificationSessionStatus = "SCORING"
+	VerificationSessionStatusVERIFIED              VerificationSessionStatus = "VERIFIED"
+)
+
+// Valid indicates whether the value is a known member of the VerificationSessionStatus enum.
+func (e VerificationSessionStatus) Valid() bool {
+	switch e {
+	case VerificationSessionStatusCANCELLED:
+		return true
+	case VerificationSessionStatusCREATED:
+		return true
+	case VerificationSessionStatusDECISIONMADE:
+		return true
+	case VerificationSessionStatusDOCUMENTPENDING:
+		return true
+	case VerificationSessionStatusDOCUMENTVERIFIED:
+		return true
+	case VerificationSessionStatusEXPIRED:
+		return true
+	case VerificationSessionStatusIDENTITYPENDING:
+		return true
+	case VerificationSessionStatusIDENTITYVERIFIED:
+		return true
+	case VerificationSessionStatusLIVENESSPENDING:
+		return true
+	case VerificationSessionStatusLIVENESSVERIFIED:
+		return true
+	case VerificationSessionStatusMANUALREVIEW:
+		return true
+	case VerificationSessionStatusREJECTED:
+		return true
+	case VerificationSessionStatusREUSEEVIDENCEPENDING:
+		return true
+	case VerificationSessionStatusREUSEEVIDENCEVERIFIED:
+		return true
+	case VerificationSessionStatusSCORING:
+		return true
+	case VerificationSessionStatusVERIFIED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VerificationSessionSubtype.
+const (
+	VerificationSessionSubtypeCDDREFRESH VerificationSessionSubtype = "CDD_REFRESH"
+	VerificationSessionSubtypeCLAIMS     VerificationSessionSubtype = "CLAIMS"
+	VerificationSessionSubtypeINITIAL    VerificationSessionSubtype = "INITIAL"
+	VerificationSessionSubtypeLINKONLY   VerificationSessionSubtype = "LINK_ONLY"
+)
+
+// Valid indicates whether the value is a known member of the VerificationSessionSubtype enum.
+func (e VerificationSessionSubtype) Valid() bool {
+	switch e {
+	case VerificationSessionSubtypeCDDREFRESH:
+		return true
+	case VerificationSessionSubtypeCLAIMS:
+		return true
+	case VerificationSessionSubtypeINITIAL:
+		return true
+	case VerificationSessionSubtypeLINKONLY:
+		return true
+	default:
+		return false
+	}
+}
+
+// AuditEvent Tamper-evident, PII-free audit record in a per-tenant hash chain.
+// The payload itself is never stored; only a keyed HMAC of it.
+// See docs/phase-1/11-events-audit-data-model-cache.md §32.
+type AuditEvent struct {
+	// ActorId Pseudonymous principal identifier.
+	ActorId         string              `json:"actor_id"`
+	ActorType       AuditEventActorType `json:"actor_type"`
+	AuditKeyVersion int                 `json:"audit_key_version"`
+	AuditType       string              `json:"audit_type"`
+	CorrelationId   *string             `json:"correlation_id,omitempty"`
+
+	// EventId Null for reads, denials and decrypt records that have no domain event.
+	EventId    *openapi_types.UUID `json:"event_id,omitempty"`
+	Id         openapi_types.UUID  `json:"id"`
+	OccurredAt time.Time           `json:"occurred_at"`
+	Outcome    AuditEventOutcome   `json:"outcome"`
+
+	// PayloadHmac HMAC-SHA-256 of the canonical payload; keyed, not a bare hash.
+	PayloadHmac   string  `json:"payload_hmac"`
+	PolicyVersion *string `json:"policy_version,omitempty"`
+
+	// PrevHash record_hash of seq - 1.
+	PrevHash    string   `json:"prev_hash"`
+	ReasonCodes []string `json:"reason_codes"`
+	RecordHash  string   `json:"record_hash"`
+	RequestId   *string  `json:"request_id,omitempty"`
+
+	// Seq Gapless sequence within the tenant chain.
+	Seq               int                 `json:"seq"`
+	SessionId         *openapi_types.UUID `json:"session_id,omitempty"`
+	TargetId          *string             `json:"target_id,omitempty"`
+	TargetType        *string             `json:"target_type,omitempty"`
+	TenantId          openapi_types.UUID  `json:"tenant_id"`
+	ThresholdsVersion *string             `json:"thresholds_version,omitempty"`
+}
+
+// AuditEventActorType defines model for AuditEvent.ActorType.
+type AuditEventActorType string
+
+// AuditEventOutcome defines model for AuditEvent.Outcome.
+type AuditEventOutcome string
+
+// Decision Policy outcome with the gate results and versions that produced it.
+// See docs/phase-1/09-scoring-and-policy-boundaries.md §28.5.
+type Decision struct {
+	Basis     DecisionBasis `json:"basis"`
+	DecidedAt time.Time     `json:"decided_at"`
+
+	// DecidedBy Pseudonymous principal identifier.
+	DecidedBy    string               `json:"decided_by"`
+	DecisionType DecisionDecisionType `json:"decision_type"`
+
+	// GateResults Hard-gate id to PASS, FAIL or UNKNOWN.
+	GateResults          map[string]DecisionGateResults `json:"gate_results"`
+	Id                   openapi_types.UUID             `json:"id"`
+	Outcome              DecisionOutcome                `json:"outcome"`
+	PolicyDigest         string                         `json:"policy_digest"`
+	PolicyVersion        string                         `json:"policy_version"`
+	ReasonCodes          []string                       `json:"reason_codes"`
+	ScoreResultId        *openapi_types.UUID            `json:"score_result_id,omitempty"`
+	SessionId            *openapi_types.UUID            `json:"session_id,omitempty"`
+	Status               DecisionStatus                 `json:"status"`
+	SupersedesDecisionId *openapi_types.UUID            `json:"supersedes_decision_id,omitempty"`
+	TransferSessionId    *openapi_types.UUID            `json:"transfer_session_id,omitempty"`
+}
+
+// DecisionBasis defines model for Decision.Basis.
+type DecisionBasis string
+
+// DecisionDecisionType defines model for Decision.DecisionType.
+type DecisionDecisionType string
+
+// DecisionGateResults defines model for Decision.GateResults.
+type DecisionGateResults string
+
+// DecisionOutcome defines model for Decision.Outcome.
+type DecisionOutcome string
+
+// DecisionStatus defines model for Decision.Status.
+type DecisionStatus string
+
+// ErrorResponse Shared error model for every non-2xx response (roadmap §76).
+// `details` never carries personal data; it carries reason codes and
+// identifiers only.
+type ErrorResponse struct {
+	// Code Stable machine-readable code, e.g. ILLEGAL_TRANSITION.
+	Code      string             `json:"code"`
+	Details   *map[string]string `json:"details,omitempty"`
+	Message   string             `json:"message"`
+	RequestId string             `json:"request_id"`
+
+	// Retryable Whether an identical retry could succeed later.
+	Retryable bool `json:"retryable"`
+}
+
+// Evidence Immutable result of one completed check, with provenance. UNKNOWN is a
+// first-class result and never becomes PASS, FAIL or zero.
+// See docs/phase-1/03-verification-ovd-evidence.md §13.
+type Evidence struct {
+	CaptureId   *openapi_types.UUID `json:"capture_id,omitempty"`
+	ChallengeId *openapi_types.UUID `json:"challenge_id,omitempty"`
+
+	// CheckId Null only for a core-produced exhaustion record.
+	CheckId      *openapi_types.UUID  `json:"check_id,omitempty"`
+	Context      EvidenceContext      `json:"context"`
+	EvidenceType EvidenceEvidenceType `json:"evidence_type"`
+	Id           openapi_types.UUID   `json:"id"`
+	ModelId      *string              `json:"model_id,omitempty"`
+	ModelVersion *string              `json:"model_version,omitempty"`
+
+	// ObservedAt Reported by the provider; informational.
+	ObservedAt *time.Time `json:"observed_at,omitempty"`
+
+	// ProviderClass Hard gates reject STAND_IN outside dev and UNVALIDATED_MODEL outside
+	// dev/test. A provider can never self-certify VALIDATED.
+	ProviderClass   EvidenceProviderClass `json:"provider_class"`
+	ProviderId      string                `json:"provider_id"`
+	ProviderVersion *string               `json:"provider_version,omitempty"`
+
+	// Quality Integer 0–1000; no floats in canonical records.
+	Quality     *int      `json:"quality,omitempty"`
+	ReasonCodes *[]string `json:"reason_codes,omitempty"`
+
+	// RecordedAt Database time; authoritative for ordering.
+	RecordedAt time.Time           `json:"recorded_at"`
+	Result     EvidenceResult      `json:"result"`
+	SessionId  *openapi_types.UUID `json:"session_id,omitempty"`
+
+	// Status Projection of the append-only evidence status events.
+	Status EvidenceStatus `json:"status"`
+
+	// ThresholdsVersion Core thresholds used to derive result from provider signals.
+	ThresholdsVersion string              `json:"thresholds_version"`
+	TransferSessionId *openapi_types.UUID `json:"transfer_session_id,omitempty"`
+	ValidUntil        *time.Time          `json:"valid_until,omitempty"`
+	WeightsDigest     *string             `json:"weights_digest,omitempty"`
+}
+
+// EvidenceContext defines model for Evidence.Context.
+type EvidenceContext string
+
+// EvidenceEvidenceType defines model for Evidence.EvidenceType.
+type EvidenceEvidenceType string
+
+// EvidenceProviderClass Hard gates reject STAND_IN outside dev and UNVALIDATED_MODEL outside
+// dev/test. A provider can never self-certify VALIDATED.
+type EvidenceProviderClass string
+
+// EvidenceResult defines model for Evidence.Result.
+type EvidenceResult string
+
+// EvidenceStatus Projection of the append-only evidence status events.
+type EvidenceStatus string
+
+// Feature Contract surface for the scoring engine. Values are integer parts-per-million
+// so canonical records contain no floats (NaN and infinity are unrepresentable).
+type Feature struct {
+	ConfidencePpm        int                  `json:"confidence_ppm"`
+	FeatureSchemaVersion string               `json:"feature_schema_version"`
+	Id                   openapi_types.UUID   `json:"id"`
+	Name                 string               `json:"name"`
+	SessionId            openapi_types.UUID   `json:"session_id"`
+	SourceEvidenceIds    []openapi_types.UUID `json:"source_evidence_ids"`
+	ValuePpm             int                  `json:"value_ppm"`
+}
 
 // HealthResponse defines model for HealthResponse.
 type HealthResponse struct {
@@ -19,6 +710,98 @@ type HealthResponse struct {
 	Status   string `json:"status"`
 	Valkey   string `json:"valkey"`
 }
+
+// PolicyDecision Deprecated Phase 0 name. Retained as an alias so existing references keep
+// resolving; use Decision in new work.
+type PolicyDecision = Decision
+
+// ScoreResult Versioned, immutable scoring output. In Phase 1 the engine is
+// score-stub-v0: deterministic and bounded, but not a risk measure
+// (ADR-014). Phase 0's base_score/adjustment live on in score_components.
+type ScoreResult struct {
+	// DecisionCandidate Advisory only; the policy engine decides.
+	DecisionCandidate    *ScoreResultDecisionCandidate `json:"decision_candidate,omitempty"`
+	EngineBuildDigest    *string                       `json:"engine_build_digest,omitempty"`
+	FeatureSchemaVersion string                        `json:"feature_schema_version"`
+	GeneratedAt          time.Time                     `json:"generated_at"`
+	Id                   openapi_types.UUID            `json:"id"`
+
+	// InputHash Keyed HMAC over the canonical scoring input, not a bare hash.
+	InputHash    string   `json:"input_hash"`
+	ModelVersion string   `json:"model_version"`
+	ReasonCodes  []string `json:"reason_codes"`
+
+	// Score Present only when status is GENERATED.
+	Score *int `json:"score,omitempty"`
+
+	// ScoreComponents Engine-defined breakdown, e.g. base_score and adjustment.
+	ScoreComponents      *map[string]int    `json:"score_components,omitempty"`
+	ScoringConfigVersion string             `json:"scoring_config_version"`
+	SessionId            openapi_types.UUID `json:"session_id"`
+
+	// Status NOT_SCORED when a hard gate failed (the engine is never called);
+	// ERRORED on contract violation or engine failure.
+	Status ScoreResultStatus `json:"status"`
+	Tier   *string           `json:"tier,omitempty"`
+}
+
+// ScoreResultDecisionCandidate Advisory only; the policy engine decides.
+type ScoreResultDecisionCandidate string
+
+// ScoreResultStatus NOT_SCORED when a hard gate failed (the engine is never called);
+// ERRORED on contract violation or engine failure.
+type ScoreResultStatus string
+
+// VerificationCheck One attempt at one check. Retries are new rows with attempt_no + 1;
+// history is never overwritten. See docs/phase-1/10-state-machines.md §30.5.
+type VerificationCheck struct {
+	AttemptNo         int                        `json:"attempt_no"`
+	CheckType         VerificationCheckCheckType `json:"check_type"`
+	CreatedAt         time.Time                  `json:"created_at"`
+	Id                openapi_types.UUID         `json:"id"`
+	SessionId         openapi_types.UUID         `json:"session_id"`
+	State             VerificationCheckState     `json:"state"`
+	SupersedesCheckId *openapi_types.UUID        `json:"supersedes_check_id,omitempty"`
+}
+
+// VerificationCheckCheckType defines model for VerificationCheck.CheckType.
+type VerificationCheckCheckType string
+
+// VerificationCheckState defines model for VerificationCheck.State.
+type VerificationCheckState string
+
+// VerificationSession Orchestrates one onboarding. Phase 1A implements ONBOARDING_FULL;
+// Phase 1B adds ONBOARDING_REUSE. See docs/phase-1/10-state-machines.md §30.4.
+type VerificationSession struct {
+	// CheckPlanVersion Required-check plan frozen at creation.
+	CheckPlanVersion string                         `json:"check_plan_version"`
+	CreatedAt        time.Time                      `json:"created_at"`
+	ExpiresAt        time.Time                      `json:"expires_at"`
+	Id               openapi_types.UUID             `json:"id"`
+	InstitutionId    openapi_types.UUID             `json:"institution_id"`
+	ReviewDueAt      *time.Time                     `json:"review_due_at,omitempty"`
+	SessionType      VerificationSessionSessionType `json:"session_type"`
+
+	// Status Must match the Go transition table for the Verification Session FSM.
+	Status VerificationSessionStatus `json:"status"`
+
+	// Subtype INITIAL or CDD_REFRESH for full onboarding; CLAIMS or LINK_ONLY for reuse.
+	Subtype   VerificationSessionSubtype `json:"subtype"`
+	TenantId  openapi_types.UUID         `json:"tenant_id"`
+	UpdatedAt time.Time                  `json:"updated_at"`
+
+	// Version Optimistic concurrency version of the aggregate row.
+	Version int `json:"version"`
+}
+
+// VerificationSessionSessionType defines model for VerificationSession.SessionType.
+type VerificationSessionSessionType string
+
+// VerificationSessionStatus Must match the Go transition table for the Verification Session FSM.
+type VerificationSessionStatus string
+
+// VerificationSessionSubtype INITIAL or CDD_REFRESH for full onboarding; CLAIMS or LINK_ONLY for reuse.
+type VerificationSessionSubtype string
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {

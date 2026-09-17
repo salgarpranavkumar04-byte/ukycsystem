@@ -2,6 +2,18 @@ openapi: 3.1.0
 info:
   title: uKYC API Gateway
   version: 1.0.0
+  description: |
+    uKYC — reusable KYC platform.
+
+    Phase 0 delivered the health endpoint and contract-only entity shapes.
+    Phase 1A corrects those shapes (CR1–CR7 of docs/phase-1/12-api-contract.md §34.6)
+    so they can express real decisions, provenance and audit, and adds a shared
+    error model. Endpoints for verification sessions, credentials and transfers
+    are added by later Phase 1 epics.
+
+    Canonical state names live in docs/phase-1/10-state-machines.md; the enums
+    below must stay in sync with the Go transition tables.
+
 paths:
   /healthz:
     get:
@@ -20,8 +32,10 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HealthResponse'
+
 components:
   schemas:
+
     HealthResponse:
       type: object
       properties:
@@ -35,9 +49,40 @@ components:
         - status
         - postgres
         - valkey
-    # Phase-0 contract-only placeholders for Phase 1
+
+    # ---------------------------------------------------------------- CR7
+    ErrorResponse:
+      description: |
+        Shared error model for every non-2xx response (roadmap §76).
+        `details` never carries personal data; it carries reason codes and
+        identifiers only.
+      type: object
+      properties:
+        code:
+          description: Stable machine-readable code, e.g. ILLEGAL_TRANSITION.
+          type: string
+        message:
+          type: string
+        retryable:
+          description: Whether an identical retry could succeed later.
+          type: boolean
+        request_id:
+          type: string
+        details:
+          type: object
+          additionalProperties:
+            type: string
+      required:
+        - code
+        - message
+        - retryable
+        - request_id
+
+    # ---------------------------------------------------------------- CR1
     VerificationSession:
-      description: Phase-0 contract-only placeholder for Phase 1
+      description: |
+        Orchestrates one onboarding. Phase 1A implements ONBOARDING_FULL;
+        Phase 1B adds ONBOARDING_REUSE. See docs/phase-1/10-state-machines.md §30.4.
       type: object
       properties:
         id:
@@ -46,18 +91,72 @@ components:
         tenant_id:
           type: string
           format: uuid
-        status:
+        institution_id:
           type: string
-          enum: [CREATED, DOCUMENT_PENDING, DOCUMENT_VERIFIED, LIVENESS_PENDING, LIVENESS_VERIFIED, IDENTITY_PENDING, IDENTITY_VERIFIED, SCORING, DECISION_MADE]
+          format: uuid
+        session_type:
+          type: string
+          enum: [ONBOARDING_FULL, ONBOARDING_REUSE]
+        subtype:
+          description: INITIAL or CDD_REFRESH for full onboarding; CLAIMS or LINK_ONLY for reuse.
+          type: string
+          enum: [INITIAL, CDD_REFRESH, CLAIMS, LINK_ONLY]
+        status:
+          description: Must match the Go transition table for the Verification Session FSM.
+          type: string
+          enum:
+            - CREATED
+            - DOCUMENT_PENDING
+            - DOCUMENT_VERIFIED
+            - LIVENESS_PENDING
+            - LIVENESS_VERIFIED
+            - IDENTITY_PENDING
+            - IDENTITY_VERIFIED
+            - REUSE_EVIDENCE_PENDING
+            - REUSE_EVIDENCE_VERIFIED
+            - SCORING
+            - DECISION_MADE
+            - MANUAL_REVIEW
+            - VERIFIED
+            - REJECTED
+            - EXPIRED
+            - CANCELLED
+        check_plan_version:
+          description: Required-check plan frozen at creation.
+          type: string
+        version:
+          description: Optimistic concurrency version of the aggregate row.
+          type: integer
+          minimum: 0
+        expires_at:
+          type: string
+          format: date-time
+        review_due_at:
+          type: [string, 'null']
+          format: date-time
         created_at:
           type: string
           format: date-time
         updated_at:
           type: string
           format: date-time
-      required: [id, tenant_id, status, created_at, updated_at]
-    Evidence:
-      description: Phase-0 contract-only placeholder for Phase 1
+      required:
+        - id
+        - tenant_id
+        - institution_id
+        - session_type
+        - subtype
+        - status
+        - check_plan_version
+        - version
+        - expires_at
+        - created_at
+        - updated_at
+
+    VerificationCheck:
+      description: |
+        One attempt at one check. Retries are new rows with attempt_no + 1;
+        history is never overwritten. See docs/phase-1/10-state-machines.md §30.5.
       type: object
       properties:
         id:
@@ -66,17 +165,147 @@ components:
         session_id:
           type: string
           format: uuid
-        type:
+        check_type:
           type: string
-          enum: [DOCUMENT, LIVENESS, IDENTITY]
-        source:
+          enum:
+            - OVD_SOURCE_SIGNATURE
+            - OVD_INTEGRITY
+            - OVD_EXPIRY
+            - INSTITUTION_OSV_REVIEW
+            - INITIAL_LIVENESS
+            - IDENTITY_MATCH
+            - BIOMETRIC_AUTH
+            - DUPLICATE_BLOCK_CHECK
+            - SANCTIONS_SCREENING
+            - CREDENTIAL_REUSE_INTAKE
+        state:
           type: string
-        captured_at:
+          enum: [REQUESTED, IN_PROGRESS, COMPLETED, ERRORED, TIMED_OUT, CANCELLED]
+        attempt_no:
+          type: integer
+          minimum: 1
+        supersedes_check_id:
+          type: [string, 'null']
+          format: uuid
+        created_at:
           type: string
           format: date-time
-      required: [id, session_id, type, source, captured_at]
+      required:
+        - id
+        - session_id
+        - check_type
+        - state
+        - attempt_no
+        - created_at
+
+    # ---------------------------------------------------------------- CR2
+    Evidence:
+      description: |
+        Immutable result of one completed check, with provenance. UNKNOWN is a
+        first-class result and never becomes PASS, FAIL or zero.
+        See docs/phase-1/03-verification-ovd-evidence.md §13.
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        session_id:
+          type: [string, 'null']
+          format: uuid
+        transfer_session_id:
+          type: [string, 'null']
+          format: uuid
+        check_id:
+          description: Null only for a core-produced exhaustion record.
+          type: [string, 'null']
+          format: uuid
+        evidence_type:
+          type: string
+          enum:
+            - DOCUMENT_SOURCE_SIGNATURE
+            - DOCUMENT_INTEGRITY
+            - DOCUMENT_EXPIRY
+            - INSTITUTION_OSV
+            - LIVENESS
+            - IDENTITY_MATCH
+            - HOLDER_MATCH
+            - BIOMETRIC_AUTH
+            - DUPLICATE_CHECK
+            - SANCTIONS_SCREENING
+            - CREDENTIAL_AUTHENTICITY
+            - CREDENTIAL_VALIDITY
+            - CREDENTIAL_REUSE
+        context:
+          type: string
+          enum: [INITIAL_KYC, CDD_REFRESH, CREDENTIAL_PRESENTATION, ONBOARDING_REUSE]
+        result:
+          type: string
+          enum: [PASS, FAIL, UNKNOWN]
+        reason_codes:
+          type: array
+          items:
+            type: string
+        status:
+          description: Projection of the append-only evidence status events.
+          type: string
+          enum: [ACTIVE, CONSUMED, SUPERSEDED, EXPIRED, INVALIDATED]
+        provider_id:
+          type: string
+        provider_version:
+          type: string
+        provider_class:
+          description: |
+            Hard gates reject STAND_IN outside dev and UNVALIDATED_MODEL outside
+            dev/test. A provider can never self-certify VALIDATED.
+          type: string
+          enum: [STAND_IN, UNVALIDATED_MODEL, VALIDATED]
+        model_id:
+          type: [string, 'null']
+        model_version:
+          type: [string, 'null']
+        weights_digest:
+          type: [string, 'null']
+        thresholds_version:
+          description: Core thresholds used to derive result from provider signals.
+          type: string
+        quality:
+          description: Integer 0–1000; no floats in canonical records.
+          type: [integer, 'null']
+          minimum: 0
+          maximum: 1000
+        capture_id:
+          type: [string, 'null']
+          format: uuid
+        challenge_id:
+          type: [string, 'null']
+          format: uuid
+        observed_at:
+          description: Reported by the provider; informational.
+          type: [string, 'null']
+          format: date-time
+        recorded_at:
+          description: Database time; authoritative for ordering.
+          type: string
+          format: date-time
+        valid_until:
+          type: [string, 'null']
+          format: date-time
+      required:
+        - id
+        - evidence_type
+        - context
+        - result
+        - status
+        - provider_id
+        - provider_class
+        - thresholds_version
+        - recorded_at
+
+    # ---------------------------------------------------------------- CR3
     Feature:
-      description: Phase-0 contract-only placeholder for Phase 1
+      description: |
+        Contract surface for the scoring engine. Values are integer parts-per-million
+        so canonical records contain no floats (NaN and infinity are unrepresentable).
       type: object
       properties:
         id:
@@ -87,15 +316,36 @@ components:
           format: uuid
         name:
           type: string
-        value:
-          type: number
-        confidence:
-          type: number
+        value_ppm:
+          type: integer
           minimum: 0
-          maximum: 1
-      required: [id, session_id, name, value, confidence]
+          maximum: 1000000
+        confidence_ppm:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+        source_evidence_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        feature_schema_version:
+          type: string
+      required:
+        - id
+        - session_id
+        - name
+        - value_ppm
+        - confidence_ppm
+        - source_evidence_ids
+        - feature_schema_version
+
+    # ---------------------------------------------------------------- CR4
     ScoreResult:
-      description: Phase-0 contract-only placeholder for Phase 1
+      description: |
+        Versioned, immutable scoring output. In Phase 1 the engine is
+        score-stub-v0: deterministic and bounded, but not a risk measure
+        (ADR-014). Phase 0's base_score/adjustment live on in score_components.
       type: object
       properties:
         id:
@@ -104,49 +354,207 @@ components:
         session_id:
           type: string
           format: uuid
-        base_score:
-          type: number
-        adjustment:
-          type: number
-        final_score:
-          type: number
+        status:
+          description: |
+            NOT_SCORED when a hard gate failed (the engine is never called);
+            ERRORED on contract violation or engine failure.
+          type: string
+          enum: [GENERATED, NOT_SCORED, ERRORED, SUPERSEDED]
+        score:
+          description: Present only when status is GENERATED.
+          type: [integer, 'null']
           minimum: 0
           maximum: 1000
+        score_components:
+          description: Engine-defined breakdown, e.g. base_score and adjustment.
+          type: [object, 'null']
+          additionalProperties:
+            type: integer
         tier:
+          type: [string, 'null']
+        decision_candidate:
+          description: Advisory only; the policy engine decides.
+          type: [string, 'null']
+          enum: [VERIFIED, MANUAL_REVIEW, REJECTED, null]
+        model_version:
           type: string
-      required: [id, session_id, base_score, adjustment, final_score, tier]
-    PolicyDecision:
-      description: Phase-0 contract-only placeholder for Phase 1
-      type: object
-      properties:
-        id:
+        scoring_config_version:
           type: string
-          format: uuid
-        session_id:
+        feature_schema_version:
           type: string
-          format: uuid
-        outcome:
+        input_hash:
+          description: Keyed HMAC over the canonical scoring input, not a bare hash.
           type: string
-          enum: [VERIFIED, MANUAL_REVIEW, REJECTED]
-        reason:
+        reason_codes:
+          type: array
+          items:
+            type: string
+        engine_build_digest:
           type: string
-      required: [id, session_id, outcome]
-    AuditEvent:
-      description: Phase-0 contract-only placeholder for Phase 1
-      type: object
-      properties:
-        id:
-          type: string
-          format: uuid
-        session_id:
-          type: string
-          format: uuid
-          nullable: true
-        event_type:
-          type: string
-        payload_hash:
-          type: string
-        created_at:
+        generated_at:
           type: string
           format: date-time
-      required: [id, event_type, payload_hash, created_at]
+      required:
+        - id
+        - session_id
+        - status
+        - model_version
+        - scoring_config_version
+        - feature_schema_version
+        - input_hash
+        - reason_codes
+        - generated_at
+
+    # ---------------------------------------------------------------- CR5
+    Decision:
+      description: |
+        Policy outcome with the gate results and versions that produced it.
+        See docs/phase-1/09-scoring-and-policy-boundaries.md §28.5.
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        session_id:
+          type: [string, 'null']
+          format: uuid
+        transfer_session_id:
+          type: [string, 'null']
+          format: uuid
+        decision_type:
+          type: string
+          enum: [ONBOARDING, PRE_DISCLOSURE, MANUAL_REVIEW_RESOLUTION]
+        outcome:
+          type: string
+          enum: [VERIFIED, MANUAL_REVIEW, REJECTED, ACCEPT, REJECT]
+        reason_codes:
+          type: array
+          items:
+            type: string
+        gate_results:
+          description: Hard-gate id to PASS, FAIL or UNKNOWN.
+          type: object
+          additionalProperties:
+            type: string
+            enum: [PASS, FAIL, UNKNOWN]
+        score_result_id:
+          type: [string, 'null']
+          format: uuid
+        policy_version:
+          type: string
+        policy_digest:
+          type: string
+        basis:
+          type: string
+          enum: [AUTOMATED, MANUAL_REVIEW]
+        decided_by:
+          description: Pseudonymous principal identifier.
+          type: string
+        supersedes_decision_id:
+          type: [string, 'null']
+          format: uuid
+        status:
+          type: string
+          enum: [FINAL, SUPERSEDED]
+        decided_at:
+          type: string
+          format: date-time
+      required:
+        - id
+        - decision_type
+        - outcome
+        - reason_codes
+        - gate_results
+        - policy_version
+        - policy_digest
+        - basis
+        - decided_by
+        - status
+        - decided_at
+
+    PolicyDecision:
+      description: |
+        Deprecated Phase 0 name. Retained as an alias so existing references keep
+        resolving; use Decision in new work.
+      $ref: '#/components/schemas/Decision'
+
+    # ---------------------------------------------------------------- CR6
+    AuditEvent:
+      description: |
+        Tamper-evident, PII-free audit record in a per-tenant hash chain.
+        The payload itself is never stored; only a keyed HMAC of it.
+        See docs/phase-1/11-events-audit-data-model-cache.md §32.
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenant_id:
+          type: string
+          format: uuid
+        seq:
+          description: Gapless sequence within the tenant chain.
+          type: integer
+          minimum: 1
+        event_id:
+          description: Null for reads, denials and decrypt records that have no domain event.
+          type: [string, 'null']
+          format: uuid
+        session_id:
+          type: [string, 'null']
+          format: uuid
+        audit_type:
+          type: string
+        actor_type:
+          type: string
+          enum: [INSTITUTION, HOLDER, GOVERNANCE, SERVICE, AGENT, TRUST_SIGNER]
+        actor_id:
+          description: Pseudonymous principal identifier.
+          type: string
+        target_type:
+          type: [string, 'null']
+        target_id:
+          type: [string, 'null']
+        outcome:
+          type: string
+          enum: [SUCCESS, DENIED, FAILED]
+        reason_codes:
+          type: array
+          items:
+            type: string
+        policy_version:
+          type: [string, 'null']
+        thresholds_version:
+          type: [string, 'null']
+        request_id:
+          type: [string, 'null']
+        correlation_id:
+          type: [string, 'null']
+        payload_hmac:
+          description: HMAC-SHA-256 of the canonical payload; keyed, not a bare hash.
+          type: string
+        audit_key_version:
+          type: integer
+          minimum: 1
+        prev_hash:
+          description: record_hash of seq - 1.
+          type: string
+        record_hash:
+          type: string
+        occurred_at:
+          type: string
+          format: date-time
+      required:
+        - id
+        - tenant_id
+        - seq
+        - audit_type
+        - actor_type
+        - actor_id
+        - outcome
+        - reason_codes
+        - payload_hmac
+        - audit_key_version
+        - prev_hash
+        - record_hash
+        - occurred_at

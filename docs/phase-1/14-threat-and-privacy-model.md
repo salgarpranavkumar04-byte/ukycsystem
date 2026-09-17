@@ -1,0 +1,186 @@
+# uKYC Phase 1 — Threat Model and Privacy Model
+
+> **Status:** Accepted 2026-09-16 — implementation baseline. See [README](README.md). This is a design-time threat model. The roadmap requires the
+> Phase 2 "threat model v1" to map threats to controls that exist *in code*; this document supplies the
+> control design those mappings will cite.
+
+## 40. Threat Model
+
+### 40.1 Scope and Assumptions
+
+- **System:** the single Phase 1 deployment ([01 §5.2](01-overview-scope-principles.md#52-deployment-topology-in-phase-1)) with simulated institutions, stand-ins, and optionally the liveness engine.
+- **Adversaries:** external attacker; impostor presenter; malicious relying institution; malicious issuing institution; platform insider (operator, DBA); compromised provider; compromised dependency.
+- **Trust assumptions:** as stated in [01 §5.3](01-overview-scope-principles.md#53-trust-statement). Properties that depend on trusting the operator are marked in the residual column.
+- **Severity:** CRITICAL / HIGH / MEDIUM / LOW, assessed as impact × likelihood for a real deployment of the Phase 1 design. Phase 1 itself is not used with real customers.
+
+### 40.2 Threat Register
+
+| ID | Sev. | Threat | Attack | Control (Phase 1 design) | Detection | Response | Audit evidence | Residual / hardening |
+|---|---|---|---|---|---|---|---|---|
+| TH-01 | HIGH | **Fake identity** | Fabricated or edited document images | Identity claims require source-signed documents (`HG-DOC-SIG`); uploads only reach `AL1` via `INSTITUTION_OSV`; integrity and expiry gates | Signature-failure rate per channel | Reject; flag channel | `VERIFICATION_HARD_GATE_FAILED` + reason | Document AI tamper signals (Phase 3) |
+| TH-02 | HIGH | **Stolen identity** | Impostor uses a real person's documents | Initial liveness + live-to-OVD-photo 1:1 match + UIDAI-like biometric auth, same capture | Match failure trends | Reject; manual review | Evidence records, decision reasons | Validated models (Phase 3) |
+| TH-03 | HIGH | **Synthetic identity** | Real + fabricated attributes | Signed sources for identity claims; institution-scoped duplicate check; sanctions screening contract | Duplicate hits, OSV anomalies | Manual review | `DUPLICATE_CHECK` evidence | Cross-institution synthetic detection needs privacy-preserving matching (Phase 5) |
+| TH-04 | CRITICAL | **Spoofed liveness** | Print, screen replay, mask | Challenge-bound capture; PAD signals; `HG-PROV` blocks `STAND_IN` / `UNVALIDATED_MODEL` outside dev | Liveness FAIL rates; challenge-not-observed rate | Reject; throttle | `LIVENESS` evidence with provenance | **No validated PAD in Phase 1** → no real use; Phase 3 |
+| TH-05 | CRITICAL | **Deepfake / injection attack** | Virtual camera, emulator, real-time face swap injected into capture | Server nonce + on-screen visual code + active sequence + response timing; duplicate capture digest rejection; single-use challenge | Capture-integrity failures; timing anomalies | Reject; lineage throttle | `capture_challenges`, evidence `input_digest` | Injection detection and device attestation not in Phase 1 (Phase 3–4); **blocks real use** |
+| TH-06 | CRITICAL | **Wrong holder presentation** | Valid credential presented by another live person | Single-capture 1:1 holder match against the issuer reference; `HG-HOLDER` | `HOLDER_MISMATCH` counts | Terminal mismatch; throttle; issuer-channel notice | Liveness + match evidence with shared `capture_id` | Model quality (Phase 3); device key (Phase 2) |
+| TH-07 | CRITICAL | **Split capture** | Live person B for liveness, photo of A for match | One capture yields both evidence records; `same_frames_as_liveness`, `single_face_throughout`, `face_track_id` required | `HG-CAPTURE` failures | Reject | Evidence assertions | Engine must implement tracking (E7) |
+| TH-08 | HIGH | **Stolen credential bytes** | Exfiltrated PortableCredential reused | Credential alone grants nothing: presentation needs share code, holder verification, consent, receipt audience | Intake failures without receipt | Reject | `REUSE_INTAKE_FAILED` | — |
+| TH-09 | HIGH | **Stolen or phished share code** | Attacker obtains a one-time share code | 10 min TTL, single use, holder verification required, lineage throttle | Failures after redemption | Lock lineage; notify holder via issuer | `TOKEN_REDEEMED`, `TRANSFER_HOLDER_MISMATCH` | Holder wallet (Phase 2+) |
+| TH-10 | CRITICAL | **Forged credential** | Modify or fabricate Bank A credential | Ed25519 over domain-separated strict JCS; registry key resolution; receipt required | Verifier INVALID rates | Reject | `SIGNATURE_VERIFICATION_COMPLETED` | — |
+| TH-11 | HIGH | **Credential / transfer replay** | Re-submit a transfer proof or authorization | Unique `rp_nonce` per RP; single-use challenge, consent, authorization; Idempotency-Key; presentation receipt | Constraint violations | Reject | `ALREADY_CONSUMED` audit | — |
+| TH-12 | HIGH | **Replay to another relying party** | Bank B (or thief) forwards delivery to Bank C | Presentation receipt `audience_institution_id`; intake gate rejects bare credentials | Intake failures | Reject | `VERIFICATION_HARD_GATE_FAILED` | Platform-signed receipt → holder device key (Phase 2) |
+| TH-13 | HIGH | **Signing key compromise** | Attacker steals Bank A key | Agent custody; signing-log reconciliation; receipts; `compromised_since_log_seq`; SUSPECT window | Reconciliation mismatch; monitor alerts | Flow D | `KEY_REVOKED`, incident record | HSM/OpenBao (Phase 2) |
+| TH-14 | HIGH | **Signing-oracle abuse** | Compromised core requests arbitrary signatures | Agent context/schema restriction, job authorization, rate limit, signing log; receipts only for validly signed credentials | Reconciliation vs issuer's own issuance records | Revoke key; incident | Agent signing log | Institution-held approval (Phase 2) |
+| TH-15 | HIGH | **Rogue key registration** | Operator registers a key under Bank A | Institution-admin co-signature; governance approval entry; monitor alert for self-id registrations; checkpoints | `KEY_REGISTRATION_UNDER_YOUR_ID` notice | Revoke; incident | Registry entries | Bootstrap trust in governance; quorum (Phase 5) |
+| TH-16 | HIGH | **Trust root / registry-ops compromise** | Forge entries or checkpoints | Offline root; short-lived root-certified ops keys; tenant-acknowledged checkpoints; rollback detection | Consistency failures | Root runbook ([06 §21.7](06-signatures-trust-registry-keys.md#217-platform-key-and-root-compromise)) | Checkpoints | External anchoring (Phase 5) |
+| TH-17 | HIGH | **Encryption key compromise** | KEK or keyring files stolen | Per-institution/per-purpose KEKs; keys outside DB; rewrap; unwrap audit | Unwrap anomalies; host alerts | Emergency rotation; exposure assessment | `DEK_UNWRAPPED`, `KEK_ROTATED` | OpenBao (Phase 2), KMS/HSM (Phase 6) |
+| TH-18 | HIGH | **Malicious relying institution** | Fake consent, over-collection, enumeration, probing | No RP consent API; scope = consent claims; coarse projection; uniform 404; rate limits; attempt caps | Authz denial spikes; attempt caps hit | Suspend RP institution | `AUTHZ_DENIED`, transfer audit | Post-delivery misuse is contractual/legal |
+| TH-19 | HIGH | **Malicious issuing institution** | Issues false credentials; surveils reliers; mass revokes | Relier accepted-issuer policy; issuer blind to reliers; anonymous status-list fetch; governance suspension | Relier fraud reports; revocation spikes | Suspend or revoke issuer | Registry entries | Consortium governance (Phase 5) |
+| TH-20 | HIGH | **Platform insider abuse** | Operator reads data, runs matcher, alters DB | Envelope encryption; purpose-of-use unwrap audit; append-only roles; hash chains with acknowledged checkpoints; separate agent secrets | Checkpoint mismatches; unwrap audits | Incident; key rotation | Audit chains | **Operator trusted for confidentiality and liveness in Phase 1** ([01 §5.3](01-overview-scope-principles.md#53-trust-statement)) |
+| TH-21 | MEDIUM | **Institution reviewer browsing** | Reviewer reads claims without need | `CDD_REVIEW` purpose + role; rate limit; audit | Read-volume alerts | Access review | `DEK_UNWRAPPED(CDD_REVIEW)` | — |
+| TH-22 | CRITICAL | **Global graph enumeration** | Discover all institutions of a person | No person node, no relationship endpoints, no cross-tenant queries; forbidden-endpoint CI check | Route 404s; scanner alerts | Block principal | `AUTHZ_DENIED` | Operator access |
+| TH-23 | HIGH | **Graph correlation** | Link identities across institutions via ids or metadata | Institution-scoped subject refs; institution-keyed indexes; opaque lineage refs; no block ids in credentials | — | — | — | Credential linkability accepted ([04 §14.8](04-credential-and-presentation.md#148-linkability-accepted-phase-1-risk)); Phase 5 unlinkability |
+| TH-24 | HIGH | **Unauthorised traversal** | Follow edges beyond own | No traversal capability; G1–G5 only | — | — | — | — |
+| TH-25 | CRITICAL | **False identity link / link poisoning** | Create reliance on a wrong person | Link only from evidence chain A–G; holder challenge; issuer notices; evidence invalidation | Challenges, notices | Flow F | Link basis + events | Validated liveness (Phase 3) |
+| TH-26 | MEDIUM | **Stale relationship** | Rely on outdated link | `reliance_valid_until`; sweeper; notices | Sweeper metrics | Expire | `RELIANCE_LINK_EXPIRED` | Sweeper interval |
+| TH-27 | MEDIUM | **Revoked relationship use** | Use data via revoked link | Links grant no data access; new data needs a new consented transfer | — | — | — | — |
+| TH-28 | HIGH | **Consent replay** | Reuse granted consent | Single-use `CONSUMED`; bound to transfer and challenge digest | Constraint violations | Reject | `ALREADY_CONSUMED` | — |
+| TH-29 | CRITICAL | **Forged consent** | RP or insider records consent | Platform-rendered text; `GRANTED` only with holder verification in same transaction | Grant without verification impossible (guard) | — | Consent + holder evidence linkage | WebAuthn-signed consent (Phase 2); operator trusted in Phase 1 |
+| TH-30 | HIGH | **Authorization escalation / BOLA** | Access other tenants' objects; escalate roles; request extra claims | Deny-by-default authz table; tenant-scoped queries; `disclosed_claims` fixed from consent; role checks | Denials; cross-tenant test suite | Block; fix | `AUTHZ_DENIED` | RLS (Phase 2) |
+| TH-31 | HIGH | **Database compromise (read)** | Dump PostgreSQL | No plaintext PII or biometrics; keys outside DB; HMAC indexes; wrapped DEKs useless without KEKs | DB access logs (Phase 2 `pgaudit`) | Rotate; assess | — | Combined DB + keyring host compromise exposes data (Phase 2 OpenBao) |
+| TH-32 | HIGH | **Database tampering (write)** | Alter states, audit, registry | Append-only triggers + roles; hash chains; signed artefacts verify independently; acknowledged checkpoints | Chain verification | Incident; restore | Checkpoint mismatch | Owner-level bypass detectable only after export |
+| TH-33 | MEDIUM | **Cache authority confusion** | Poison or stale Valkey used as truth | PostgreSQL authority for status, consent, nonce, idempotency, key status; immutable-content caching only | Cache-poisoning tests | — | — | — |
+| TH-34 | HIGH | **Biometric oracle probing** | Use the matcher to test whether media resembles a subject | Match only after liveness PASS; result class only; no distances outside core; attempt caps; throttle | Attempt caps | Lock lineage | Evidence counts | — |
+| TH-35 | MEDIUM | **Status oracle** | RP learns revocation or suspension via transfer errors | Coarse projection before holder verification; status list fetched whole | — | — | — | Timing side channels |
+| TH-36 | MEDIUM | **Clock manipulation / skew** | Backdated signatures; expiry games | Log-sequence ordering; DB `now()`; ±60 s tolerance; server-side TTLs | Receipt/signing-log reconciliation | — | — | — |
+| TH-37 | HIGH | **Canonicalisation / parser differential** | Duplicate keys, number formats, Unicode forms | Strict JSON profile; re-canonicalise and byte-compare; NFC at assembly only | Verifier `CRED_NON_CANONICAL` | Reject | Verification evidence | — |
+| TH-38 | MEDIUM | **Algorithm substitution / downgrade** | Change `alg` in artefact | `alg` taken from registry; allowlist; header inside signed bytes | `ALG_MISMATCH` | Reject | — | — |
+| TH-39 | MEDIUM | **Ciphertext swapping** | Move ciphertext between rows or tenants | Data AAD binds tenant, institution, object, field, schema, DEK | Decryption failures | Integrity alert | `DECRYPTION_FAILED` | — |
+| TH-40 | HIGH | **Compromised or malicious provider** | Provider returns PASS-like signals for spoofs | Signed responses; provenance and weights digest; `provider_class` gating; evidence invalidation | Signal distribution drift (Phase 3 monitoring) | Invalidate evidence; review links | `EVIDENCE_INVALIDATED` | Model registry (Phase 3) |
+| TH-41 | MEDIUM | **Denial of service** | Upload floods; GPU-expensive captures; code brute force | Upload size and duration limits; rate limits (fail closed where security-relevant); attempt caps | 429/503 rates | Block sources | — | Load testing (Phase 6) |
+| TH-42 | HIGH | **PII leakage via logs, metrics, errors** | Sensitive values in logs or exception text | Allowlist logging in `crypto`, `providers`, `holderchannel`, `domain/credential`; slog denylist expanded; structured errors; no score histograms on public metrics | Log scanning in CI tests | Fix; rotate if keys | — | OpenTelemetry scrubbing (Phase 2) |
+| TH-43 | MEDIUM | **Holder page phishing / clickjacking** | Clone or frame the consent page | CSP `frame-ancestors 'none'`; platform origin; codes useless elsewhere | Referrer anomalies | Takedown | — | Holder device binding (Phase 2) |
+| TH-44 | MEDIUM | **Holder session hijacking** | Steal holder cookie | `HttpOnly`/`Secure`/`SameSite=Strict`; bound to one transfer; 30 min TTL; re-verification for withdrawal | Session anomalies | Revoke session | `TOKEN_REVOKED` | — |
+| TH-45 | HIGH | **Model supply chain / licence** | Malicious or unlicensed weights | `weights_digest` on evidence; provenance; licence recorded; non-commercial InsightFace weights flagged as blocker | Digest mismatch | Refuse model | Evidence provenance | Model registry + approval (Phase 3); dependency scanning (Phase 2) |
+
+### 40.3 Security Property Map (updated)
+
+| Mechanism | Property | Does **not** provide |
+|---|---|---|
+| Bank A Ed25519 signature (agent-held key) | Issuer authenticity, artefact integrity | Presence, validity, consent |
+| Trust registry + checkpoints + co-signatures | Correct issuer public-key resolution; tamper evidence | Protection from a malicious governance bootstrap |
+| Issuance receipt (trust log) | Independent ordering of issuance vs key events | Claim truth |
+| Signed status list | Issuer-attested status, anonymous fetch | Instant propagation (bounded by freshness) |
+| AES-256-GCM envelope (split AAD) | Confidentiality, authenticated ciphertext, context binding | Authenticity of the issuer; protection from the key holder |
+| Consent (platform-rendered, bound to holder verification) | Scoped, single-use authorization by the holder | Protection from the operator (Phase 1) |
+| Challenge-bound single capture | Freshness; one presenter for both assertions | Injection-attack detection (Phase 3–4) |
+| Fresh liveness evidence | Live presenter now | Identity of presenter |
+| 1:1 holder match evidence | Presenter ↔ credential subject | Liveness |
+| Presentation receipt | Audience and nonce binding | Holder non-repudiation (Phase 2) |
+| Policy engine | Institution- and purpose-specific decision | Evidence quality |
+| Audit chains + acknowledged checkpoints | Evidence of actions; tamper evidence | Prevention of insider actions |
+| Reliance graph controls | No unauthorised discovery; issuer blind to reliers | Unlinkability of credentials |
+
+## 41. Privacy Model
+
+### 41.1 Principles
+
+1. **Minimise:** collect only what the institution's CDD needs; never keep what the core does not use.
+2. **Scope identity to institutions:** no global identifier; no cross-institution matching in Phase 1.
+3. **Asymmetric visibility:** the issuer does not learn who relied; reliers learn only what the holder consented to.
+4. **Purpose-bound processing:** every decryption names a purpose of use and is audited.
+5. **Special handling of biometrics and national identifiers.**
+6. **Bounded retention** keyed to institution lifecycles, not indefinite.
+7. **Holder transparency:** the holder can see consents and resulting links, withdraw, and challenge.
+
+### 41.2 Data Classification
+
+| Class | Examples | Storage | Encryption | May appear in logs / events / audit | Retention |
+|---|---|---|---|---|---|
+| **P0 Public trust data** | Registry entries, public keys, status lists, checkpoints | PostgreSQL | No (signed) | Yes | Indefinite (verification history) |
+| **P1 Pseudonymous operational** | Internal ids, states, reason codes, versions, digests of high-entropy artefacts | PostgreSQL | No | Yes | With parent aggregate |
+| **P2 Personal data** | Names, DOB, address, masked document numbers, delivered claims | PostgreSQL envelopes (C2, C3, C5, C6) | AES-256-GCM, per-institution `pii` KEK | **No** | Institution retention (legal review) |
+| **P3 Sensitive personal data** | Face templates (C4), captures (C7), document images (C1), document photos | Envelopes / blob store | AES-256-GCM, `biometric` / `document` KEKs | **No** | C4: max age / consent; C7: ≤ 15 min; C1: retention |
+| **P4 Secrets** | Signing keys, KEKs, HMAC keys, API key plaintext, holder tokens | Agent / keyring mounts; hashes only in DB | Outside DB | **Never** | Rotation schedule |
+
+### 41.3 Minimisation Decisions
+
+| Decision | Rationale |
+|---|---|
+| No global customer id; `subject_reference` random and institution-scoped | Prevent correlation |
+| No block ids or subject references in PortableCredential | Prevent cross-RP correlation |
+| PortableCredential carries commitments, not values | Disclosure only under consent |
+| No raw documents delivered in Phase 1 | Minimise transfer |
+| No score, tier or decision in the portable credential | No global score; less inference |
+| Engine holds no templates, no gallery, no PII | Remove the biometric search engine |
+| Similarity and liveness values never leave the core | Prevent oracle and profiling |
+| Captures destroyed after evaluation | Minimise biometric retention |
+| Audit and events carry HMACs and ids only | PII-free audit |
+| UIDAI-like auth only at initial KYC | Relying parties do not collect national identifiers |
+| Status lists fetched whole | Issuer cannot learn who checks |
+
+### 41.4 Disclosure and Visibility
+
+- "Who knows what": [08 §24.4](08-consent-authorization-revocation.md#244-disclosure-matrix-who-knows-what).
+- Graph visibility: [02 §8.3](02-identity-blocks-and-reliance-graph.md#83-visibility-matrix).
+- Relying-party projection: [04 §15.6](04-credential-and-presentation.md#156-relying-party-projection-no-status-oracle).
+- Audit views per tenant: [11 §32.3](11-events-audit-data-model-cache.md#323-chains-and-views).
+
+### 41.5 Linkability Analysis
+
+| Correlator | Who can link | Phase 1 status | Mitigation now | Future |
+|---|---|---|---|---|
+| `credential_id`, signature bytes, commitments | Colluding reliers that received the same credential | **Accepted risk** | Delivery only after consent; `presentation_id` in APIs | Batch issuance per RP or BBS+ (Phase 5 evaluation) |
+| Status-list index | Colluding reliers | Accepted | Large lists, random indices | Per-RP credentials |
+| Issuer share-code timing | Issuer, via its own share-code issuance timing vs unwrap audit | Accepted (low) | No RP identity in issuer chain | Holder wallet share codes (Phase 2+) |
+| Delivered claim values | Reliers (by design) | By consent | Scope = consent | Selective disclosure proofs (evaluate Phase 5) |
+| `issuer_lineage_ref` | Only the platform router | Mitigated | HMAC with platform routing key | Per-relier refs (Phase 5) |
+| Institution-scoped `lookup_index` | Only within the institution | Mitigated | Institution keys | — |
+
+### 41.6 Biometric Handling Rules
+
+1. Templates are created only with explicit `BIOMETRIC_REUSE_ENROLLMENT` consent, only from a live capture, and **never** from Aadhaar-sourced images.
+2. Templates are encrypted under the owning institution's `biometric` KEK and unwrapped only for `HOLDER_MATCH` (transfer guard) or re-enrollment.
+3. 1:1 only. Never 1:N, never galleries, in the core or the engine.
+4. Max age (default 365 days); destroyed on revocation, expiry or block revocation.
+5. Captures are destroyed after evaluation; capture digests are stored only as HMACs.
+6. No biometric values in logs, metrics, events, audit, API responses or notices.
+7. Liveness runs before matching; matching on failed-liveness media is prohibited.
+
+### 41.7 Retention Schedule (configurable defaults; requires legal review)
+
+| Data | Default retention (Phase 1 config) | Trigger |
+|---|---|---|
+| Captures (C7) | ≤ 15 min | Evaluation complete |
+| Raw documents (C1) | While block operational + `retention_period` after `CLOSED` / `REVOKED` | Block lifecycle |
+| Block claims (C3), credential disclosures (C5) | Same as raw documents | Block `ARCHIVED → PURGED` |
+| Holder biometric reference (C4) | ≤ max age; destroyed on revoke | Reference FSM |
+| Delivered claims (C6) | Relier's own retention (relier block lifecycle) | Relier |
+| Rejected-session raw material | Policy `retain_rejected` (legal review) | Session terminal |
+| Audit records, events | Retention period for audit (legal review), then signed archive export | Partition age |
+| Registry, receipts, status lists | Indefinite (verification history; no personal data) | — |
+
+### 41.8 Holder Transparency and Rights
+
+| Capability | Phase 1 mechanism |
+|---|---|
+| See what is requested, by whom, for what purpose | Platform-rendered consent page |
+| Decline | `CONSENT_DENIED` |
+| See own consents and resulting links | Holder channel (`VERIFIED_HOLDER`) |
+| Revoke before use / withdraw after use | Holder channel |
+| Challenge a link | Holder channel → link `SUSPENDED(CHALLENGED)` |
+| Revoke biometric reuse enrollment | Via issuing institution (API) → reference `REVOKED` → credentials revoked |
+| Access, correction of institution-held data | Through each institution's own processes (outside uKYC core in Phase 1) |
+
+### 41.9 Legal Review Flags (Phase 6; no compliance claims made)
+
+| Topic | Design touchpoint |
+|---|---|
+| PMLA / KYC record-keeping periods | Raw material and block retention; relier retention after withdrawal |
+| RBI KYC directions (OVD list, periodic updation, CKYC interplay) | Document types, `cdd_due_at`, CDD refresh sessions |
+| DPDP Act (consent, purpose limitation, withdrawal, data principal rights) | Consent artefact, withdrawal semantics, holder rights |
+| Aadhaar-related restrictions (numbers, biometrics, e-KYC photos) | `AADHAAR_DERIVED` handling; never a template source; UIDAI-like only at initial KYC |
+| SEBI / KRA reuse rules | Purpose codes and relier policies |
+| Biometric template reuse across institutions | `ISSUER_ENROLLED_FACE_1TO1` method |
+| Model weights and dataset licences | Engine change E18; [05 §19.6](05-liveness-engine-integration.md#196-licensing-and-model-provenance) |
+| Cross-institution notices and linkage records | Reliance links and router |

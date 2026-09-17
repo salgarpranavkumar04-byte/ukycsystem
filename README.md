@@ -25,33 +25,104 @@ the specific failing dependency.
 
 ## Development
 
+### Local services
+
+Two options. Docker Compose matches CI exactly; native Homebrew services are
+lighter and are what the integration tests run against during development.
+
 ```bash
-# Run locally (requires Postgres + Valkey running)
+# Option A — Docker Compose (matches CI: PostgreSQL 18, Valkey 9)
+docker compose -f deploy/docker-compose.yml up -d postgres valkey
+
+# Option B — native Homebrew services
+brew install postgresql@18 redis          # Redis is wire-compatible for our use
+brew services start postgresql@18
+brew services start redis
+
+# One-time database setup for option B
+createdb ukyc
+psql -d postgres -f scripts/db-bootstrap.sql    # creates the four uKYC roles
+```
+
+Compose runs the bootstrap automatically on first start. Either way you end up
+with four roles: `ukyc_migrator` owns the schema, `ukyc_app` is the service's
+runtime identity (no DDL, no deletes), and `ukyc_verifier` / `ukyc_audit_reader`
+are read-only roles used from Phase 1B.
+
+### Environment
+
+Copy the template and create the local keyring directory:
+
+```bash
+cp .env.example .env          # .env is gitignored
+$EDITOR .env                  # set SECRETS_PATH to a real path you own
+mkdir -p ~/.ukyc/secrets && chmod 700 ~/.ukyc/secrets
+```
+
+The service reads plain environment variables, so source `.env` before running
+anything locally. Integration tests **skip silently** when `POSTGRES_DSN`,
+`APP_DSN` or `VALKEY_ADDR` is unset, which makes the suite look greener than it
+actually is.
+
+```bash
+set -a && source .env && set +a
+```
+
+### Migrations
+
+The service never migrates on start-up, because a process that can change the
+schema on every restart can change it unintentionally. Migrations are a separate
+command that connects as the schema owner:
+
+```bash
+cd services/api-gateway
+go run ./cmd/migrate up        # apply pending migrations
+go run ./cmd/migrate version   # current version, and whether it is dirty
+go run ./cmd/migrate steps -n -1
+go run ./cmd/migrate down      # roll everything back; destroys data
+```
+
+### Running the service and tests
+
+```bash
 cd services/api-gateway
 go run ./cmd/api-gateway
 
-# Run tests
-go test ./...
+# Run tests (integration tests need the env vars above)
+go test -race -count=1 ./...
 
 # Regenerate OpenAPI code (after editing packages/shared-schemas/openapi/ukyc.yaml)
 go generate ./...
 
-# Lint (requires golangci-lint installed)
-golangci-lint run
+# Lint
+golangci-lint run          # go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
+
+# PII lint (audit/event surfaces and sensitive-package logging)
+python3 ../../scripts/lint-pii.py
 ```
+
+CI runs all of the above plus a check that `generated/` is not stale and that
+every file is gofmt-clean.
 
 ## Project Structure
 
 ```
-services/api-gateway/     # Main Go service
+services/api-gateway/
+  cmd/api-gateway/        # the service
+  cmd/migrate/            # schema migrations (separate binary, schema-owner role)
+  internal/kernel/        # ids, and the FSM/audit/outbox kernel as it lands
+  internal/db/            # connection pools and the migration runner
+  migrations/             # SQL, embedded into the migrate binary
 packages/shared-schemas/  # OpenAPI specs and shared contracts
-deploy/                   # Docker Compose and deployment configs
-docs/                     # Phase plans, architecture, backlogs
+scripts/                  # db-bootstrap.sql, lint-pii.py
+deploy/                   # Docker Compose
+docs/                     # Phase plans, architecture, ADRs, backlogs
 ```
 
 ## Documentation
 
 - [Phase Status](docs/phase-status.md) — current phase and progress
 - [Roadmap](docs/identity-gateway-roadmap.md) — phase-by-phase plan
+- [Phase 1 Architecture](docs/phase-1/README.md) — the reusable-KYC core design, ADRs and backlog
 - [Known Issues](docs/phase-0/known-issues.md) — tracked deferrals
 

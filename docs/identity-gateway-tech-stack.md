@@ -15,14 +15,15 @@
 | Ephemeral/cache store | Valkey | 9.x | Phase 0 |
 | API contracts | OpenAPI 3.1 + JSON Schema | — | Phase 0 |
 | Internal RPC | gRPC + Protocol Buffers | — | Phase 3 |
-| Document/key crypto | Go stdlib + `x/crypto` + Cloudflare CIRCL (HPKE) | — | Phase 2 |
+| Credential signing + encryption at rest | Go stdlib (`crypto/ed25519`, `crypto/aes`, `crypto/cipher`) | — | **Phase 1A** (library), **1B** (issuer signing) |
+| HPKE push delivery | Cloudflare CIRCL (RFC 9180) | — | Phase 2 |
 | Passwordless auth | WebAuthn (`go-webauthn`) | — | Phase 2 |
 | ML language | Python | 3.13.x | Phase 3 |
 | ML training | PyTorch | 2.13.x | Phase 3 |
 | ML serving | ONNX Runtime | 1.29.x | Phase 3 |
 | ML API framework | FastAPI + Uvicorn | — | Phase 3 |
 | IaC | OpenTofu | 1.12.x | Phase 6 (light use earlier) |
-| Secrets/KMS | OpenBao | 2.x | Phase 2 (real use), Phase 0 (path only) |
+| Secrets/KMS | OpenBao | 2.x | Phase 2 (real use); Phase 0 path only; **Phase 1A local keyring under `SECRETS_PATH`** |
 | Orchestration | Kubernetes | current cloud-supported minor | Phase 6 |
 | Observability | OpenTelemetry + Grafana stack | — | Phase 2 (light), Phase 6 (full) |
 | Threshold signing (if ever needed) | Rust + `frost-ed25519` (ZF FROST), isolated service | — | Phase 5, evaluate first |
@@ -58,6 +59,7 @@
 
 - **External REST API:** OpenAPI 3.1, written by hand as the source of truth in `/packages/shared-schemas/openapi`. Generate Go server interfaces and client stubs from it with `oapi-codegen` — this keeps the contract, not the code, authoritative, which matters even solo (it's what lets you regenerate the web SDK's client without hand-editing it).
 - **Webhook/event payload validation:** JSON Schema, validated at the boundary with `santhosh-tekuri/jsonschema`.
+- **Institution policy files (Phase 1A):** YAML, parsed with `go.yaml.in/yaml/v3` (the YAML organisation's maintained v3 line) and validated against an embedded JSON Schema with the same `santhosh-tekuri/jsonschema`, then decoded strictly with unknown fields refused. Chosen over JSON so operators can comment their rules; the digest recorded on each decision is over the file's exact bytes, comments included. See `docs/phase-1/09-scoring-and-policy-boundaries.md` §28.3.
 - **Internal RPC (introduced Phase 3, when `ml-inference-gateway` becomes a separate process):** gRPC + Protocol Buffers, linted for breaking changes with `buf`. Don't introduce gRPC before you have a second real internal service to talk to — Phase 0–2 core-only doesn't need it.
 - **API versioning:** path-based (`/api/v1/...`) per §75, enforced by the OpenAPI spec's server structure, not by convention alone.
 
@@ -66,6 +68,11 @@
 ## 5. Cryptography
 
 - **Phase 1–2 (everything except threshold signing / selective disclosure):** Go standard library (`crypto/ed25519`, `crypto/ecdh` for X25519, `crypto/cipher` + `crypto/aes` or `golang.org/x/crypto/chacha20poly1305`) plus `golang.org/x/crypto` for HKDF.
+- **Amendment (2026-09-16, ADR-001/ADR-008/ADR-010 accepted).** Real cryptography starts in **Phase 1**, not Phase 2:
+  - **Phase 1A:** AES-256-GCM envelope encryption at rest (per-object DEK, per-institution/purpose KEK behind a `KeyProvider` interface, split associated data), strict RFC 8785 JCS canonicalisation, SHA-256 and HMAC-SHA-256 utilities. Key custody in Phase 1A is a **local keyring under `SECRETS_PATH`**, which refuses to start when `ENV=prod`.
+  - **Phase 1B:** Ed25519 credential and status-list signing, held in per-institution **signing-agent** processes (ADR-018); the core never loads a bank signing key.
+  - **Phase 2 is unchanged in substance:** it moves custody into OpenBao Transit, adds HPKE push delivery and WebAuthn holder binding. Nothing in Phase 1 pre-empts those.
+  - Rationale and the full boundary: [`docs/phase-1/07-encryption.md`](phase-1/07-encryption.md) and [`docs/phase-1/06-signatures-trust-registry-keys.md`](phase-1/06-signatures-trust-registry-keys.md).
 - **HPKE for document-package key wrapping (§35):** `cloudflare/circl` implements RFC 9180 HPKE in Go — use this rather than hand-composing X25519+HKDF+AEAD yourself. It's vetted, versioned, and gives you the "properly designed public-key mechanism" the spec insists on instead of "AES with the bank's public key."
 - **WebAuthn/passkeys (§33):** `go-webauthn/webauthn` — actively maintained, handles challenge generation, origin/RP-ID validation, and counter tracking so you're never hand-rolling FIDO2 cryptography.
 - **Local HSM simulation (Phase 4, mock bank HSM, §69):** SoftHSM2 + `miekg/pkcs11` Go bindings — gives your mock the same PKCS#11 interface contract a real HSM integration would eventually use.

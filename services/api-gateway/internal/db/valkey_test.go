@@ -9,9 +9,8 @@ import (
 
 func TestValkeyClient(t *testing.T) {
 	addr := os.Getenv("VALKEY_ADDR")
-	// If it's empty or the dummy value from main_test.go, skip
-	if addr == "" || addr == "localhost:6379" {
-		t.Skip("Skipping Valkey integration test: VALKEY_ADDR not set to a real database")
+	if addr == "" {
+		t.Skip("Skipping Valkey integration test: VALKEY_ADDR is not set")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

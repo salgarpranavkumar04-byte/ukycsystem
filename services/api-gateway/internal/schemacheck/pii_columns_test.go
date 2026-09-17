@@ -1,0 +1,92 @@
+package schemacheck_test
+
+import (
+	"context"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// piiShaped matches column names that suggest personal data. It is broader
+// than scripts/lint-pii.py on purpose: a column is a place data rests, and a
+// false positive here costs one reviewed line in the allowlist below.
+var piiShaped = regexp.MustCompile(`name|dob|birth|phone|mobile|email|address|pan|aadhaar|passport|document_number|` +
+	`template|embedding|image|frame|similarity|distance|subject|legal|nationality|photo|face|biometric|claim`)
+
+// reviewedColumns are the PII-shaped columns that hold no personal data in the
+// clear, each with the reason. A new entry is a design decision, and belongs in
+// review with the migration that needs it.
+var reviewedColumns = map[string]string{
+	"holder_biometric_references.template_ct":          "AES-256-GCM envelope under the biometric key (C4); emptied on destruction",
+	"holder_biometric_references.template_dek_id":      "id of the wrapped key for that envelope",
+	"holder_biometric_references.template_format":      "the template encoding's name, not the template",
+	"holder_biometric_references.template_quality_ppm": "a quality measure of the template, not the template",
+	"identity_block_versions.changed_claim_names":      "names of claims that changed, never values",
+	"identity_block_versions.claim_names":              "names of claims present, never values",
+	"identity_block_versions.claim_fingerprints":       "institution-keyed HMACs of claim values (§7.2)",
+	"identity_block_versions.claim_schema_version":     "the layout version of the claims envelope",
+	"identity_block_versions.claims_ct":                "AES-256-GCM envelope under the owner's pii key (C3)",
+	"identity_block_versions.claims_dek_id":            "id of the wrapped key for that envelope",
+	"ovd_records.claims_dek_id":                        "id of the wrapped key for the claims envelope",
+	"ovd_records.normalised_claims_ct":                 "AES-256-GCM envelope under the owner's pii key (C2)",
+	"identity_blocks.subject_reference":                "random, institution-scoped; not derived from the person",
+	"institutions.display_name":                        "an institution's name, not a person's",
+	"institutions.legal_entity_ref":                    "an institution's legal entity identifier",
+	"ovd_records.claim_names":                          "names of claims present, never values",
+	"ovd_records.document_number_index":                "institution-keyed HMAC of the number (§12.3)",
+	"ovd_records.document_number_index_key_version":    "key version of that HMAC",
+	"ovd_records.document_number_masked":               "last four characters at most, CHECK-enforced",
+	"raw_document_materials.legal_hold_ref":            "a reference to a legal hold, not to a person",
+	"tenants.display_name":                             "a tenant's name, not a person's",
+	"verification_checks.subject_ref":                  "the id of the record checked (an OVD or capture), not a person",
+}
+
+// TestNoColumnHoldsPlaintextPersonalData is the Sprint 1.2 schema assertion
+// (backlog P1.5/S2): claim values live only inside envelopes, and anything else
+// that looks like personal data has been reviewed and explained.
+func TestNoColumnHoldsPlaintextPersonalData(t *testing.T) {
+	conn := connect(t)
+	rows, err := conn.Query(context.Background(), `
+		SELECT table_name, column_name
+		  FROM information_schema.columns
+		 WHERE table_schema = 'public' AND table_name <> 'schema_migrations'
+		 ORDER BY table_name, column_name`)
+	if err != nil {
+		t.Fatalf("list columns: %v", err)
+	}
+	defer rows.Close()
+
+	var flagged []string
+	seen := map[string]bool{}
+	for rows.Next() {
+		var table, column string
+		if err := rows.Scan(&table, &column); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		key := table + "." + column
+		seen[key] = true
+		if piiShaped.MatchString(column) {
+			if _, ok := reviewedColumns[key]; !ok {
+				flagged = append(flagged, key)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate: %v", err)
+	}
+	if len(flagged) > 0 {
+		sort.Strings(flagged)
+		t.Fatalf("columns that look like personal data and have not been reviewed:\n  %s\n"+
+			"Store the value in an envelope, or add the column to reviewedColumns with the reason it holds no personal data.",
+			strings.Join(flagged, "\n  "))
+	}
+
+	// A stale allowlist entry would quietly pre-approve a future column of the
+	// same name.
+	for key := range reviewedColumns {
+		if !seen[key] {
+			t.Errorf("reviewedColumns lists %s, which no longer exists", key)
+		}
+	}
+}

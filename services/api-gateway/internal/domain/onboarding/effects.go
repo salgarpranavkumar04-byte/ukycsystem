@@ -1,0 +1,501 @@
+package onboarding
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"ukyc/services/api-gateway/internal/domain/gates"
+	"ukyc/services/api-gateway/internal/domain/identityblock"
+	"ukyc/services/api-gateway/internal/domain/ovd"
+	"ukyc/services/api-gateway/internal/domain/policy"
+	"ukyc/services/api-gateway/internal/domain/verification"
+	"ukyc/services/api-gateway/internal/kernel/applier"
+	"ukyc/services/api-gateway/internal/kernel/fsm"
+)
+
+// applyDecision carries out the standing automated decision.
+func (o *Orchestrator) applyDecision(ctx context.Context, s session) (Step, error) {
+	standing, err := policy.Current(ctx, o.DB, s.tenantID, s.id)
+	if err != nil {
+		return Step{}, err
+	}
+	switch standing.Decision.Outcome {
+	case policy.OutcomeVerified:
+		return o.verify(ctx, s, standing, verification.TriggerApplyVerified, o.service())
+	case policy.OutcomeRejected:
+		return o.reject(ctx, s, verification.TriggerApplyRejected, o.service())
+	case policy.OutcomeManualReview:
+		return o.openReview(ctx, s)
+	}
+	return Step{}, fmt.Errorf("onboarding: decision %s has unknown outcome %q", standing.DecisionID, standing.Decision.Outcome)
+}
+
+// finishReview completes a resolution whose decision is recorded but whose
+// effects did not finish, attributing the completion to the reviewer who
+// resolved it. Otherwise the session is waiting for a reviewer.
+func (o *Orchestrator) finishReview(ctx context.Context, s session) (Step, error) {
+	standing, err := policy.Current(ctx, o.DB, s.tenantID, s.id)
+	if err != nil {
+		return Step{}, err
+	}
+	if standing.Decision.Type != policy.TypeManualReviewResolution {
+		return Step{From: s.state, To: s.state, Waiting: WaitingForReviewer}, nil
+	}
+	reviewer := applier.Actor{Kind: fsm.ActorReviewer, ID: standing.DecidedBy}
+	if standing.Decision.Outcome == policy.OutcomeVerified {
+		return o.verify(ctx, s, standing, verification.TriggerResolveVerified, reviewer)
+	}
+	return o.reject(ctx, s, verification.TriggerResolveRejected, reviewer)
+}
+
+// verify applies VERIFIED effects (§11.5), then moves the session:
+// the block activated with the verified claims (or a refresh version
+// appended), the documents' raw material retained, and the evidence consumed
+// by the decision in the same unit as the session transition.
+func (o *Orchestrator) verify(ctx context.Context, s session, standing policy.Stored, trigger fsm.Trigger, actor applier.Actor) (Step, error) {
+	if s.blockID == nil {
+		return Step{}, errors.New("onboarding: a verified onboarding session has no block")
+	}
+	claims, lookup, ovdIDs, err := o.claims(ctx, s)
+	if err != nil {
+		return Step{}, err
+	}
+	evidence, err := o.liveEvidence(ctx, s)
+	if err != nil {
+		return Step{}, err
+	}
+	req := identityblock.VersionRequest{
+		TenantID: s.tenantID, InstitutionID: s.institutionID, BlockID: *s.blockID,
+		SessionID: s.id, DecisionID: standing.DecisionID, Claims: claims, Lookup: lookup,
+		OVDRecordIDs: ovdIDs, EvidenceIDs: evidence, RiskCategory: o.cfg.RiskCategory,
+		CommandID: once(s, "block-version"),
+	}
+	if s.subtype == "CDD_REFRESH" {
+		_, _, err = o.Blocks.AppendVersion(ctx, req)
+	} else {
+		err = o.Blocks.Activate(ctx, req)
+	}
+	if err != nil {
+		// A duplicate found only now — after the duplicate check passed — stays
+		// in DECISION_MADE for an operator. A VERIFIED decision cannot be sent
+		// back to review, and the block must not be activated beside another.
+		return Step{}, err
+	}
+	if err := o.retainMaterials(ctx, s); err != nil {
+		return Step{}, err
+	}
+
+	cmd := step(s, string(trigger))
+	err = o.App.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
+		refs := []applier.LockRef{sessionLock(s)}
+		for _, e := range evidence {
+			refs = append(refs, verification.EvidenceLockRef(s.tenantID, e))
+		}
+		if err := u.Lock(ctx, refs...); err != nil {
+			return err
+		}
+		res, err := o.move(ctx, u, s, trigger, actor, cmd, nil, nil)
+		if err != nil || res.Replayed {
+			return err
+		}
+		for _, e := range evidence {
+			if err := o.Checks.ConsumeEvidenceIn(ctx, u, s.tenantID, e, standing.DecisionID, cmd); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Step{}, err
+	}
+	return Step{From: s.state, To: verification.StateVerified}, nil
+}
+
+// reject applies REJECTED effects: an initial session's provisional block is
+// discarded, which destroys any enrolled reference with it.
+func (o *Orchestrator) reject(ctx context.Context, s session, trigger fsm.Trigger, actor applier.Actor) (Step, error) {
+	if err := o.discardBlock(ctx, s); err != nil {
+		return Step{}, err
+	}
+	step, err := o.simple(ctx, s, trigger, actor)
+	return step, err
+}
+
+func (o *Orchestrator) discardBlock(ctx context.Context, s session) error {
+	if s.subtype != "INITIAL" || s.blockID == nil {
+		return nil
+	}
+	block, err := identityblock.Load(ctx, o.DB, s.tenantID, *s.blockID)
+	if err != nil {
+		return err
+	}
+	if block.State != identityblock.StateProvisional {
+		return nil
+	}
+	return o.Blocks.Discard(ctx, s.tenantID, *s.blockID, once(s, "discard-block"))
+}
+
+// openReview routes the session to a reviewer, with the policy's SLA.
+func (o *Orchestrator) openReview(ctx context.Context, s session) (Step, error) {
+	_, pctx, err := o.policyContext(s)
+	if err != nil {
+		return Step{}, err
+	}
+	sla := pctx.ReviewSLA
+	err = o.App.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
+		if err := u.Lock(ctx, sessionLock(s)); err != nil {
+			return err
+		}
+		_, err := o.move(ctx, u, s, verification.TriggerOpenReview, o.service(), step(s, string(verification.TriggerOpenReview)),
+			map[string]any{"review_due_at": applier.Now},
+			func(ctx context.Context, tx pgx.Tx, _ applier.Applied[verification.State]) error {
+				_, err := tx.Exec(ctx, `UPDATE verification_sessions SET review_due_at = now() + make_interval(secs => $1) WHERE session_id = $2`,
+					sla.Seconds(), s.id)
+				return err
+			})
+		return err
+	})
+	if err != nil {
+		return Step{}, err
+	}
+	return Step{From: s.state, To: verification.StateManualReview}, nil
+}
+
+func (o *Orchestrator) retainMaterials(ctx context.Context, s session) error {
+	rows, err := o.DB.Query(ctx, `
+		SELECT material_id FROM raw_document_materials
+		 WHERE tenant_id = $1 AND session_id = $2 AND state = 'STAGED_ENCRYPTED' ORDER BY material_id`, s.tenantID, s.id)
+	if err != nil {
+		return fmt.Errorf("onboarding: list materials: %w", err)
+	}
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := o.Materials.Retain(ctx, s.tenantID, id, once(s, "retain:"+id.String())); err != nil && !raced(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+func (o *Orchestrator) liveEvidence(ctx context.Context, s session) ([]uuid.UUID, error) {
+	rows, err := o.DB.Query(ctx, `
+		SELECT evidence_id FROM evidence WHERE tenant_id = $1 AND session_id = $2 AND state = 'ACTIVE' ORDER BY evidence_id`,
+		s.tenantID, s.id)
+	if err != nil {
+		return nil, fmt.Errorf("onboarding: list evidence: %w", err)
+	}
+	defer rows.Close()
+	var out []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// ---------------------------------------------------------------- review
+
+// ResolveRequest is a reviewer's resolution.
+type ResolveRequest struct {
+	TenantID    uuid.UUID
+	SessionID   uuid.UUID
+	ReviewerID  string
+	Outcome     policy.Outcome
+	ReasonCodes []string
+	CommandID   string
+}
+
+// ResolveReview records a reviewer's resolution and carries it out.
+//
+// The gates are evaluated again now, over the evidence as it stands, and a
+// reviewer cannot verify over a failed gate (§28.4). The resolution supersedes
+// the MANUAL_REVIEW decision rather than editing it.
+func (o *Orchestrator) ResolveReview(ctx context.Context, req ResolveRequest) (Step, error) {
+	if req.CommandID == "" || strings.TrimSpace(req.ReviewerID) == "" {
+		return Step{}, errors.New("onboarding: a resolution needs a reviewer and a command")
+	}
+	s, err := o.load(ctx, o.DB, req.TenantID, req.SessionID)
+	if err != nil {
+		return Step{}, err
+	}
+	if s.state != verification.StateManualReview {
+		return Step{}, fsm.Conflict("session %s is %s, not in manual review", s.id, s.state)
+	}
+	pol, _, err := o.policyContext(s)
+	if err != nil {
+		return Step{}, err
+	}
+	standing, err := policy.Current(ctx, o.DB, s.tenantID, s.id)
+	if err != nil {
+		return Step{}, err
+	}
+	if standing.Decision.Type != policy.TypeManualReviewResolution {
+		in, err := gates.Load(ctx, o.DB, s.tenantID, s.id, o.cfg.Env)
+		if err != nil {
+			return Step{}, err
+		}
+		verdict, err := gates.Evaluate(in)
+		if err != nil {
+			return Step{}, err
+		}
+		decision, err := pol.Resolve(policy.Resolution{
+			SessionType: "ONBOARDING_FULL", Subtype: s.subtype, Outcome: req.Outcome, ReasonCodes: req.ReasonCodes,
+			ReviewerID: req.ReviewerID, SessionCreatedBy: s.createdBy, Gates: verdict,
+			PriorOutcome: standing.Decision.Outcome, ScoreResultID: standing.Decision.ScoreResultID,
+		})
+		if err != nil {
+			return Step{}, err
+		}
+		if _, err := o.Decisions.Record(ctx, policy.RecordRequest{
+			TenantID: s.tenantID, InstitutionID: s.institutionID, SessionID: s.id, Decision: decision,
+			Actor:      applier.Actor{Kind: fsm.ActorReviewer, ID: req.ReviewerID},
+			Supersedes: &standing.DecisionID, CommandID: req.CommandID,
+		}); err != nil {
+			return Step{}, err
+		}
+	}
+	return o.Advance(ctx, s.tenantID, s.id)
+}
+
+// RequestCheck runs a check again while a session is under review — the new
+// evidence a re-score rests on. It is the next attempt on the same subject,
+// inside the attempt cap, and its evidence supersedes the earlier attempt's.
+func (o *Orchestrator) RequestCheck(ctx context.Context, tenantID, sessionID uuid.UUID, t verification.EvidenceType, subject, commandID string) error {
+	s, err := o.load(ctx, o.DB, tenantID, sessionID)
+	if err != nil {
+		return err
+	}
+	if s.state != verification.StateManualReview {
+		return fsm.Conflict("session %s is %s; checks are requested again only under review", s.id, s.state)
+	}
+	_, err = o.Checks.Rerun(ctx, verification.RerunRequest{
+		TenantID: s.tenantID, InstitutionID: s.institutionID, SessionID: s.id,
+		CheckType: t, SubjectRef: subject, CommandID: commandID,
+	})
+	return err
+}
+
+// RequestRescore sends a reviewed session back to scoring, once new evidence
+// has been recorded since its current score.
+func (o *Orchestrator) RequestRescore(ctx context.Context, tenantID, sessionID uuid.UUID, reviewerID, commandID string) (Step, error) {
+	s, err := o.load(ctx, o.DB, tenantID, sessionID)
+	if err != nil {
+		return Step{}, err
+	}
+	var to verification.State
+	err = o.App.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
+		if err := u.Lock(ctx, sessionLock(s)); err != nil {
+			return err
+		}
+		res, err := applier.ApplyIn(ctx, u, applier.Change[verification.State]{
+			Machine: verification.Machine, Table: "verification_sessions", IDColumn: "session_id",
+			ID: s.id, TenantID: s.tenantID, InstitutionID: &s.institutionID,
+			// Back in scoring the review deadline no longer applies; a new one is
+			// set if the re-score routes to review again.
+			Columns: map[string]any{"review_due_at": nil},
+			Guard: func(ctx context.Context, tx pgx.Tx, _ applier.Snapshot[verification.State]) error {
+				var fresh bool
+				if err := tx.QueryRow(ctx, `
+					SELECT EXISTS (
+					  SELECT 1 FROM evidence e
+					   WHERE e.session_id = $1 AND e.state = 'ACTIVE'
+					     AND e.recorded_at > (SELECT generated_at FROM score_results
+					                           WHERE session_id = $1 AND state <> 'SUPERSEDED'))`, s.id).Scan(&fresh); err != nil {
+					return fmt.Errorf("onboarding: look for new evidence: %w", err)
+				}
+				if !fresh {
+					return fsm.PreconditionFailed(ReasonNoNewEvidence, "nothing has been recorded since the current score")
+				}
+				return nil
+			},
+			Command: applier.Command{
+				Trigger: verification.TriggerRescore, Actor: applier.Actor{Kind: fsm.ActorReviewer, ID: reviewerID},
+				CommandID: commandID, PolicyVersion: s.planVersion,
+			},
+		})
+		to = res.To
+		return err
+	})
+	if err != nil {
+		return Step{}, err
+	}
+	return Step{From: s.state, To: to}, nil
+}
+
+// ---------------------------------------------------------------- endings
+
+// Expire ends a session past its TTL, or a review past its SLA.
+func (o *Orchestrator) Expire(ctx context.Context, tenantID, sessionID uuid.UUID) (Step, error) {
+	s, err := o.load(ctx, o.DB, tenantID, sessionID)
+	if err != nil {
+		return Step{}, err
+	}
+	var due bool
+	column := "expires_at"
+	if s.state == verification.StateManualReview {
+		column = "review_due_at"
+	}
+	if err := o.DB.QueryRow(ctx, `SELECT coalesce(now() > `+column+`, false) FROM verification_sessions WHERE session_id = $1`, s.id).Scan(&due); err != nil {
+		return Step{}, fmt.Errorf("onboarding: read deadline: %w", err)
+	}
+	if !due {
+		return Step{}, fsm.PreconditionFailed(ReasonNotExpired, "session %s has not passed its %s", s.id, column)
+	}
+	return o.end(ctx, s, verification.TriggerExpire, o.service())
+}
+
+// Cancel ends a session before its decision, at the institution's request.
+func (o *Orchestrator) Cancel(ctx context.Context, tenantID, sessionID uuid.UUID, principal string) (Step, error) {
+	s, err := o.load(ctx, o.DB, tenantID, sessionID)
+	if err != nil {
+		return Step{}, err
+	}
+	return o.end(ctx, s, verification.TriggerCancel, applier.Actor{Kind: fsm.ActorInstitution, ID: principal})
+}
+
+func (o *Orchestrator) end(ctx context.Context, s session, trigger fsm.Trigger, actor applier.Actor) (Step, error) {
+	if _, err := verification.Machine.Find(s.state, trigger); err != nil {
+		return Step{}, err
+	}
+	if err := o.discardBlock(ctx, s); err != nil {
+		return Step{}, err
+	}
+	outstanding, err := verification.OutstandingChecks(ctx, o.DB, s.tenantID, s.id)
+	if err != nil {
+		return Step{}, err
+	}
+	cmd := step(s, string(trigger))
+	var to verification.State
+	err = o.App.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
+		refs := []applier.LockRef{sessionLock(s)}
+		for _, c := range outstanding {
+			refs = append(refs, verification.CheckLockRef(c))
+		}
+		if err := u.Lock(ctx, refs...); err != nil {
+			return err
+		}
+		res, err := o.move(ctx, u, s, trigger, actor, cmd, nil, nil)
+		if err != nil || res.Replayed {
+			to = res.To
+			return err
+		}
+		to = res.To
+		for _, c := range outstanding {
+			if err := o.Checks.CancelIn(ctx, u, c, cmd); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Step{}, err
+	}
+	return Step{From: s.state, To: to}, nil
+}
+
+// ---------------------------------------------------------------- claims
+
+// identityPrecedence orders document types for choosing the primary document.
+var identityPrecedence = []string{"PASSPORT", "DRIVING_LICENCE", "VOTER_ID", "AADHAAR_DERIVED", "PAN"}
+
+type verifiedDocument struct {
+	id       uuid.UUID
+	docType  string
+	issuer   string
+	masked   string
+	claims   ovd.Claims
+	priority int
+}
+
+// claims assembles a block's claims from the session's verified documents.
+// Document numbers are read decrypted for the lookup index only; the claims
+// keep the masked form.
+func (o *Orchestrator) claims(ctx context.Context, s session) (identityblock.Claims, identityblock.LookupSubject, []uuid.UUID, error) {
+	docs, err := verifiedDocuments(ctx, o.DB, o.Records, o.cfg.ActorID, s.tenantID, s.institutionID, s.id)
+	if err != nil {
+		return identityblock.Claims{}, identityblock.LookupSubject{}, nil, err
+	}
+	if len(docs) == 0 {
+		return identityblock.Claims{}, identityblock.LookupSubject{}, nil, errors.New("onboarding: no verified document to build the block from")
+	}
+	primary := docs[0]
+	claims := identityblock.Claims{SubjectToken: primary.claims.SubjectToken}
+	var ids []uuid.UUID
+	for _, d := range docs {
+		claims.OVDReferences = append(claims.OVDReferences, identityblock.OVDReference{
+			OVDID: d.id, DocumentType: d.docType, NumberMasked: d.masked, IssuingAuthority: d.issuer,
+			ExpiresOn: d.claims.ExpiresOn, Primary: d.id == primary.id,
+		})
+		ids = append(ids, d.id)
+	}
+	lookup := identityblock.LookupSubject{
+		SubjectToken: primary.claims.SubjectToken, PrimaryDocumentType: primary.docType,
+		PrimaryDocumentNumber: primary.claims.DocumentNumber,
+	}
+	return claims, lookup, ids, nil
+}
+
+func verifiedDocuments(ctx context.Context, db DB, records *ovd.Records, principal string, tenantID, institutionID, sessionID uuid.UUID) ([]verifiedDocument, error) {
+	rows, err := db.Query(ctx, `
+		SELECT ovd_id, document_type, coalesce(document_issuer_id, ''), coalesce(document_number_masked, '')
+		  FROM ovd_records
+		 WHERE tenant_id = $1 AND session_id = $2 AND state IN ('VERIFIED', 'INCONCLUSIVE')
+		 ORDER BY ovd_id`, tenantID, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("onboarding: list verified documents: %w", err)
+	}
+	var docs []verifiedDocument
+	for rows.Next() {
+		var d verifiedDocument
+		if err := rows.Scan(&d.id, &d.docType, &d.issuer, &d.masked); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		d.priority = len(identityPrecedence)
+		for i, t := range identityPrecedence {
+			if t == d.docType {
+				d.priority = i
+			}
+		}
+		docs = append(docs, d)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range docs {
+		c, err := records.ReadClaims(ctx, tenantID, docs[i].id, serviceAuthz(principal, institutionID, sessionID))
+		if err != nil {
+			return nil, err
+		}
+		docs[i].claims = c
+	}
+	// Primary first: the highest-precedence identity document, then by id.
+	for i := 1; i < len(docs); i++ {
+		for j := i; j > 0 && (docs[j].priority < docs[j-1].priority ||
+			(docs[j].priority == docs[j-1].priority && docs[j].id.String() < docs[j-1].id.String())); j-- {
+			docs[j], docs[j-1] = docs[j-1], docs[j]
+		}
+	}
+	return docs, nil
+}

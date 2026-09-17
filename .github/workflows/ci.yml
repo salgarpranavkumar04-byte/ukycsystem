@@ -12,7 +12,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:18-alpine
         env:
           POSTGRES_USER: ukyc
           POSTGRES_PASSWORD: ukyc_dev
@@ -26,7 +26,7 @@ jobs:
           --health-retries 5
 
       valkey:
-        image: valkey/valkey:8-alpine
+        image: valkey/valkey:9-alpine
         ports:
           - 6379:6379
         options: >-
@@ -37,10 +37,17 @@ jobs:
 
     env:
       PORT: "8080"
-      POSTGRES_DSN: "postgres://ukyc:ukyc_dev@localhost:5432/ukyc?sslmode=disable"
+      # The service connects as the runtime role, the migration command as the
+      # schema owner. Both roles are created by the bootstrap step below.
+      POSTGRES_DSN: "postgres://ukyc_app:ukyc_dev@localhost:5432/ukyc?sslmode=disable"
+      APP_DSN: "postgres://ukyc_app:ukyc_dev@localhost:5432/ukyc?sslmode=disable"
+      MIGRATE_DSN: "postgres://ukyc_migrator:ukyc_dev@localhost:5432/ukyc?sslmode=disable"
       VALKEY_ADDR: "localhost:6379"
       LOG_LEVEL: "info"
-      SECRETS_PATH: "/tmp/secrets"
+      # /tmp is fine on an ephemeral runner. Local development uses a
+      # persistent directory instead, because a keyring lost on reboot makes
+      # previously encrypted development data unreadable (see .env.example).
+      SECRETS_PATH: "/tmp/ukyc-secrets"
 
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +55,29 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: services/api-gateway/go.mod
+
+      - name: PII lint (audit/event surfaces and sensitive-package logging)
+        run: python3 scripts/lint-pii.py
+
+      - name: Generated code is up to date
+        working-directory: services/api-gateway
+        run: |
+          go generate ./...
+          if ! git diff --quiet -- generated/; then
+            echo "generated/ is stale. Run 'go generate ./...' in services/api-gateway and commit the result."
+            git diff --stat -- generated/
+            exit 1
+          fi
+
+      - name: gofmt
+        working-directory: services/api-gateway
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "These files are not gofmt-clean:"
+            echo "$unformatted"
+            exit 1
+          fi
 
       - name: Go vet
         working-directory: services/api-gateway
@@ -59,9 +89,37 @@ jobs:
           version: latest
           working-directory: services/api-gateway
 
+      # A second pass with the dev build tag, so stand-in provider code is
+      # linted too; the pass above cannot see it.
+      - name: golangci-lint (dev build tag)
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: latest
+          working-directory: services/api-gateway
+          args: --build-tags dev
+
+      - name: Bootstrap database roles
+        env:
+          PGPASSWORD: ukyc_dev
+        run: psql -h localhost -U ukyc -d ukyc -v ON_ERROR_STOP=1 -f scripts/db-bootstrap.sql
+
+      - name: Apply migrations
+        working-directory: services/api-gateway
+        run: go run ./cmd/migrate up
+
       - name: Run tests
         working-directory: services/api-gateway
         run: go test -race -count=1 ./...
+
+      # Stand-in providers compile only under the dev build tag, so the standard
+      # run above cannot see them. Without this step their tests never run in CI.
+      - name: Vet and test under the dev build tag
+        working-directory: services/api-gateway
+        env:
+          ENV: dev
+        run: |
+          go vet -tags dev ./...
+          go test -race -count=1 -tags dev ./internal/providers/... ./internal/e2e/...
 
       - name: Docker build sanity check
         run: docker build -f services/api-gateway/Dockerfile -t ukyc-api-gateway:ci .
