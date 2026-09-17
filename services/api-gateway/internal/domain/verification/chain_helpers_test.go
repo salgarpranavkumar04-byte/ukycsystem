@@ -74,3 +74,9 @@ func readChain(t *testing.T, f *fixture) []audit.Link {
 	}
 	return links
 }
+
+// verifyTenantChain recomputes a fixture tenant's audit chain.
+func verifyTenantChain(t *testing.T, f *fixture) error {
+	t.Helper()
+	return audit.VerifyChain(audit.Genesis(), readChain(t, f))
+}

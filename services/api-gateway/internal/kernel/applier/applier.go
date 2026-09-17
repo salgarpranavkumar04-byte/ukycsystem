@@ -634,7 +634,9 @@ func publish(ctx context.Context, a *Applier, tx pgx.Tx, tenantID, eventID uuid.
 }
 
 type auditInput struct {
-	tenantID   uuid.UUID
+	tenantID uuid.UUID
+	// outcome defaults to SUCCESS: a transition that committed succeeded.
+	outcome    audit.Outcome
 	eventID    *uuid.UUID
 	auditType  string
 	targetType string
@@ -691,7 +693,7 @@ func writeAudit(ctx context.Context, a *Applier, tx pgx.Tx, in auditInput) (uuid
 		ActorID:           in.command.Actor.ID,
 		TargetType:        in.targetType,
 		TargetID:          in.targetID,
-		Outcome:           audit.OutcomeSuccess,
+		Outcome:           outcomeOrSuccess(in.outcome),
 		ReasonCodes:       reasonCodes,
 		PolicyVersion:     in.command.PolicyVersion,
 		ModelVersions:     modelVersions,
@@ -736,6 +738,13 @@ func writeAudit(ctx context.Context, a *Applier, tx pgx.Tx, in auditInput) (uuid
 	}
 
 	return auditID, seq, nil
+}
+
+func outcomeOrSuccess(o audit.Outcome) audit.Outcome {
+	if o == "" {
+		return audit.OutcomeSuccess
+	}
+	return o
 }
 
 // auditPayload is what the audit HMAC covers: enough to reconstruct what the

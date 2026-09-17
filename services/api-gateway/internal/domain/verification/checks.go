@@ -129,6 +129,27 @@ func (c *Checks) Claim(ctx context.Context, ref CheckRef, worker string, lease t
 // superseded in the same unit, so there is never a moment when two findings
 // for one subject are both live.
 func (c *Checks) Complete(ctx context.Context, ref CheckRef, finding Finding, commandID string) (uuid.UUID, error) {
+	return c.complete(ctx, ref, finding, commandID, "")
+}
+
+// ReasonLeaseNotHeld is the precondition a late worker result fails.
+const ReasonLeaseNotHeld = "LEASE_NOT_HELD"
+
+// CompleteLeased records a finding from a worker, but only while that worker
+// still holds the check's lease (§30.5).
+//
+// A worker whose lease has run out may already have been timed out and
+// replaced by a new attempt. Accepting its result would give one subject two
+// findings from two attempts, so it is refused with PRECONDITION_FAILED
+// (LEASE_NOT_HELD) and the caller treats it as a late result.
+func (c *Checks) CompleteLeased(ctx context.Context, ref CheckRef, worker string, finding Finding, commandID string) (uuid.UUID, error) {
+	if strings.TrimSpace(worker) == "" {
+		return uuid.Nil, errors.New("verification: a leased completion needs the worker's identity")
+	}
+	return c.complete(ctx, ref, finding, commandID, worker)
+}
+
+func (c *Checks) complete(ctx context.Context, ref CheckRef, finding Finding, commandID, leaseHolder string) (uuid.UUID, error) {
 	chk, err := c.load(ctx, ref)
 	if err != nil {
 		return uuid.Nil, err
@@ -163,7 +184,7 @@ func (c *Checks) Complete(ctx context.Context, ref CheckRef, finding Finding, co
 			return err
 		}
 
-		res, err := applier.ApplyIn(ctx, u, applier.Change[CheckState]{
+		change := applier.Change[CheckState]{
 			Machine:  CheckMachine,
 			Table:    "verification_checks",
 			IDColumn: "check_id",
@@ -171,7 +192,24 @@ func (c *Checks) Complete(ctx context.Context, ref CheckRef, finding Finding, co
 			TenantID: ref.TenantID,
 			Command:  c.command(TriggerCompleteCheck, commandID),
 			Columns:  map[string]any{"lease_until": nil, "leased_by": nil},
-		})
+		}
+		if leaseHolder != "" {
+			change.Guard = func(ctx context.Context, tx pgx.Tx, _ applier.Snapshot[CheckState]) error {
+				var held bool
+				if err := tx.QueryRow(ctx, `
+					SELECT leased_by = $2 AND lease_until > now()
+					  FROM verification_checks WHERE check_id = $1`,
+					ref.CheckID, leaseHolder).Scan(&held); err != nil {
+					return fmt.Errorf("verification: read the lease: %w", err)
+				}
+				if !held {
+					return fsm.PreconditionFailed(ReasonLeaseNotHeld,
+						"check %s is no longer leased to %s", ref.CheckID, leaseHolder)
+				}
+				return nil
+			}
+		}
+		res, err := applier.ApplyIn(ctx, u, change)
 		if err != nil {
 			return err
 		}

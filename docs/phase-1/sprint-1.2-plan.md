@@ -39,7 +39,7 @@ PII lint.
 |---|---|---|
 | 1 | P1.3 / S1 | Session, Check and Evidence state machines (§30.4–30.6) with generated constraints; schema for sessions, checks, evidence and evidence status events ✅ |
 | 2 | P1.3 / S4, S6 | Check attempts and supersession; immutable evidence with mandatory provenance; exhaustion evidence at the attempt cap ✅ |
-| 3 | P1.3 / S5 | Provider calls off the transaction path: outbox-driven check workers, leases, timeouts, late-result discard |
+| 3 | P1.3 / S5 | Provider calls off the transaction path: outbox-driven check workers, leases, timeouts, late-result discard ✅ |
 | 4 | P1.3 / S10, S11 | Stand-in providers behind the `dev` build tag, signed responses, nonce echo, PASS/FAIL/UNKNOWN fixtures |
 | 5 | P1.3 / S7, S8, S9 | OVD Record and Raw Document Material as distinct aggregates; streamed encryption; purge by key destruction; `SourceDocumentVerifier` |
 | 6 | P1.4 / S1 | Hard-gate catalogue, evaluated outside scoring |
@@ -79,6 +79,16 @@ by review:
 Leases are computed by PostgreSQL (`now() + make_interval`), not by the application, so clock skew
 cannot expire them early or late (§30.0 rule 6).
 
+**Practical note on Batch 3.** A worker's result is accepted only while that worker still holds the
+lease — not merely while the check is `IN_PROGRESS`. Between a lease running out and the sweeper
+noticing, the check is still in progress but may be about to be replaced; accepting a result in that
+window gives one subject two findings from two attempts. Verified load-bearing: without the guard, a
+completion from a worker whose lease had expired was accepted. A discarded late result is written to
+the audit chain as `LATE_RESULT_DISCARDED` (outcome `DENIED`) through a new `Applier.Audit` entry
+point for accountable events that are not transitions, because silently discarding them would hide a
+provider that routinely answers after its deadline. Provider error text is never stored — it is
+written by someone else and could carry the value it failed on — only a code.
+
 **Why orchestration comes late (batch 11).** The session FSM lands in batch 1 because everything else
 hangs off its states, but *driving* it needs checks, evidence, gates, scoring and policy to exist.
 Writing the orchestrator first would mean writing it twice.
@@ -99,7 +109,7 @@ through hand-made fixtures.
 - [x] A retry is a new check row; a `COMPLETED` check produces exactly one evidence record;
       `ERRORED`/`TIMED_OUT` produce none
 - [x] An evidence record missing provenance is rejected at insert
-- [ ] A worker crash yields `TIMED_OUT` via lease expiry and a new attempt; a late result for a
+- [x] A worker crash yields `TIMED_OUT` via lease expiry and a new attempt; a late result for a
       terminal check is discarded and audited
 - [ ] `score-stub-v0` is deterministic across 1000 runs and process restarts; `0 ≤ score ≤ 1000`
 - [ ] No plaintext PII column exists, asserted by schema introspection
