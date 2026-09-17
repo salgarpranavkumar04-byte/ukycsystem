@@ -1,0 +1,73 @@
+# uKYC — Gate 1A Record
+
+**Gate:** 1A, Core Onboarding Skeleton ([16 §44.1](16-phase-boundaries-and-roadmap.md#441-gate-checklists))
+**Status:** **NOT PASSED — evaluation in progress.** 5 items met, 3 partial, 1 open (product-owner acceptance).
+**Evaluated:** 2026-09-17, at the end of Sprint 1.2
+**Branch:** `feature/phase-1a-p1.0-contract-prep` (not yet merged to `main`)
+
+This record says, item by item, what the evidence is and what is missing. An item is *met* only if its
+evidence is a test or artefact that exists in the repository and passes. Open work is planned in
+[`sprint-1.3-plan.md`](sprint-1.3-plan.md).
+
+## Checklist
+
+| # | Gate 1A item | Status | Evidence | Missing |
+|---|---|---|---|---|
+| 1 | G-01: ADR-001 accepted; roadmap and tech-stack amendments merged | **Partial** | ADR-001 accepted 2026-09-16; amendments in `ce076d7` | Not merged: neither the Phase 0 PR nor this branch has reached `main`, and CI has not run on GitHub for any Sprint 1.1–1.2 commit |
+| 2 | Session → stand-in evidence → gates → `score-stub-v0` → policy → decision → Identity Block `ACTIVE`, reproducibly, with reason codes and versions | **Met** | `internal/e2e` (dev tag) — see [below](#item-2-end-to-end) | — |
+| 3 | Every legal and illegal transition test generated and green for 1A FSMs | **Met** | `internal/schemacheck` conformance suite: 11 machines, 707 state/trigger pairs, 101 legal. The reverse parity check fails if a machine's package is left out of the suite | — |
+| 4 | Audit chain verifies; checkpoints issued; no PII in events, audit or logs (PII lint + log scan) | **Partial** | Chain verification in every domain suite and E2E. `scripts/lint-pii.py` in CI. E2E scans domain events and worker logs for fixture identifiers (the log scan fails if the worker's raw provider error is logged again) | **Audit checkpoints are not built** (§30.20, epic P1.1). No scan of the service's captured logs in CI |
+| 5 | AES envelope for all P2/P3 data; no plaintext PII columns; no key material in DB or repo | **Partial** | Envelopes: OVD claims (C2), raw documents (STREAM), block claims (C3), biometric templates (C4). `TestNoColumnHoldsPlaintextPersonalData` flags any unreviewed PII-shaped column (a planted `identity_blocks.legal_name` failed it). DEKs are stored wrapped; KEKs live only in keyring files under `SECRETS_PATH` | **No automated secret scan** of the repository |
+| 6 | Idempotency, concurrency and failure-path tests (T-FR-01…05, 11, 12) green | **Partial** | T-FR-02, 03, 05 in `internal/e2e`; T-FR-11, 12 in `verification/worker_test.go`; T-FR-01 as `TestExhaustedAttemptsAreInsufficientEvidence`. Idempotency and concurrency: replay tests in every store, `TestConcurrentAdvancesSettleOnOneOutcome`, the kernel soak tests | **T-FR-04:** LOW_QUALITY is rejected per policy **without the retries** the test requires. **T-FR-01** is covered for an unavailable liveness provider; an unavailable document *source* leaves the session waiting for a document rather than producing exhaustion evidence |
+| 7 | Security review: authz matrix tests, BOLA suite, forbidden-endpoint check | **Partial** | Authz matrix: `internal/authz` tests. Forbidden endpoints: `TestTheContractHasNoForbiddenEndpoint` (T-API-02) over `ukyc.yaml`, with a self-test proving each §34.3 pattern matches | **No BOLA suite, because no tenant-facing domain routes exist yet.** The OpenAPI contract has `/healthz` only. Onboarding is reachable from Go, not over HTTP |
+| 8 | Documentation updated to as-built; known issues recorded | **Met** | Implementation notes in 03, 09, 10 (§30.4, §30.10, §30.15), 11 and 02; sprint plans with a practical note per batch; this record | — |
+| 9 | Explicit acceptance by the product owner | **Open** | — | Requested once items 1 and 4–7 are closed |
+
+## Item 2: end to end
+
+`internal/e2e/onboarding_test.go` uses the real stand-in providers. Document signatures are checked
+against the trust list, and integrity and expiry are checked by the core rules.
+
+- **E2E-01 (1A variant).** `fx-pass-001` ends `VERIFIED` with the block ACTIVE at version 1. Along the way:
+  - the decision records its §28.4 rule, gate results, policy version and digest
+  - the score records its model version, feature schema version and keyed input hash
+  - all 8 evidence types are labelled `STAND_IN`
+  - liveness and match come from one capture
+  - the audit chain verifies
+  - no fixture identifier appears in any domain event or worker log line
+- **Reproducibility.** `fx-pass-001`, `fx-mismatch-006` and `fx-sanctions-010` each run in two
+  unrelated institutions. They produce the same outcome, rule, reason codes, gate results and policy
+  version, and byte-identical canonical score results.
+- **Fixture catalogue.** Signature tampered, document expired, spoof, mismatch and low quality are
+  REJECTED. Sanctions hit, a biometric-auth FAIL with no rule, and an inconclusive match go to
+  MANUAL_REVIEW. A duplicate person goes to MANUAL_REVIEW with the second block still PROVISIONAL. A
+  source timeout waits for a document.
+- **The fourth stand-in control.** Stand-in evidence evaluated for `test` is REJECTED with
+  `PROVIDER_CLASS_NOT_PERMITTED`.
+
+## Known issues and decisions for the product owner
+
+1. **Holder biometric reference enrollment is not orchestrated.**
+   - `biometricref.References.Enroll` is built and tested (consent-gated, live-capture only, destroyed
+     on withdrawal, database-enforced).
+   - The identity stage does not call it, because extracting a template needs a template-extraction
+     contract, and that belongs to the liveness engine integration (P1.12).
+   - **Proposed:** move orchestrated enrollment to Gate 1B with P1.12.
+   - **Needed first:** the current liveness engine path.
+2. **A duplicate found only at block activation.**
+   - The duplicate check before the decision is what normally catches a duplicate.
+   - A duplicate that appears between that check and activation leaves the session in DECISION_MADE
+     for an operator. The §30.9 note says "to MANUAL_REVIEW", but a VERIFIED decision cannot be
+     superseded.
+   - The design documents need that note corrected.
+3. **Error text in logs and columns.**
+   - The check worker now logs an error classification, not provider error text.
+   - The outbox still stores handler error text (bounded, 500 characters) in `last_error`.
+   - HTTP error logging includes the internal cause.
+   - Neither carries request or claim data today; the captured-log scan in Sprint 1.3 is the control
+     that keeps it that way.
+4. **Services not wired into the binary.** Outbox workers, check workers and timer sweepers exist as
+   library code and are driven by tests. The gateway binary does not start them yet.
+5. **Local database resets during development.** `migrate down` rolls back every migration; single
+   steps are `migrate steps -n -1`. The local development database was reset once by mistake on
+   2026-09-17. It held only test fixtures.

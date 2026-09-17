@@ -55,8 +55,8 @@ fi
 grep -cE '^ok' "$out" | xargs printf '%s packages passed\n'
 rm -f "$out"
 
-step "tests under the dev build tag (stand-in providers)"
-go test -race -count=1 -tags dev ./internal/providers/...
+step "tests under the dev build tag (stand-in providers, end to end)"
+go test -race -count=1 -tags dev ./internal/providers/... ./internal/e2e/...
 
 step "PII lint"
 cd "$root"

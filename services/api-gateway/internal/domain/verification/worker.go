@@ -191,8 +191,11 @@ func (w *CheckWorker) Run(ctx context.Context, ref CheckRef) error {
 	case errors.Is(deadline, context.DeadlineExceeded):
 		return w.fail(ctx, ref, Failure{TimedOut: true, ErrorCode: "PROVIDER_TIMEOUT", Provenance: provider.Provenance()})
 	case callErr != nil:
+		// The error's classification, never its text: a provider's message can
+		// echo the subject it was asked about, and logs are a PII-free surface.
 		w.logger.WarnContext(ctx, "provider call failed",
-			"worker", w.name, "check_id", ref.CheckID, "provider", provider.ID(), "error", callErr)
+			"worker", w.name, "check_id", ref.CheckID, "provider", provider.ID(),
+			"error_code", errorCode(callErr), "permanent", IsPermanent(callErr))
 		return w.fail(ctx, ref, Failure{
 			ErrorCode:  errorCode(callErr),
 			Permanent:  IsPermanent(callErr),

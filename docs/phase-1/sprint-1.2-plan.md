@@ -48,7 +48,7 @@ PII lint.
 | 9 | P1.5 / S1, S2, S3 | Identity Block: append-only versions, encrypted claims, institution-scoped lookup index, cascades ✅ |
 | 10 | P1.5 / S4 | Holder biometric reference: consent-gated enrolment, `biometric` KEK, destruction on withdrawal ✅ |
 | 11 | P1.3 / S2, S3 | Session orchestration end to end: stage advance, hard-gate short-circuit, `INSUFFICIENT_EVIDENCE`, manual review ✅ |
-| 12 | P1.5 / S5 | Gate 1A evidence: end-to-end test, reproducibility, gate checklist, sprint review and retrospective |
+| 12 | P1.5 / S5 | Gate 1A evidence: end-to-end test, reproducibility, gate checklist, sprint review and retrospective ✅ |
 
 **Practical note on Batch 1.** Evidence is immutable in its *core* and mutable only in its status
 projection. The kernel's applier moves state with a conditional `UPDATE`, so the table cannot be
@@ -341,6 +341,31 @@ another — caught at iteration 15.
 - **Carried.** Orchestrated biometric enrollment waits on the liveness engine contract (Phase 1B; the
   engine path is to be asked for first).
 
+**Practical note on Batch 12.**
+
+- **The E2E suite (`internal/e2e`, dev tag) runs the real stand-ins.** Signatures are checked against
+  the trust list and the core rules check integrity and expiry. It covers:
+  - E2E-01 (1A variant)
+  - reproducibility across two unrelated institutions
+  - the fixture catalogue, including T-FR-02, 03 and 05
+  - the fourth stand-in control
+  - PII scans of events and logs
+
+  It runs in `scripts/verify.sh` and in CI.
+- **The log scan first scanned nothing.** The happy path writes no log lines, so the scan covered
+  zero bytes. With a fixture whose provider call fails added, the scan found a real leak: the check
+  worker logged the provider's raw error text, and a provider's error can echo the subject it was
+  asked about. The worker now logs the error classification only, and putting the raw error back
+  fails the scan.
+- **Forbidden-endpoint check (T-API-02).** It runs over `ukyc.yaml`, with a self-test that each §34.3
+  pattern catches the endpoint it names.
+- **Gate 1A is not passed.** [`gate-1a-record.md`](gate-1a-record.md) evaluates each item against its
+  evidence: five met, three partial, one open. The main gaps are audit checkpoints, a tenant-facing
+  API (without which a BOLA suite has nothing to test), T-FR-04 retries, a secret scan, a
+  captured-log scan, and the merge with CI green. They were missing from the sprint plans, not skipped
+  in them: P1.1 lists audit checkpoints and P1.0 lists handler stubs, and neither sprint plan carried
+  them into a batch. [`sprint-1.3-plan.md`](sprint-1.3-plan.md) closes them.
+
 **Why orchestration comes late (batch 11).** The session FSM lands in batch 1 because everything else
 hangs off its states, but *driving* it needs checks, evidence, gates, scoring and policy to exist.
 Writing the orchestrator first would mean writing it twice.
@@ -351,7 +376,7 @@ through hand-made fixtures.
 
 ## Definition of Done (Sprint 1.2)
 
-- [ ] All batch 1–12 stories complete
+- [x] All batch 1–12 stories complete (orchestrated biometric enrollment carried; see the gate record)
 - [x] Every legal transition succeeds and every illegal one is rejected, for **at least two**
       aggregates, both suites generated from the transition tables — this closes the item Sprint 1.1
       carried. Four aggregates, 423 state/trigger pairs, all from the registry
@@ -368,11 +393,11 @@ through hand-made fixtures.
 - [x] `lookup_index` is not comparable across institutions
 - [x] Stand-ins are compiled only under the `dev` build tag and refuse to start unless `ENV=dev`
 - [x] Purging raw material destroys the key, after which decryption fails
-- [ ] End-to-end test: session → stand-in evidence → gates → stub score → policy → decision → active
+- [x] End-to-end test: session → stand-in evidence → gates → stub score → policy → decision → active
       encrypted block; identical inputs give identical decisions; the audit chain verifies
-- [ ] `golangci-lint` 0 issues; PII lint clean; CI green
-- [ ] Gate 1A checklist ([16 §44.1](16-phase-boundaries-and-roadmap.md#441-gate-checklists)) green
-- [ ] `docs/phase-status.md` updated
+- [~] `golangci-lint` 0 issues; PII lint clean — **met locally**; CI green on GitHub not yet shown (branch unpushed)
+- [ ] Gate 1A checklist ([16 §44.1](16-phase-boundaries-and-roadmap.md#441-gate-checklists)) green — **not yet**: 5 met, 3 partial, 1 open; see [`gate-1a-record.md`](gate-1a-record.md)
+- [x] `docs/phase-status.md` updated
 
 ## Out of Scope for Sprint 1.2
 
@@ -395,8 +420,42 @@ determinism and the plumbing — not to be a risk model.
 
 ## Sprint Review
 
-*(to be filled after the sprint runs)*
+**Delivered (2026-09-17):** all twelve batches. The commits are 7e79cae, e7519aa, c2d257a, 1241bf3
+(fix), f62c5e1 (tooling), 1d79fa8, c34c586, 38220c3, f35d206, 4727deb, 8022d6d, d8045ca, 5c54417, and
+batch 12.
+
+- **Epics.** P1.3, P1.4 and P1.5 as far as Gate 1A needs them. That includes onboarding consents and
+  the holder biometric reference, and CDD refresh orchestration beyond the original plan.
+- **Scale.**
+  - 14 migrations.
+  - 11 state machines, with 707 state/trigger pairs checked from the tables.
+  - 32 packages in the standard test run, plus the stand-in and end-to-end suites under the dev tag.
+- **Defects found by the tests written this sprint, in code that had already been committed.**
+  - A FAIL with no reason code passed a hard gate (batch 6, found in batch 8).
+  - A supporting document that failed a check was marked inconclusive.
+  - A re-score broke a session constraint.
+  - A down migration left dangling references.
+  - The check worker logged provider error text.
+  - Supersession could cross sessions (closed with composite keys).
+  - The parity suite silently skipped machines it was not told about.
+- **Carried into Sprint 1.3.** The open Gate 1A items; see
+  [`gate-1a-record.md`](gate-1a-record.md).
 
 ## Retrospective
 
-*(to be filled after the sprint runs)*
+- **What went well.**
+  - Mutation checks earned their cost: each batch found at least one test that passed without
+    testing anything.
+  - Property tests over generated inputs found the gate defect that table tests had missed.
+  - Holding invariants in both the service and the database meant every mutation of the Go guard was
+    caught a second time.
+- **What went badly.**
+  - Two epic items (audit checkpoints, handler stubs) fell between the backlog and the sprint plans
+    unnoticed until the gate evaluation. Next time, check each epic's scope column against the sprint
+    batches when a sprint is planned, not at the gate.
+  - The local database was emptied by a mistaken `migrate down`, and a mutation round-trip left it
+    dirty once. Both had to be recovered by hand.
+- **Change for Sprint 1.3.**
+  - Trace every batch to a gate item.
+  - Keep `verify.sh` as the only way to commit.
+  - Push and run CI on GitHub before the gate review, not after.

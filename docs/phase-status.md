@@ -1,8 +1,8 @@
 # uKYC — Project Phase Status
 
-_Last updated: 2026-09-16 — **Phase 0 Gate PASSED** (accepted by the product owner).
-**Phase 1 is UNLOCKED** and **ADR-001 is ACCEPTED**: Phase 1 is delivered as Phase 1A then Phase 1B,
-building the full advanced reusable-KYC core per `docs/phase-1/`. Implementation has started._
+_Last updated: 2026-09-17 — **Phase 1A: Sprint 1.2 complete; Gate 1A NOT yet passed.** Gate
+evaluation in `docs/phase-1/gate-1a-record.md` (5 met, 3 partial, 1 open); closure planned in
+`docs/phase-1/sprint-1.3-plan.md`. Phase 0 gate passed 2026-09-16; ADR-001 accepted._
 
 **Bring this file into any new planning chat**, along with `identity-gateway-tech-stack.md`,
 `identity-gateway-roadmap.md`, and `cloud-development-production-plan.md`. Together they're
@@ -17,7 +17,7 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 
 ```
 Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-16)
-Phase 1A — Core Onboarding Skeleton            IN PROGRESS (advanced core, see docs/phase-1/)
+Phase 1A — Core Onboarding Skeleton            IN PROGRESS — Sprint 1.2 done, Gate 1A closure (Sprint 1.3) next
 Phase 1B — Reusable Credential Core            NOT STARTED (starts after Gate 1A)
 Phase 2 — Core Hardening                       LOCKED
 Phase 3 — AI/ML Platform                       LOCKED
@@ -135,10 +135,30 @@ Epics per `docs/phase-1/16-phase-boundaries-and-roadmap.md` §44.
 `docs/phase-1/sprint-1.1-plan.md`. Sprint 1.2 builds the domain on these foundations and ends at
 Gate 1A.
 
-- [ ] P1.3 Verification and stand-ins
-- [ ] P1.4 Gates, scoring stub, policy
-- [ ] P1.5 Identity Block and holder biometric reference
-- [ ] **Gate 1A review**
+- [x] P1.3 Verification and stand-ins — sessions, checks and evidence as separate machines with
+      mandatory provenance; provider calls off the transaction path with leases, timeouts and late-result
+      discard; stand-ins behind four controls; OVD records, raw material with streamed encryption and
+      purge by key destruction, `SourceDocumentVerifier`; onboarding consents; session orchestration
+      (`internal/domain/onboarding`) for INITIAL and CDD_REFRESH, with the hard-gate short-circuit,
+      insufficient evidence, manual review, re-score, cancellation and expiry.
+- [x] P1.4 Gates, scoring stub, policy — onboarding gate catalogue; `ScoringEngine` contract and
+      deterministic `score-stub-v0` with keyed input hash; YAML policy under a JSON Schema, frozen per
+      session; pure `Decide` and `Resolve`; decisions superseded, never edited.
+- [x] P1.5 Identity Block and holder biometric reference — encrypted, versioned blocks with an
+      institution-scoped lookup index and fingerprints; lifecycle cascades; consent-gated biometric
+      references destroyed on withdrawal. *Orchestrated enrollment is carried* (needs the liveness
+      contract, P1.12; proposed move to Gate 1B).
+- [x] Gate 1A evidence — `internal/e2e` (E2E-01 1A variant, reproducibility, fixture catalogue,
+      stand-in control, PII scans), forbidden-endpoint check.
+
+**Sprint 1.2 is complete** (twelve batches, `7e79cae` … `5c54417` and batch 12). Review and
+retrospective are in `docs/phase-1/sprint-1.2-plan.md`.
+
+- [ ] **Gate 1A** — NOT PASSED. Open: audit checkpoints (§30.20); tenant-facing Phase 1A API and
+      BOLA suite; T-FR-04 retries; secret scan and captured-log scan; merge to `main` with CI green on
+      GitHub; product-owner acceptance. Plan: `docs/phase-1/sprint-1.3-plan.md`.
+- Decision requested from the product owner: move orchestrated holder biometric enrollment to Gate 1B
+  (with P1.12). Before P1.12, ask for the current liveness engine path.
 
 ## Decisions Log
 
