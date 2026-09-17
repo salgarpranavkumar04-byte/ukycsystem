@@ -16,6 +16,7 @@ import (
 	// registry via its init. Add a line here when a new machine lands, or its
 	// constraint silently stops being checked.
 	_ "ukyc/services/api-gateway/internal/domain/institution"
+	_ "ukyc/services/api-gateway/internal/domain/verification"
 )
 
 // literal matches the quoted values inside a CHECK definition. Postgres renders

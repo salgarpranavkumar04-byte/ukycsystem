@@ -1,0 +1,118 @@
+# uKYC — Phase 1A: Sprint 1.2 Plan
+
+**Phase:** 1A — Core Onboarding Skeleton
+**Sprint:** 1.2 — Domain, Gates, Scoring and Identity Block (epics P1.3–P1.5)
+**Depends on:** `backlog-1a.md`, `sprint-1.1-plan.md` (kernel and crypto, complete)
+**Pace assumption:** heavy (6–8 h/day of driven sessions)
+
+Sprint 1.1 built the parts with no domain semantics: the FSM kernel, the applier, the outbox, the
+HTTP surface primitives and the crypto library. Sprint 1.2 puts a KYC domain on top of them and ends
+at **Gate 1A**.
+
+The shape of the work is deliberately narrow. Everything here is one institution verifying one
+customer once. No credential is signed, nothing is presented to a second institution, and no reliance
+link exists — those are Phase 1B, and building any of them early would make the gate unassessable.
+
+---
+
+## Sprint Goal
+
+An institution can drive an onboarding session from creation to a recorded decision: checks are
+dispatched to deterministic stand-in providers, each produces an immutable evidence record with its
+provenance, hard gates are evaluated outside scoring, a deterministic stub score and a versioned
+policy produce a decision, and a verified session leaves behind an encrypted, institution-owned
+Identity Block. The same inputs produce the same decision, and the audit chain verifies.
+
+## Definition of Ready
+
+- [x] Sprint 1.1 complete: kernel, applier, outbox, auth, idempotency, crypto library
+- [x] `trustctl keyring init` can generate development KEKs
+- [x] Conformance suite is registry-driven, so new machines are covered on registration
+- [x] Integration tests run against local PostgreSQL 18
+
+## Sprint Backlog (execution order)
+
+Batched by dependency. Each batch ends green: `go build`, `go vet`, `go test -race`, `golangci-lint`,
+PII lint.
+
+| Batch | Stories | Delivers |
+|---|---|---|
+| 1 | P1.3 / S1 | Session, Check and Evidence state machines (§30.4–30.6) with generated constraints; schema for sessions, checks, evidence and evidence status events ✅ |
+| 2 | P1.3 / S4, S6 | Check attempts and supersession; immutable evidence with mandatory provenance; exhaustion evidence at the attempt cap |
+| 3 | P1.3 / S5 | Provider calls off the transaction path: outbox-driven check workers, leases, timeouts, late-result discard |
+| 4 | P1.3 / S10, S11 | Stand-in providers behind the `dev` build tag, signed responses, nonce echo, PASS/FAIL/UNKNOWN fixtures |
+| 5 | P1.3 / S7, S8, S9 | OVD Record and Raw Document Material as distinct aggregates; streamed encryption; purge by key destruction; `SourceDocumentVerifier` |
+| 6 | P1.4 / S1 | Hard-gate catalogue, evaluated outside scoring |
+| 7 | P1.4 / S2, S3, S4 | `ScoringEngine` contract and `score-stub-v0`: pure, deterministic, versioned, keyed input hash |
+| 8 | P1.4 / S5, S6 | Policy engine from versioned configuration; manual review bounded and supersession rather than mutation |
+| 9 | P1.5 / S1, S2, S3 | Identity Block: append-only versions, encrypted claims, institution-scoped lookup index, cascades |
+| 10 | P1.5 / S4 | Holder biometric reference: consent-gated enrolment, `biometric` KEK, destruction on withdrawal |
+| 11 | P1.3 / S2, S3 | Session orchestration end to end: stage advance, hard-gate short-circuit, `INSUFFICIENT_EVIDENCE`, manual review |
+| 12 | P1.5 / S5 | Gate 1A evidence: end-to-end test, reproducibility, gate checklist, sprint review and retrospective |
+
+**Practical note on Batch 1.** Evidence is immutable in its *core* and mutable only in its status
+projection. The kernel's applier moves state with a conditional `UPDATE`, so the table cannot be
+append-only outright; instead a trigger compares every finding column before and after and refuses
+any change. It was confirmed load-bearing by disabling it and watching the test fail. ML-derived
+evidence types additionally require `model_id`, `model_version` and `weights_digest`; for a document
+signature check there is no model, so the design's "mandatory" is read as mandatory where it applies.
+
+**Why orchestration comes late (batch 11).** The session FSM lands in batch 1 because everything else
+hangs off its states, but *driving* it needs checks, evidence, gates, scoring and policy to exist.
+Writing the orchestrator first would mean writing it twice.
+
+**Why stand-ins come before OVD (batch 4 before 5).** An OVD record is only interesting if something
+produced it. The stand-in document source is what makes the OVD path testable end to end rather than
+through hand-made fixtures.
+
+## Definition of Done (Sprint 1.2)
+
+- [ ] All batch 1–12 stories complete
+- [x] Every legal transition succeeds and every illegal one is rejected, for **at least two**
+      aggregates, both suites generated from the transition tables — this closes the item Sprint 1.1
+      carried. Four aggregates, 423 state/trigger pairs, all from the registry
+- [ ] A hard-gate `FAIL` yields `REJECTED` whatever the score says (property test), and the scoring
+      engine is never invoked
+- [ ] `UNKNOWN` evidence and exhausted attempts produce `INSUFFICIENT_EVIDENCE`, never a pass or a zero
+- [ ] A retry is a new check row; a `COMPLETED` check produces exactly one evidence record;
+      `ERRORED`/`TIMED_OUT` produce none
+- [x] An evidence record missing provenance is rejected at insert
+- [ ] A worker crash yields `TIMED_OUT` via lease expiry and a new attempt; a late result for a
+      terminal check is discarded and audited
+- [ ] `score-stub-v0` is deterministic across 1000 runs and process restarts; `0 ≤ score ≤ 1000`
+- [ ] No plaintext PII column exists, asserted by schema introspection
+- [ ] `lookup_index` is not comparable across institutions
+- [ ] Stand-ins are compiled only under the `dev` build tag and refuse to start unless `ENV=dev`
+- [ ] Purging raw material destroys the key, after which decryption fails
+- [ ] End-to-end test: session → stand-in evidence → gates → stub score → policy → decision → active
+      encrypted block; identical inputs give identical decisions; the audit chain verifies
+- [ ] `golangci-lint` 0 issues; PII lint clean; CI green
+- [ ] Gate 1A checklist ([16 §44.1](16-phase-boundaries-and-roadmap.md#441-gate-checklists)) green
+- [ ] `docs/phase-status.md` updated
+
+## Out of Scope for Sprint 1.2
+
+Everything in Phase 1B: issuer signing agents, the trust registry, credential issuance, the verifier
+module, the holder channel, transfer, delivery, reliance links and the real liveness adapter. The
+liveness *contract* is exercised through a stand-in; the engine integration is a Phase 1B epic and
+needs the product owner's current engine path before it starts.
+
+Scoring **maths** stays deferred by design. `score-stub-v0` exists to prove the contract, the
+determinism and the plumbing — not to be a risk model.
+
+## Risks Carried Into This Sprint
+
+| Risk | Mitigation |
+|---|---|
+| R-01 scope overrun | This is the largest sprint in Phase 1A. Batch boundaries are review points, and anything Phase 1B-shaped is refused rather than "just stubbed" |
+| R-09 crypto defects | The library is done and tested; this sprint only consumes it. Any new primitive is a signal the design was wrong |
+| R-11 kernel concurrency defects | The orchestrator is the first real multi-aggregate writer; the lock order from Sprint 1.1 is the thing being tested |
+| R-14 stand-in leakage into a real deployment | Build tag plus `ENV` check plus `provider_class=STAND_IN` on every record plus a hard gate outside dev — four independent controls, because one would eventually be bypassed |
+
+## Sprint Review
+
+*(to be filled after the sprint runs)*
+
+## Retrospective
+
+*(to be filled after the sprint runs)*
