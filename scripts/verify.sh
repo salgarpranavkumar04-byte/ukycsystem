@@ -34,6 +34,14 @@ go vet ./...
 step "golangci-lint"
 golangci-lint run
 
+# Stand-in providers compile only under the dev build tag. Without these two
+# passes their code would never be vetted, linted or tested.
+step "go vet (dev build tag)"
+go vet -tags dev ./...
+
+step "golangci-lint (dev build tag)"
+golangci-lint run --build-tags dev
+
 step "migrations are current"
 go run ./cmd/migrate up
 
@@ -46,6 +54,9 @@ if ! go test -race -count=1 ./... >"$out" 2>&1; then
 fi
 grep -cE '^ok' "$out" | xargs printf '%s packages passed\n'
 rm -f "$out"
+
+step "tests under the dev build tag (stand-in providers)"
+go test -race -count=1 -tags dev ./internal/providers/...
 
 step "PII lint"
 cd "$root"

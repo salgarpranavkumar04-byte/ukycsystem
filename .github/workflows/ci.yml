@@ -89,6 +89,15 @@ jobs:
           version: latest
           working-directory: services/api-gateway
 
+      # A second pass with the dev build tag, so stand-in provider code is
+      # linted too; the pass above cannot see it.
+      - name: golangci-lint (dev build tag)
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: latest
+          working-directory: services/api-gateway
+          args: --build-tags dev
+
       - name: Bootstrap database roles
         env:
           PGPASSWORD: ukyc_dev
@@ -101,6 +110,16 @@ jobs:
       - name: Run tests
         working-directory: services/api-gateway
         run: go test -race -count=1 ./...
+
+      # Stand-in providers compile only under the dev build tag, so the standard
+      # run above cannot see them. Without this step their tests never run in CI.
+      - name: Vet and test under the dev build tag
+        working-directory: services/api-gateway
+        env:
+          ENV: dev
+        run: |
+          go vet -tags dev ./...
+          go test -race -count=1 -tags dev ./internal/providers/...
 
       - name: Docker build sanity check
         run: docker build -f services/api-gateway/Dockerfile -t ukyc-api-gateway:ci .

@@ -491,7 +491,7 @@ func TestEveryDeclaredContextIsReachableAndKnown(t *testing.T) {
 	declared := []Context{
 		CtxCredential, CtxStatusList, CtxKeyRegistrationPoP, CtxInstitutionCosign,
 		CtxRegistryEntry, CtxRegistryCheckpoint, CtxAuditCheckpoint, CtxIssuanceReceipt,
-		CtxPresentationReceipt, CtxRootCertification, CtxSourceDocument,
+		CtxPresentationReceipt, CtxRootCertification, CtxSourceDocument, CtxProviderResponse,
 	}
 	known := map[Context]bool{}
 	for _, c := range Contexts() {

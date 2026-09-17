@@ -1,0 +1,58 @@
+package lintcheck_test
+
+import (
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// moduleRoot is where go list resolves ./... paths from. Test binaries run in
+// their own package directory.
+func moduleRoot(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatalf("resolve module root: %v", err)
+	}
+	return root
+}
+
+// The first of the four controls that keep stand-in providers out of a real
+// deployment: without the dev build tag, the package compiles to nothing.
+func TestAStandardBuildContainsNoStandInCode(t *testing.T) {
+	cmd := exec.Command("go", "list", "-f", "{{len .GoFiles}}", "./internal/providers/standin/")
+	cmd.Dir = moduleRoot(t)
+	out, err := cmd.CombinedOutput()
+	// go list reports an error when build constraints exclude every file,
+	// which is exactly the outcome wanted.
+	if err == nil && strings.TrimSpace(string(out)) != "0" {
+		t.Fatalf("a build without the dev tag includes %s stand-in files", strings.TrimSpace(string(out)))
+	}
+	if err != nil && !strings.Contains(string(out), "build constraints exclude all Go files") {
+		t.Fatalf("unexpected go list failure: %v\n%s", err, out)
+	}
+}
+
+func TestTheServiceBinaryDoesNotImportStandIns(t *testing.T) {
+	// Even with the dev tag set, the gateway binary must not link stand-ins
+	// in by import. A development wiring that needs them does so explicitly,
+	// in a dev-only entry point, not through the service's own dependency graph.
+	for _, tags := range []string{"", "dev"} {
+		args := []string{"list", "-deps"}
+		if tags != "" {
+			args = append(args, "-tags", tags)
+		}
+		args = append(args, "./cmd/api-gateway")
+
+		cmd := exec.Command("go", args...)
+		cmd.Dir = moduleRoot(t)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("go list -deps (tags=%q): %v\n%s", tags, err, out)
+		}
+		if strings.Contains(string(out), "internal/providers/standin") {
+			t.Fatalf("cmd/api-gateway depends on the stand-in package with tags=%q", tags)
+		}
+	}
+}

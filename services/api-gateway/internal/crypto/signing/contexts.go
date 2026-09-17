@@ -22,6 +22,11 @@ const (
 	CtxPresentationReceipt Context = "ukyc/presentation-receipt/v1"
 	CtxRootCertification   Context = "ukyc/root-certification/v1"
 	CtxSourceDocument      Context = "ukyc/source-document/v1"
+	// CtxProviderResponse signs a verification provider's response, so the core
+	// can tell a genuine answer from one altered in transit or forged. Phase 1
+	// uses it for stand-in providers; a real provider integration signs with a
+	// key registered under the same purpose.
+	CtxProviderResponse Context = "ukyc/provider-response/v1"
 )
 
 // Purpose is what a key is for (§20.2). A key has exactly one, and may sign
@@ -37,6 +42,7 @@ const (
 	PurposePresentationBinding Purpose = "presentation_binding"
 	PurposeTrustRoot           Purpose = "trust_root"
 	PurposeDocumentIssuer      Purpose = "document_issuer"
+	PurposeProviderResponse    Purpose = "provider_response"
 	// PurposeKeyRegistration is the new key proving possession of itself. It is
 	// not stored as a key's purpose; a key uses it once, before it has one.
 	PurposeKeyRegistration Purpose = "key_registration"
@@ -57,6 +63,7 @@ var purposeContexts = map[Purpose][]Context{
 	PurposePresentationBinding: {CtxPresentationReceipt},
 	PurposeTrustRoot:           {CtxRootCertification},
 	PurposeDocumentIssuer:      {CtxSourceDocument},
+	PurposeProviderResponse:    {CtxProviderResponse},
 	PurposeKeyRegistration:     {CtxKeyRegistrationPoP},
 }
 

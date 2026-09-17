@@ -40,7 +40,7 @@ PII lint.
 | 1 | P1.3 / S1 | Session, Check and Evidence state machines (§30.4–30.6) with generated constraints; schema for sessions, checks, evidence and evidence status events ✅ |
 | 2 | P1.3 / S4, S6 | Check attempts and supersession; immutable evidence with mandatory provenance; exhaustion evidence at the attempt cap ✅ |
 | 3 | P1.3 / S5 | Provider calls off the transaction path: outbox-driven check workers, leases, timeouts, late-result discard ✅ |
-| 4 | P1.3 / S10, S11 | Stand-in providers behind the `dev` build tag, signed responses, nonce echo, PASS/FAIL/UNKNOWN fixtures |
+| 4 | P1.3 / S10, S11 | Stand-in providers behind the `dev` build tag, signed responses, nonce echo, PASS/FAIL/UNKNOWN fixtures ✅ |
 | 5 | P1.3 / S7, S8, S9 | OVD Record and Raw Document Material as distinct aggregates; streamed encryption; purge by key destruction; `SourceDocumentVerifier` |
 | 6 | P1.4 / S1 | Hard-gate catalogue, evaluated outside scoring |
 | 7 | P1.4 / S2, S3, S4 | `ScoringEngine` contract and `score-stub-v0`: pure, deterministic, versioned, keyed input hash |
@@ -101,6 +101,32 @@ stream test asserting a one-byte random plaintext does not appear in ~41 bytes o
 it does about 15% of the time by chance (now applied only from 16 bytes; the other containment
 assertions were checked and are below one in a million).
 
+**Practical note on Batch 4.**
+
+- **Signals, not decisions.** Liveness and match stand-ins report a score in parts per million and a
+  capture quality; the core's `ThresholdsV0` decides PASS, FAIL or UNKNOWN. Quality is checked first,
+  so a badly lit capture of a real person is UNKNOWN(LOW_QUALITY) rather than a failed liveness check.
+  The v0 values are explicitly **unvalidated** — chosen to land the fixtures in each class, not
+  derived from any error rate — and the version string says so.
+- **Two halves per stand-in.** A responder signs its answer under the new
+  `ukyc/provider-response/v1` context; the adapter verifies the signature and the nonce echo before
+  interpreting anything. A response failing verification is UNKNOWN(RESPONSE_SIGNATURE_INVALID), and a
+  validly signed response to a different request is UNKNOWN(RESPONSE_INVALID) — a signature proves who
+  sent it, not that it answers this question.
+- **The fixture catalogue was extended.** The backlog requires every contract to produce PASS, FAIL and
+  UNKNOWN; the design's ten fixtures had no UNKNOWN for biometric auth, match or screening and no FAIL
+  for biometric auth. Fixtures 011–014 fill exactly those four gaps, and a test that removed them
+  names all four.
+- **The fourth control lands in batch 6.** Build tag, `ENV=dev` refusal and `provider_class=STAND_IN`
+  are in place and tested; the hard gate rejecting STAND_IN evidence outside dev belongs with the gate
+  catalogue.
+- **Tagged code has to be run deliberately.** `go test ./...` cannot see anything behind the `dev`
+  tag, so `verify.sh` and CI now vet, lint and test a second time with it. Without that step every
+  stand-in test would have been silently skipped forever.
+
+Check types use evidence-type names (`LIVENESS`, not `INITIAL_LIVENESS`) because each check produces
+exactly one evidence type; a mapping table would add a name and no behaviour.
+
 **Why orchestration comes late (batch 11).** The session FSM lands in batch 1 because everything else
 hangs off its states, but *driving* it needs checks, evidence, gates, scoring and policy to exist.
 Writing the orchestrator first would mean writing it twice.
@@ -126,7 +152,7 @@ through hand-made fixtures.
 - [ ] `score-stub-v0` is deterministic across 1000 runs and process restarts; `0 ≤ score ≤ 1000`
 - [ ] No plaintext PII column exists, asserted by schema introspection
 - [ ] `lookup_index` is not comparable across institutions
-- [ ] Stand-ins are compiled only under the `dev` build tag and refuse to start unless `ENV=dev`
+- [x] Stand-ins are compiled only under the `dev` build tag and refuse to start unless `ENV=dev`
 - [ ] Purging raw material destroys the key, after which decryption fails
 - [ ] End-to-end test: session → stand-in evidence → gates → stub score → policy → decision → active
       encrypted block; identical inputs give identical decisions; the audit chain verifies
