@@ -265,6 +265,21 @@ const (
 
 var identifier = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 
+// Expr is a SQL expression written into a transition's UPDATE instead of a
+// bound value. It exists for one reason: time comes from PostgreSQL, not from
+// the application (§30.0 rule 6), and a column such as purged_at must be set in
+// the same statement as the state it accompanies, because a CHECK constraint
+// ties the two together.
+//
+// Only a no-argument function call is accepted — now(), clock_timestamp() —
+// so an Expr can never carry data, and never an injection.
+type Expr string
+
+// Now is the database's transaction time.
+const Now Expr = "now()"
+
+var exprPattern = regexp.MustCompile(`^[a-z_]+\(\)$`)
+
 // Apply drives an existing aggregate through one transition.
 //
 // It manages its own transaction: the command-idempotency race is resolved by
@@ -412,6 +427,11 @@ func applyTx[S ~string](ctx context.Context, a *Applier, tx pgx.Tx, c Change[S],
 	}
 	args := []any{string(tr.To)}
 	for _, col := range sortedKeys(c.Columns) {
+		if expr, ok := c.Columns[col].(Expr); ok {
+			// Validated in Change.validate: a no-argument function call only.
+			set = append(set, fmt.Sprintf("%s = %s", col, string(expr)))
+			continue
+		}
 		args = append(args, c.Columns[col])
 		set = append(set, fmt.Sprintf("%s = $%d", col, len(args)))
 	}
@@ -842,9 +862,12 @@ func (c Change[S]) validate() error {
 	if err := validateIdentifiers(c.Table, c.IDColumn, c.StateColumn); err != nil {
 		return err
 	}
-	for col := range c.Columns {
+	for col, v := range c.Columns {
 		if !identifier.MatchString(col) {
 			return fmt.Errorf("applier: %q is not a valid column name", col)
+		}
+		if expr, ok := v.(Expr); ok && !exprPattern.MatchString(string(expr)) {
+			return fmt.Errorf("applier: %q is not an allowed column expression", expr)
 		}
 	}
 	return c.Command.validate(c.ID, c.TenantID)

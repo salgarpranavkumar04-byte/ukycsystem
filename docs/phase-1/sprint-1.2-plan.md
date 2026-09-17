@@ -41,7 +41,7 @@ PII lint.
 | 2 | P1.3 / S4, S6 | Check attempts and supersession; immutable evidence with mandatory provenance; exhaustion evidence at the attempt cap ✅ |
 | 3 | P1.3 / S5 | Provider calls off the transaction path: outbox-driven check workers, leases, timeouts, late-result discard ✅ |
 | 4 | P1.3 / S10, S11 | Stand-in providers behind the `dev` build tag, signed responses, nonce echo, PASS/FAIL/UNKNOWN fixtures ✅ |
-| 5 | P1.3 / S7, S8, S9 | OVD Record and Raw Document Material as distinct aggregates; streamed encryption; purge by key destruction; `SourceDocumentVerifier` |
+| 5 | P1.3 / S7, S8, S9 | OVD Record and Raw Document Material as distinct aggregates; streamed encryption; purge by key destruction; `SourceDocumentVerifier` ✅ |
 | 6 | P1.4 / S1 | Hard-gate catalogue, evaluated outside scoring |
 | 7 | P1.4 / S2, S3, S4 | `ScoringEngine` contract and `score-stub-v0`: pure, deterministic, versioned, keyed input hash |
 | 8 | P1.4 / S5, S6 | Policy engine from versioned configuration; manual review bounded and supersession rather than mutation |
@@ -127,6 +127,29 @@ assertions were checked and are below one in a million).
 Check types use evidence-type names (`LIVENESS`, not `INITIAL_LIVENESS`) because each check produces
 exactly one evidence type; a mapping table would add a name and no behaviour.
 
+**Practical note on Batch 5.**
+
+- **The carried custody item is closed.** `custody.UnwrapAudit` writes every unwrap attempt, allowed
+  or denied, to the tenant's hash chain as `DEK_UNWRAPPED`. The purpose of use goes into
+  `reason_codes` as `USE_<PURPOSE>` so it is queryable, not only covered by the payload digest.
+  Unwrap authorizations now carry a tenant id, because a chain is per tenant.
+- **Purge order is blob first, key second.** A crash between the two then leaves an unrecoverable key
+  for bytes that no longer exist, which is harmless; the reverse would leave unreadable bytes whose
+  safety depends on the key being gone everywhere. A failed blob delete stops the purge before the key
+  is touched, and was verified load-bearing by letting the purge carry on past it.
+- **Document checks run through the worker like any other check.** Signature, integrity and expiry
+  are core rules, not external services, but routing them through the same worker gives them the same
+  leases, retries and exhaustion semantics. Their evidence inherits the document source's provider
+  class, so an expiry check on a stand-in document is still stand-in evidence.
+- **`ParseClaims` was silently normalising.** It canonicalised the bytes and read the canonical form,
+  so a non-canonical document was accepted. It now byte-compares and refuses, so the claims read are
+  exactly the bytes a signature check covers.
+- **`applier.Expr`** lets a transition write `now()` in the same `UPDATE` as its state. Needed because
+  a CHECK constraint ties `purged_at` to `PURGED`, and time must come from PostgreSQL. Only a
+  no-argument function call is accepted, so an expression can never carry data.
+- **The trust list is read-only to the runtime role.** Deciding which document issuers are trusted is
+  governance; tests seed it through the migrator role.
+
 **Why orchestration comes late (batch 11).** The session FSM lands in batch 1 because everything else
 hangs off its states, but *driving* it needs checks, evidence, gates, scoring and policy to exist.
 Writing the orchestrator first would mean writing it twice.
@@ -153,7 +176,7 @@ through hand-made fixtures.
 - [ ] No plaintext PII column exists, asserted by schema introspection
 - [ ] `lookup_index` is not comparable across institutions
 - [x] Stand-ins are compiled only under the `dev` build tag and refuse to start unless `ENV=dev`
-- [ ] Purging raw material destroys the key, after which decryption fails
+- [x] Purging raw material destroys the key, after which decryption fails
 - [ ] End-to-end test: session → stand-in evidence → gates → stub score → policy → decision → active
       encrypted block; identical inputs give identical decisions; the audit chain verifies
 - [ ] `golangci-lint` 0 issues; PII lint clean; CI green

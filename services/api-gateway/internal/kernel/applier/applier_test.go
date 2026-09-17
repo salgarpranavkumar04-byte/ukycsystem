@@ -1130,3 +1130,43 @@ func TestACommandOvertakenByItsOwnReplayReturnsTheOriginalOutcome(t *testing.T) 
 		t.Fatalf("version is %d, want 2: the command was applied more than once", v)
 	}
 }
+
+func TestAColumnExpressionIsWrittenByTheDatabase(t *testing.T) {
+	f := newFixture(t)
+	f.create(t)
+	f.advance(t, institution.TriggerSubmitProof)
+
+	c := f.change(institution.TriggerApprove)
+	c.Columns = map[string]any{"activated_at": applier.Now}
+	if _, err := applier.Apply(context.Background(), f.app, c); err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+
+	var sameAsTx bool
+	if err := f.pool.QueryRow(context.Background(), `
+		SELECT activated_at = updated_at FROM institutions WHERE institution_id = $1`, f.instID).Scan(&sameAsTx); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if !sameAsTx {
+		t.Fatal("activated_at was not the database's transaction time")
+	}
+}
+
+func TestOnlyANoArgumentFunctionIsAcceptedAsAnExpression(t *testing.T) {
+	f := newFixture(t)
+	f.create(t)
+
+	for _, expr := range []applier.Expr{
+		"now() - interval '1 day'",
+		"'2020-01-01'",
+		"now(); DROP TABLE tenants; --",
+		"(SELECT key_hash FROM api_principals LIMIT 1)",
+		"NOW()",
+	} {
+		c := f.change(institution.TriggerSubmitProof)
+		c.Columns = map[string]any{"activated_at": expr}
+		if _, err := applier.Apply(context.Background(), f.app, c); err == nil {
+			t.Errorf("expression %q was accepted", expr)
+		}
+	}
+}

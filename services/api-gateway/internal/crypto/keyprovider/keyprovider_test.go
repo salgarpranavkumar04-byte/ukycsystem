@@ -67,6 +67,7 @@ func newProvider(t *testing.T, opts ...keyprovider.Option) (*keyprovider.LocalKe
 
 func authz(use keyprovider.PurposeOfUse, kind keyprovider.PrincipalKind) keyprovider.DecryptAuthorization {
 	return keyprovider.DecryptAuthorization{
+		TenantID:      "tnt_01",
 		Principal:     "prin_01",
 		PrincipalKind: kind,
 		InstitutionID: institution,

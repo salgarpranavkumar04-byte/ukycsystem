@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"ukyc/services/api-gateway/internal/crypto/signing"
+	"ukyc/services/api-gateway/internal/domain/ovd"
 )
 
 // DocumentIssuerKeyID is the stand-in document issuer's key, registered in the
@@ -17,20 +18,6 @@ import (
 // keys, so a key trusted to sign a driving licence is never trusted to sign a
 // credential (§12.5).
 const DocumentIssuerKeyID = "standin-document-issuer-1"
-
-// SourceDocument is what a DigiLocker-like source returns: an issuer-signed
-// document and the signature over it.
-type SourceDocument struct {
-	DocumentType string
-	// SignedBytes and Signature are exactly what the issuer produced. The core
-	// verifies them against the DOCUMENT_ISSUER list before trusting a field.
-	SignedBytes []byte
-	Signature   []byte
-	KeyID       string
-	// PhotoDigest identifies the portrait for the identity-match check. The
-	// image itself never travels in this struct.
-	PhotoDigest []byte
-}
 
 // DocumentPayload is the signed content of a stand-in document.
 //
@@ -79,22 +66,22 @@ var ErrNoDocument = errors.New("standin: no source document for this fixture")
 //
 // consentCode stands in for the consent the holder gives the source; the
 // stand-in requires it to be present and otherwise ignores it.
-func (s *DocumentSource) Fetch(ctx context.Context, consentCode, subjectRef, documentType string) (SourceDocument, error) {
+func (s *DocumentSource) Fetch(ctx context.Context, consentCode, subjectRef, documentType string) (ovd.SourceDocument, error) {
 	if consentCode == "" {
-		return SourceDocument{}, errors.New("standin: a document fetch needs the holder's consent code")
+		return ovd.SourceDocument{}, errors.New("standin: a document fetch needs the holder's consent code")
 	}
 	fixture, ok := Lookup(subjectRef)
 	if !ok {
-		return SourceDocument{}, fmt.Errorf("standin: %s is not a fixture subject", subjectRef)
+		return ovd.SourceDocument{}, fmt.Errorf("standin: %s is not a fixture subject", subjectRef)
 	}
 
 	switch fixture.Document {
 	case DocumentNone, DocumentUploaded:
 		// Customer-uploaded documents do not come from a source at all.
-		return SourceDocument{}, ErrNoDocument
+		return ovd.SourceDocument{}, ErrNoDocument
 	case DocumentTimeout:
 		// A source that never answers. The caller's deadline is what ends it.
-		return SourceDocument{}, waitOrDone(ctx)
+		return ovd.SourceDocument{}, waitOrDone(ctx)
 	}
 
 	today := s.now().UTC()
@@ -118,10 +105,10 @@ func (s *DocumentSource) Fetch(ctx context.Context, consentCode, subjectRef, doc
 	sig, err := signing.Sign(s.issuer, signing.CtxSourceDocument,
 		signing.Header{Typ: "SourceDocument"}, payload)
 	if err != nil {
-		return SourceDocument{}, fmt.Errorf("standin: sign document: %w", err)
+		return ovd.SourceDocument{}, fmt.Errorf("standin: sign document: %w", err)
 	}
 
-	doc := SourceDocument{
+	doc := ovd.SourceDocument{
 		DocumentType: documentType,
 		SignedBytes:  sig.SignedBytes,
 		Signature:    sig.Bytes,

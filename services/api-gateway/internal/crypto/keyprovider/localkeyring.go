@@ -145,6 +145,7 @@ func (p *LocalKeyringProvider) WrapDEK(ctx context.Context, owner string, purpos
 // the attempt whichever way it goes.
 func (p *LocalKeyringProvider) UnwrapDEK(ctx context.Context, w WrappedDEK, authz DecryptAuthorization) ([]byte, error) {
 	record := UnwrapRecord{
+		TenantID:           authz.TenantID,
 		DEKID:              w.DEKID,
 		OwnerInstitutionID: w.OwnerInstitutionID,
 		KEKPurpose:         w.Purpose,

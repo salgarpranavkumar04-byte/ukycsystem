@@ -78,6 +78,9 @@ func (w WrappedDEK) wrapAAD() envelope.WrapAAD {
 
 // DecryptAuthorization is why an unwrap is being asked for (§22.6).
 type DecryptAuthorization struct {
+	// TenantID is the tenant whose audit chain records the unwrap. Chains are
+	// per tenant, so an unwrap that cannot name one cannot be accounted for.
+	TenantID string
 	// Principal is the tenant principal or platform service identity asking.
 	Principal string
 	// PrincipalKind is which of those it is; the purpose table gates on it.
@@ -126,6 +129,7 @@ type KeyProvider interface {
 // that could contain the decrypted value would defeat the encryption it exists
 // to account for.
 type UnwrapRecord struct {
+	TenantID           string
 	DEKID              string
 	OwnerInstitutionID string
 	KEKPurpose         KEKPurpose
@@ -169,6 +173,7 @@ type Limiter interface {
 // validate checks an authorization is complete enough to be recorded.
 func (a DecryptAuthorization) validate() error {
 	for name, v := range map[string]string{
+		"tenant id":      a.TenantID,
 		"principal":      a.Principal,
 		"institution id": a.InstitutionID,
 		"object type":    a.ObjectType,
