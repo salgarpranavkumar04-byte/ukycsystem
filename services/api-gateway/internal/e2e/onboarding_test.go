@@ -418,6 +418,12 @@ func TestTheFixtureCatalogueEndToEnd(t *testing.T) {
 		})
 	}
 
+	// T-FR-04: low quality is retried up to the cap before it is rejected.
+	low := e.onboard(t, "fx-lowquality-007")
+	if n := e.count(t, `SELECT count(*) FROM verification_checks WHERE session_id = $1 AND check_type = 'LIVENESS'`, low.created.SessionID); n != 3 {
+		t.Fatalf("%d liveness attempts for a low-quality capture, want the cap of 3", n)
+	}
+
 	// T-FR-03: a failed liveness never reaches identity match.
 	spoof := e.onboard(t, "fx-spoof-005")
 	if n := e.count(t, `SELECT count(*) FROM verification_checks WHERE session_id = $1 AND check_type = 'IDENTITY_MATCH'`, spoof.created.SessionID); n != 0 {

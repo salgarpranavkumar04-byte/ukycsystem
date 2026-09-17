@@ -241,10 +241,43 @@ func (c *Checks) complete(ctx context.Context, ref CheckRef, finding Finding, co
 				return err
 			}
 		}
+
+		// An UNKNOWN that another attempt might resolve — a capture too poor to
+		// read — is tried again while attempts remain (T-FR-04). The UNKNOWN
+		// stands as evidence until the next attempt's finding supersedes it,
+		// and at the cap it is the final word.
+		if retryable(finding) && chk.attemptNo < chk.attemptCap {
+			if _, err := applier.CreateIn(ctx, u, c.checkCreation(checkCreation{
+				checkID: uuid.Must(uuid.NewV7()), tenantID: ref.TenantID, instID: chk.institutionID,
+				sessionID: chk.sessionID, checkType: chk.checkType, subjectRef: chk.subjectRef,
+				providerID: chk.providerID, attemptNo: chk.attemptNo + 1, attemptCap: chk.attemptCap,
+				supersedes: &checkID, commandID: commandID + ":retry",
+			})); err != nil {
+				return err
+			}
+		}
 		recorded = evidenceID
 		return nil
 	})
 	return recorded, err
+}
+
+// retryableUnknown are the UNKNOWN reasons a further attempt can change. A low
+// quality capture may be read on a second try; a score between thresholds or
+// an unavailable list will say the same again, and retrying it would only
+// spend attempts.
+var retryableUnknown = map[string]bool{ReasonLowQuality: true}
+
+func retryable(f Finding) bool {
+	if f.Result != ResultUnknown {
+		return false
+	}
+	for _, r := range f.ReasonCodes {
+		if retryableUnknown[r] {
+			return true
+		}
+	}
+	return false
 }
 
 // Failure describes an attempt that produced no finding.

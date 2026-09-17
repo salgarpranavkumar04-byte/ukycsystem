@@ -469,3 +469,28 @@ func TestExhaustedAttemptsAreInsufficientEvidence(t *testing.T) {
 		t.Fatalf("an exhausted liveness produced score %d; there is no default score", *score.Result.Score)
 	}
 }
+
+// T-FR-01: a document check whose provider is down for every attempt ends in
+// exhaustion, and the session goes to review, never to a pass.
+func TestAnUnavailableDocumentProviderEndsInReview(t *testing.T) {
+	e := newEnv(t)
+	p := newPerson()
+	e.script.unavailable(verification.EvidenceDocumentSourceSignature)
+	c := e.create(t, "INITIAL", nil)
+	e.receive(t, c.SessionID, p)
+	if step := e.drive(t, c.SessionID); step.Waiting != onboarding.WaitingForCapture {
+		t.Fatalf("with the signature provider down the document stage ended waiting for %q", step.Waiting)
+	}
+	e.submit(t, c.SessionID, p.capture())
+	if step := e.drive(t, c.SessionID); step.To != verification.StateManualReview {
+		t.Fatalf("the session ended %s", step.To)
+	}
+	decision, err := policy.Current(context.Background(), e.pool, e.tenantID, c.SessionID)
+	must(t, err)
+	if !slices.Contains(decision.Decision.ReasonCodes, verification.ReasonProviderUnavailable) {
+		t.Fatalf("review reasons %v", decision.Decision.ReasonCodes)
+	}
+	if n := e.count(t, `SELECT count(*) FROM evidence WHERE session_id = $1 AND evidence_type = 'DOCUMENT_SOURCE_SIGNATURE' AND check_id IS NULL`, c.SessionID); n != 1 {
+		t.Fatalf("%d exhaustion records, want 1", n)
+	}
+}
