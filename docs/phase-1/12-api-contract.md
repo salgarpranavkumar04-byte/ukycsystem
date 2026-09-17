@@ -74,11 +74,9 @@ create arbitrary check types or skip gates.
   - `manual-review-resolutions` also accepts `RECHECK` with a `check_id`. That is how a reviewer asks for
     the new evidence a `RESCORE` requires: the next attempt at an existing check, within its cap.
   - `GET /ovds/{ovd_id}` uses the session-read action, and `claims:read` stays reviewer-only.
-- **Not built in 1A.**
-  - `ovd-uploads` and `osv-review`: the customer-upload and institution-OSV path has no verification route
-    yet.
-  - `capture-challenges`: Phase 1B, as above.
-  - These are recorded in the Gate 1A record as a scope question.
+- **Not in Phase 1A, by product-owner decision (2026-09-17).**
+  - `ovd-uploads` and `osv-review` move to Phase 4, the mock ecosystem.
+  - `capture-challenges` stay in Phase 1B, with single-use tokens.
 - **Request bodies are not schema-validated at the edge.** The domain refuses bad values with a specific
   reason (for example `LIFECYCLE_REASON_REQUIRED`), but unknown JSON fields are ignored rather than
   refused. An OpenAPI request validator at the edge is an open hardening item.

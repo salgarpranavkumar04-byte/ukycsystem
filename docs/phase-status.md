@@ -157,8 +157,8 @@ retrospective are in `docs/phase-1/sprint-1.2-plan.md`.
 - [ ] **Gate 1A** — NOT PASSED. Open: audit checkpoints (§30.20); tenant-facing Phase 1A API and
       BOLA suite; T-FR-04 retries; secret scan and captured-log scan; merge to `main` with CI green on
       GitHub; product-owner acceptance. Plan: `docs/phase-1/sprint-1.3-plan.md`.
-- Decision requested from the product owner: move orchestrated holder biometric enrollment to Gate 1B
-  (with P1.12). Before P1.12, ask for the current liveness engine path.
+- Decided: orchestrated holder biometric enrollment is Gate 1B (with P1.12). Before P1.12, ask for the
+  current liveness engine path.
 
 ## Decisions Log
 
@@ -187,6 +187,11 @@ retrospective are in `docs/phase-1/sprint-1.2-plan.md`.
 - **Phase 1 liveness integration (proposed):** Liveness Provider Contract v1 + engine change list; the core
   uses a labelled stand-in and an HTTP adapter whose results are always `UNVALIDATED_MODEL`. (Source: ADR-024)
 - **Phase 1 package format:** multi-file markdown under `docs/phase-1/`, one file per ADR.
+- **Phase 1A scope decisions (2026-09-17, product owner).**
+  - Orchestrated holder biometric enrollment moves to Gate 1B with P1.12.
+  - `ovd-uploads` and the institution OSV review path move to Phase 4, the mock ecosystem.
+  - `capture-challenges` stay in Phase 1B.
+  - The Sprint 1.3 branch is not pushed until the product owner asks.
 
 ## Workflow
 

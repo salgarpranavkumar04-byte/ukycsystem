@@ -19,7 +19,7 @@ evidence is a test or artefact that exists in the repository and passes. Open wo
 | 4 | Audit chain verifies; checkpoints issued; no PII in events, audit or logs (PII lint + log scan) | **Partial** | Chain verification in every domain suite and E2E. `scripts/lint-pii.py` in CI. E2E scans domain events and worker logs for fixture identifiers (the log scan fails if the worker's raw provider error is logged again) | Audit checkpoints are built and tested (Sprint 1.3 batch 1) but **not yet scheduled** by the running service (batch 5). No scan of the service's captured logs in CI |
 | 5 | AES envelope for all P2/P3 data; no plaintext PII columns; no key material in DB or repo | **Partial** | Envelopes: OVD claims (C2), raw documents (STREAM), block claims (C3), biometric templates (C4). `TestNoColumnHoldsPlaintextPersonalData` flags any unreviewed PII-shaped column (a planted `identity_blocks.legal_name` failed it). DEKs are stored wrapped; KEKs live only in keyring files under `SECRETS_PATH` | **No automated secret scan** of the repository |
 | 6 | Idempotency, concurrency and failure-path tests (T-FR-01…05, 11, 12) green | **Met** | T-FR-01: `TestAnUnavailableDocumentProviderEndsInReview` (document provider exhausted, then MANUAL_REVIEW) and `TestExhaustedAttemptsAreInsufficientEvidence`. T-FR-02, 03, 04, 05 in `internal/e2e` (T-FR-04: three liveness attempts, then REJECTED `LOW_QUALITY`; retry rules in `TestALowQualityFindingIsRetriedWithinTheCap`). T-FR-11, 12 in `verification/worker_test.go`. Idempotency and concurrency: replay tests in every store, API retries answered from the record, `TestConcurrentAdvancesSettleOnOneOutcome`, kernel soak tests | A document *source* that does not answer a pull returns 503 and records nothing; the session waits for a document until its TTL |
-| 7 | Security review: authz matrix tests, BOLA suite, forbidden-endpoint check | **Met** | Authz matrix: `internal/authz` tests. BOLA (T-AZ-02): `TestEveryObjectRouteHidesAnotherTenantsResources`, generated from the route table; each object route answers another tenant exactly as it answers a missing resource and changes nothing, and removing a tenant filter fails it. Forbidden endpoints (T-API-02) over `ukyc.yaml`. Every route classified in one protection table, applied before parameter parsing | Scope question for the product owner: `ovd-uploads`, `osv-review` and `capture-challenges` are not built. Request bodies are not schema-validated at the edge; the domain refuses bad values |
+| 7 | Security review: authz matrix tests, BOLA suite, forbidden-endpoint check | **Met** | Authz matrix: `internal/authz` tests. BOLA (T-AZ-02): `TestEveryObjectRouteHidesAnotherTenantsResources`, generated from the route table; each object route answers another tenant exactly as it answers a missing resource and changes nothing, and removing a tenant filter fails it. Forbidden endpoints (T-API-02) over `ukyc.yaml`. Every route classified in one protection table, applied before parameter parsing | Not in Phase 1A by product-owner decision (2026-09-17): `ovd-uploads` and `osv-review` move to the Phase 4 mock ecosystem; `capture-challenges` stay Phase 1B. Request bodies are not schema-validated at the edge; the domain refuses bad values |
 | 8 | Documentation updated to as-built; known issues recorded | **Met** | Implementation notes in 03, 09, 10 (§30.4, §30.10, §30.15), 11 and 02; sprint plans with a practical note per batch; this record | — |
 | 9 | Explicit acceptance by the product owner | **Open** | — | Requested once items 1 and 4–7 are closed |
 
@@ -47,12 +47,12 @@ against the trust list, and integrity and expiry are checked by the core rules.
 
 ## Known issues and decisions for the product owner
 
-1. **Holder biometric reference enrollment is not orchestrated.**
+1. **Holder biometric reference enrollment is not orchestrated.** *Decided 2026-09-17: moved to Gate 1B
+   with P1.12.*
    - `biometricref.References.Enroll` is built and tested (consent-gated, live-capture only, destroyed
      on withdrawal, database-enforced).
-   - The identity stage does not call it, because extracting a template needs a template-extraction
-     contract, and that belongs to the liveness engine integration (P1.12).
-   - **Proposed:** move orchestrated enrollment to Gate 1B with P1.12.
+   - Orchestrating it needs the template-extraction contract, which belongs to the liveness engine
+     integration.
    - **Needed first:** the current liveness engine path.
 2. **A duplicate found only at block activation.**
    - The duplicate check before the decision is what normally catches a duplicate.

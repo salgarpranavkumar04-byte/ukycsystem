@@ -99,12 +99,14 @@ This sprint adds no new product capability beyond what the gate checklist requir
 - **Mutation checks.** No retry, a retry past the cap (also refused by the attempt-cap constraint), and
   retrying every UNKNOWN were each caught.
 
-## Decisions Needed From the Product Owner
+## Decisions From the Product Owner (2026-09-17)
 
-| Decision | Needed by | Recommendation |
-|---|---|---|
-| Move orchestrated holder biometric enrollment to Gate 1B with P1.12 | Batch 7 | Yes. The template-extraction contract is part of the liveness engine integration |
-| The current liveness engine path | Before P1.12 (Phase 1B) | — |
+| Decision | Answer |
+|---|---|
+| Orchestrated holder biometric enrollment | **Moved to Gate 1B** with P1.12, the liveness contract adapter. The current engine path is still to be asked for before P1.12. |
+| `ovd-uploads`, `osv-review` | **Moved to Phase 4 (mock ecosystem)**, where customer-uploaded documents and the institution OSV review path are built with the mock sources. |
+| `capture-challenges` | **Stay in Phase 1B.** Single-use tokens are 1B in the §29 inventory, and the transfer's single-capture holder verification depends on them. |
+| Pushing the Sprint 1.3 branch | **Not yet.** It is pushed when the product owner asks. |
 
 ## Definition of Done (Sprint 1.3)
 
