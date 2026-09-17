@@ -4,6 +4,8 @@ package standin
 
 import (
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 // Fixture is one subject in the catalogue, with its outcome for each contract.
@@ -157,4 +159,22 @@ func Lookup(subjectRef string) (Fixture, bool) {
 		}
 	}
 	return Fixture{}, false
+}
+
+// CaptureSubject names one capture of a fixture subject.
+func CaptureSubject(token string, capture uuid.UUID) string {
+	return token + ":capture:" + capture.String()
+}
+
+// CaptureFrom reads the capture a subject reference names, if it names one.
+func CaptureFrom(subjectRef string) *uuid.UUID {
+	parts := strings.Split(subjectRef, ":")
+	if len(parts) != 3 || parts[1] != "capture" {
+		return nil
+	}
+	id, err := uuid.Parse(parts[2])
+	if err != nil {
+		return nil
+	}
+	return &id
 }

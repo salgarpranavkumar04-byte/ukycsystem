@@ -72,7 +72,8 @@ type file struct {
 	InstitutionID string `yaml:"institution_id"`
 	Environment   string `yaml:"environment"`
 	Onboarding    struct {
-		Initial contextFile `yaml:"initial"`
+		Initial    contextFile  `yaml:"initial"`
+		CDDRefresh *contextFile `yaml:"cdd_refresh"`
 	} `yaml:"onboarding"`
 }
 
@@ -186,6 +187,14 @@ func Parse(raw []byte, deploymentEnv string) (*Policy, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: onboarding.initial: %v", ErrInvalid, err)
 	}
+	contexts := map[contextKey]*Context{{gates.SessionFull, "INITIAL"}: initial}
+	if f.Onboarding.CDDRefresh != nil {
+		refresh, err := buildContext(gates.SessionFull, "CDD_REFRESH", *f.Onboarding.CDDRefresh)
+		if err != nil {
+			return nil, fmt.Errorf("%w: onboarding.cdd_refresh: %v", ErrInvalid, err)
+		}
+		contexts[contextKey{gates.SessionFull, "CDD_REFRESH"}] = refresh
+	}
 
 	sum := sha256.Sum256(raw)
 	return &Policy{
@@ -193,7 +202,7 @@ func Parse(raw []byte, deploymentEnv string) (*Policy, error) {
 		digest:        fmt.Sprintf("sha256:%x", sum),
 		institutionID: institutionID,
 		environment:   f.Environment,
-		contexts:      map[contextKey]*Context{{gates.SessionFull, "INITIAL"}: initial},
+		contexts:      contexts,
 	}, nil
 }
 

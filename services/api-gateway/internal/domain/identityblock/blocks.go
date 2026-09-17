@@ -119,57 +119,10 @@ func (b *Blocks) Provision(ctx context.Context, req ProvisionRequest) (uuid.UUID
 		return existing, err
 	}
 
-	id := uuid.Must(uuid.NewV7())
-	subject, err := newSubjectReference()
-	if err != nil {
-		return uuid.Nil, err
-	}
-
 	var created uuid.UUID
-	err = b.app.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
-		res, err := applier.CreateIn(ctx, u, applier.Creation[State]{
-			Machine: Machine, Table: "identity_blocks", IDColumn: "block_id",
-			ID: id, TenantID: req.TenantID, InstitutionID: &req.InstitutionID,
-			Command: applier.Command{
-				Trigger: TriggerProvision, Actor: b.service(), CommandID: req.CommandID,
-				Payload: map[string]any{"session_id": req.SessionID.String(), "origin": "DIRECT_ONBOARDING"},
-			},
-			Insert: func(ctx context.Context, tx pgx.Tx, state State) error {
-				var subtype string
-				var institution uuid.UUID
-				err := tx.QueryRow(ctx, `
-					SELECT subtype, institution_id FROM verification_sessions
-					 WHERE session_id = $1 AND tenant_id = $2 FOR UPDATE`, req.SessionID, req.TenantID).Scan(&subtype, &institution)
-				if errors.Is(err, pgx.ErrNoRows) {
-					return fsm.NotFound("session %s does not exist", req.SessionID)
-				}
-				if err != nil {
-					return fmt.Errorf("identityblock: read session: %w", err)
-				}
-				if subtype != "INITIAL" || institution != req.InstitutionID {
-					return fsm.PreconditionFailed(ReasonWrongSession,
-						"a block is provisioned by its own institution's INITIAL onboarding session; this one is %s", subtype)
-				}
-				if _, err := tx.Exec(ctx, `
-					INSERT INTO identity_blocks (block_id, tenant_id, institution_id, subject_reference, origin,
-						created_from_session_id, state)
-					VALUES ($1,$2,$3,$4,'DIRECT_ONBOARDING',$5,$6)`,
-					id, req.TenantID, req.InstitutionID, subject, req.SessionID, string(state)); err != nil {
-					return fmt.Errorf("identityblock: insert block: %w", err)
-				}
-				tag, err := tx.Exec(ctx, `
-					UPDATE verification_sessions SET block_id = $1
-					 WHERE session_id = $2 AND tenant_id = $3 AND block_id IS NULL`, id, req.SessionID, req.TenantID)
-				if err != nil {
-					return fmt.Errorf("identityblock: attach block to session: %w", err)
-				}
-				if tag.RowsAffected() != 1 {
-					return fsm.Conflict("session %s already has a block", req.SessionID)
-				}
-				return nil
-			},
-		})
-		created = res.AggregateID
+	err := b.app.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
+		var err error
+		created, err = b.ProvisionIn(ctx, u, req)
 		return err
 	})
 	if err != nil {
@@ -180,6 +133,62 @@ func (b *Blocks) Provision(ctx context.Context, req ProvisionRequest) (uuid.UUID
 		return uuid.Nil, err
 	}
 	return created, nil
+}
+
+// ProvisionIn creates the session's block inside a caller's unit — the unit
+// that creates the session, so a session never exists without its block.
+func (b *Blocks) ProvisionIn(ctx context.Context, u *applier.Unit, req ProvisionRequest) (uuid.UUID, error) {
+	id := uuid.Must(uuid.NewV7())
+	subject, err := newSubjectReference()
+	if err != nil {
+		return uuid.Nil, err
+	}
+	res, err := applier.CreateIn(ctx, u, applier.Creation[State]{
+		Machine: Machine, Table: "identity_blocks", IDColumn: "block_id",
+		ID: id, TenantID: req.TenantID, InstitutionID: &req.InstitutionID,
+		Command: applier.Command{
+			Trigger: TriggerProvision, Actor: b.service(), CommandID: req.CommandID,
+			Payload: map[string]any{"session_id": req.SessionID.String(), "origin": "DIRECT_ONBOARDING"},
+		},
+		Insert: func(ctx context.Context, tx pgx.Tx, state State) error {
+			var subtype string
+			var institution uuid.UUID
+			err := tx.QueryRow(ctx, `
+				SELECT subtype, institution_id FROM verification_sessions
+				 WHERE session_id = $1 AND tenant_id = $2 FOR UPDATE`, req.SessionID, req.TenantID).Scan(&subtype, &institution)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fsm.NotFound("session %s does not exist", req.SessionID)
+			}
+			if err != nil {
+				return fmt.Errorf("identityblock: read session: %w", err)
+			}
+			if subtype != "INITIAL" || institution != req.InstitutionID {
+				return fsm.PreconditionFailed(ReasonWrongSession,
+					"a block is provisioned by its own institution's INITIAL onboarding session; this one is %s", subtype)
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO identity_blocks (block_id, tenant_id, institution_id, subject_reference, origin,
+					created_from_session_id, state)
+				VALUES ($1,$2,$3,$4,'DIRECT_ONBOARDING',$5,$6)`,
+				id, req.TenantID, req.InstitutionID, subject, req.SessionID, string(state)); err != nil {
+				return fmt.Errorf("identityblock: insert block: %w", err)
+			}
+			tag, err := tx.Exec(ctx, `
+				UPDATE verification_sessions SET block_id = $1
+				 WHERE session_id = $2 AND tenant_id = $3 AND block_id IS NULL`, id, req.SessionID, req.TenantID)
+			if err != nil {
+				return fmt.Errorf("identityblock: attach block to session: %w", err)
+			}
+			if tag.RowsAffected() != 1 {
+				return fsm.Conflict("session %s already has a block", req.SessionID)
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return res.AggregateID, nil
 }
 
 // VersionRequest carries a verified claim set into a block.

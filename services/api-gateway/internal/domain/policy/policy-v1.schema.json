@@ -18,7 +18,8 @@
       "additionalProperties": false,
       "required": ["initial"],
       "properties": {
-        "initial": { "$ref": "#/$defs/context" }
+        "initial": { "$ref": "#/$defs/context" },
+        "cdd_refresh": { "$ref": "#/$defs/context" }
       }
     }
   },

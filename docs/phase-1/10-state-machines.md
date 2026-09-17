@@ -233,6 +233,41 @@ stateDiagram-v2
 | CREATED, DOCUMENT_PENDING, DOCUMENT_VERIFIED, LIVENESS_PENDING, LIVENESS_VERIFIED, IDENTITY_PENDING, IDENTITY_VERIFIED, REUSE_EVIDENCE_PENDING, REUSE_EVIDENCE_VERIFIED | EXPIRED | Session TTL elapsed (default 24 h) | SYS:sweeper | `now() > expires_at` | `STD` + checks CANCELLED; block DISCARDED; reference DESTROYED | VerificationSessionExpired | VERIFICATION_SESSION_EXPIRED | TIMER | CMD | — |
 | CREATED, DOCUMENT_PENDING, DOCUMENT_VERIFIED, LIVENESS_PENDING, LIVENESS_VERIFIED, IDENTITY_PENDING, IDENTITY_VERIFIED, REUSE_EVIDENCE_PENDING, REUSE_EVIDENCE_VERIFIED | CANCELLED | Cancel | INST | — | `STD` + as EXPIRED | VerificationSessionCancelled | VERIFICATION_SESSION_CANCELLED | CLIENT | IK, VER | — |
 
+**Phase 1A implementation notes (§30.4)** (`internal/domain/onboarding`).
+
+- **Atomic moves.** Moves the table makes atomic are one unit:
+  - a hard-gate failure: session transition, outstanding checks CANCELLED, ScoreResult NOT_SCORED,
+    Decision REJECTED
+  - scoring: session transition, ScoreResult, Decision, and on a re-score the superseding of both
+  - VERIFIED: session transition together with evidence CONSUMED
+- **Everything else is an idempotent step.** Work owned by other aggregates' services runs as steps
+  with deterministic command ids, and the session transition comes last. That work is scheduling checks,
+  moving OVD records, activating or discarding the block, and retaining raw material. A crash leaves the
+  session in its state, and the next `Advance` replays finished steps and continues.
+- **Capture subject.** The capture is submitted by the institution (`SubmitCapture`) and names the
+  liveness subject. Identity match, biometric authentication and screening run on the same subject;
+  the duplicate check runs on the session.
+- **Review.**
+  - A reviewer asks for new evidence as the next attempt at an existing check, inside its attempt cap.
+    A new capture would leave the old capture's evidence live, and `HG-CAPTURE` would then fail on two
+    captures.
+  - Re-scoring clears `review_due_at`.
+  - A resolution is recorded first, then its effects run and the session moves under the reviewer's
+    identity. `Advance` finishes a resolution interrupted between the two.
+- **Frozen policy.** A session is judged under the policy version it froze at creation, and two
+  different files claiming one version are refused.
+- **Duplicate found only at activation.** The failure-handling note on PROVISIONAL → ACTIVE says a
+  unique `lookup_index` conflict sends the session to MANUAL_REVIEW. From a VERIFIED decision that is not
+  a legal move: only a MANUAL_REVIEW decision can be superseded. The session therefore stays in
+  DECISION_MADE with `DUPLICATE_BLOCK_FOUND` for an operator. The DUPLICATE_CHECK evidence before the
+  decision is what normally routes a duplicate to review.
+- **Not built in 1A.**
+  - Holder biometric reference enrollment during the identity stage ("template extraction") is not
+    orchestrated. The extraction contract belongs to the liveness engine integration (Phase 1B), which
+    needs the product owner's current engine path first. `biometricref.References.Enroll` exists and is
+    tested.
+  - `ONBOARDING_REUSE` is Phase 1B.
+
 ### 30.5 Verification Check
 
 | State | Kind | Meaning |

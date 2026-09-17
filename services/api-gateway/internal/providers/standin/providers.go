@@ -173,6 +173,10 @@ func (a *Adapter) Evaluate(ctx context.Context, req verification.ProviderRequest
 		Signals:                 map[string]any{},
 	}
 
+	// A subject naming a capture ("fx-pass-001:capture:<uuid>") ties the finding
+	// to it, so liveness and match on one capture can be shown to be one capture.
+	finding.CaptureID = CaptureFrom(req.SubjectRef)
+
 	switch a.kind {
 	case direct:
 		finding.Result = verification.Result(got.Outcome)

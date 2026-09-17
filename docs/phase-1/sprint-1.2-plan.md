@@ -47,7 +47,7 @@ PII lint.
 | 8 | P1.4 / S5, S6 | Policy engine from versioned configuration; manual review bounded and supersession rather than mutation ✅ |
 | 9 | P1.5 / S1, S2, S3 | Identity Block: append-only versions, encrypted claims, institution-scoped lookup index, cascades ✅ |
 | 10 | P1.5 / S4 | Holder biometric reference: consent-gated enrolment, `biometric` KEK, destruction on withdrawal ✅ |
-| 11 | P1.3 / S2, S3 | Session orchestration end to end: stage advance, hard-gate short-circuit, `INSUFFICIENT_EVIDENCE`, manual review |
+| 11 | P1.3 / S2, S3 | Session orchestration end to end: stage advance, hard-gate short-circuit, `INSUFFICIENT_EVIDENCE`, manual review ✅ |
 | 12 | P1.5 / S5 | Gate 1A evidence: end-to-end test, reproducibility, gate checklist, sprint review and retrospective |
 
 **Practical note on Batch 1.** Evidence is immutable in its *core* and mutable only in its status
@@ -300,6 +300,47 @@ another — caught at iteration 15.
 - **Mutation checks.** Fifteen code mutations and one trigger mutation were each caught. One first failed
   only to compile and was redone.
 
+**Practical note on Batch 11.**
+
+- **`onboarding.Orchestrator` drives `ONBOARDING_FULL` sessions**, INITIAL and CDD_REFRESH, through the
+  §30.4 table. `Advance` is safe to call from any number of workers: each step is guarded by state and
+  version, a finished step replays, and a step another run is finishing reports RACED. Eight
+  concurrent advancers plus parallel workers settle on one score, one decision and one block version.
+  Transaction boundaries and the effect-step ordering are recorded in
+  [10 §30.4](10-state-machines.md#304-verification-session).
+- **Pieces added underneath.**
+  - Check cancellation and evidence consumption inside a unit.
+  - `Checks.Rerun`, for a reviewer's new attempt within the cap.
+  - `Blocks.ProvisionIn`, so a session is never created without its block.
+  - An optional `cdd_refresh` policy context.
+  - A core `DUPLICATE_CHECK` provider that treats a refresh's own block as its own and not a duplicate.
+  - Stand-in findings now carry the capture id named in their subject.
+- **Two defects found while building.**
+  - A document that failed a check no gate covers (a supporting document) would have been marked
+    INCONCLUSIVE; it is now REJECTED.
+  - A re-score left `review_due_at` set outside review, which the session constraint refuses; it is now
+    cleared.
+- **Tests use scripted fake providers.** The dependency rules keep stand-ins out of domain packages.
+  The scenarios covered:
+  - verified with an encrypted active block
+  - hard-gate failure with outstanding checks cancelled and no engine call
+  - UNKNOWN evidence to review, with four-eyes and resolution
+  - a reviewer refused VERIFIED over a gate that failed on re-check
+  - a re-score superseding score and decision
+  - the same person onboarded twice going to review
+  - a CDD refresh appending version 2
+  - a frozen policy version
+  - cancellation, TTL expiry and review-SLA expiry
+  - exhausted attempts ending as insufficient evidence
+  - concurrent advancing
+
+  The run with the real stand-ins is batch 12.
+- **Mutation checks.** Fifteen mutations were each caught. Two first failed only to compile and were
+  redone. An assertion was added first so that "complete a stage with checks outstanding" could not
+  survive.
+- **Carried.** Orchestrated biometric enrollment waits on the liveness engine contract (Phase 1B; the
+  engine path is to be asked for first).
+
 **Why orchestration comes late (batch 11).** The session FSM lands in batch 1 because everything else
 hangs off its states, but *driving* it needs checks, evidence, gates, scoring and policy to exist.
 Writing the orchestrator first would mean writing it twice.
@@ -316,7 +357,7 @@ through hand-made fixtures.
       carried. Four aggregates, 423 state/trigger pairs, all from the registry
 - [x] A hard-gate `FAIL` yields `REJECTED` whatever the score says (property test), and the scoring
       engine is never invoked
-- [ ] `UNKNOWN` evidence and exhausted attempts produce `INSUFFICIENT_EVIDENCE`, never a pass or a zero
+- [x] `UNKNOWN` evidence and exhausted attempts produce `INSUFFICIENT_EVIDENCE`, never a pass or a zero
 - [x] A retry is a new check row; a `COMPLETED` check produces exactly one evidence record;
       `ERRORED`/`TIMED_OUT` produce none
 - [x] An evidence record missing provenance is rejected at insert
