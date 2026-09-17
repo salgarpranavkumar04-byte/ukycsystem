@@ -42,7 +42,7 @@ PII lint.
 | 3 | P1.3 / S5 | Provider calls off the transaction path: outbox-driven check workers, leases, timeouts, late-result discard ✅ |
 | 4 | P1.3 / S10, S11 | Stand-in providers behind the `dev` build tag, signed responses, nonce echo, PASS/FAIL/UNKNOWN fixtures ✅ |
 | 5 | P1.3 / S7, S8, S9 | OVD Record and Raw Document Material as distinct aggregates; streamed encryption; purge by key destruction; `SourceDocumentVerifier` ✅ |
-| 6 | P1.4 / S1 | Hard-gate catalogue, evaluated outside scoring |
+| 6 | P1.4 / S1 | Hard-gate catalogue, evaluated outside scoring ✅ |
 | 7 | P1.4 / S2, S3, S4 | `ScoringEngine` contract and `score-stub-v0`: pure, deterministic, versioned, keyed input hash |
 | 8 | P1.4 / S5, S6 | Policy engine from versioned configuration; manual review bounded and supersession rather than mutation |
 | 9 | P1.5 / S1, S2, S3 | Identity Block: append-only versions, encrypted claims, institution-scoped lookup index, cascades |
@@ -149,6 +149,15 @@ exactly one evidence type; a mapping table would add a name and no behaviour.
   no-argument function call is accepted, so an expression can never carry data.
 - **The trust list is read-only to the runtime role.** Deciding which document issuers are trusted is
   governance; tests seed it through the migrator role.
+
+**Practical note on Batch 6.** The onboarding gates only; the transfer gates in §28.2 are Phase 1B.
+Missing evidence is UNKNOWN(`EVIDENCE_MISSING`), never a pass, and an onboarding session with no
+identity document cannot pass at all. Identity documents are gated one by one, so a genuine document
+cannot carry a forged one. `HG-CAPTURE` requires liveness and match to name the same capture outside
+dev; in dev the stand-ins carry no capture, so a missing one is tolerated but differing ones still
+fail. `HG-PROV` is the fourth stand-in control. The property test runs 5,000 generated sessions from a
+fixed seed and was confirmed load-bearing by letting an UNKNOWN on one document outrank a FAIL on
+another — caught at iteration 15.
 
 **Why orchestration comes late (batch 11).** The session FSM lands in batch 1 because everything else
 hangs off its states, but *driving* it needs checks, evidence, gates, scoring and policy to exist.
