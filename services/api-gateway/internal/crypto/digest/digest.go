@@ -41,11 +41,14 @@ const (
 	PurposeEvent = "event"
 	PurposeAudit = "audit"
 	PurposeIndex = "index"
+	// PurposeScoring keys the scoring input hash (§27.4): the inputs are a
+	// handful of small integers and enums, which a bare hash would give away.
+	PurposeScoring = "scoring"
 )
 
 // Purposes lists the purposes a keyring must carry, sorted.
 func Purposes() []string {
-	out := []string{PurposeAudit, PurposeEvent, PurposeIndex}
+	out := []string{PurposeAudit, PurposeEvent, PurposeIndex, PurposeScoring}
 	sort.Strings(out)
 	return out
 }

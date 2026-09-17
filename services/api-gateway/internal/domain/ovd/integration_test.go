@@ -82,9 +82,10 @@ func newEnv(t *testing.T) *env {
 
 	var err error
 	e.digests, err = digest.NewKeyring(1, map[string][]byte{
-		digest.PurposeEvent: []byte("ovd-test-event-key-0123456789abcdefg"),
-		digest.PurposeAudit: []byte("ovd-test-audit-key-0123456789abcdefg"),
-		digest.PurposeIndex: []byte("ovd-test-index-key-0123456789abcdefg"),
+		digest.PurposeEvent:   []byte("ovd-test-event-key-0123456789abcdefg"),
+		digest.PurposeAudit:   []byte("ovd-test-audit-key-0123456789abcdefg"),
+		digest.PurposeIndex:   []byte("ovd-test-index-key-0123456789abcdefg"),
+		digest.PurposeScoring: []byte("ovd-test-scoring-key-0123456789abcde"),
 	})
 	if err != nil {
 		t.Fatalf("NewKeyring: %v", err)

@@ -164,6 +164,9 @@ func New[S ~string](def Definition[S]) (*Machine[S], error) {
 	// Counted per state so unreachable and inescapable states can be reported.
 	incoming := make(map[S]int, len(def.States))
 	outgoing := make(map[S]int, len(def.States))
+	// Terminal states a creation lands in are reachable without an incoming
+	// transition.
+	createdTerminal := make(map[S]bool)
 
 	for i, tr := range def.Transitions {
 		where := fmt.Sprintf("fsm[%s] transition %d (%s)", def.Name, i, tr.Trigger)
@@ -184,8 +187,18 @@ func New[S ~string](def Definition[S]) (*Machine[S], error) {
 		}
 
 		if tr.IsCreation() {
-			if m.kinds[tr.To] != KindInitial {
-				return nil, fmt.Errorf("%s: creates into %q, which is not an initial state", where, tr.To)
+			// A creation targets an initial state, or a terminal one. Some records
+			// are born final: a score that was never computed because a gate
+			// failed has nothing left to happen to it. Creating into an
+			// intermediate state is still refused, because that state would then
+			// be reachable both by creation and by transition, and "how did this
+			// get here" would stop having one answer.
+			switch m.kinds[tr.To] {
+			case KindInitial:
+			case KindTerminal:
+				createdTerminal[tr.To] = true
+			default:
+				return nil, fmt.Errorf("%s: creates into %q, which is neither an initial nor a terminal state", where, tr.To)
 			}
 			if _, dup := m.creations[tr.Trigger]; dup {
 				return nil, fmt.Errorf("%s: duplicate creation trigger %q", where, tr.Trigger)
@@ -238,7 +251,7 @@ func New[S ~string](def Definition[S]) (*Machine[S], error) {
 		case KindInitial:
 			// Reached by creation, so incoming transitions are not required.
 		case KindTerminal, KindIntermediate:
-			if incoming[spec.State] == 0 {
+			if incoming[spec.State] == 0 && !createdTerminal[spec.State] {
 				return nil, fmt.Errorf(
 					"fsm[%s]: state %q (%s) is unreachable: nothing transitions into it",
 					def.Name, spec.State, spec.Kind)

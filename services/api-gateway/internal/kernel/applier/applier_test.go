@@ -56,9 +56,10 @@ func pool(t *testing.T) *pgxpool.Pool {
 func keys(t *testing.T) applier.Keys {
 	t.Helper()
 	k, err := digest.NewKeyring(1, map[string][]byte{
-		digest.PurposeEvent: []byte("test-event-key-0123456789abcdefgh"),
-		digest.PurposeAudit: []byte("test-audit-key-0123456789abcdefgh"),
-		digest.PurposeIndex: []byte("test-index-key-0123456789abcdefgh"),
+		digest.PurposeEvent:   []byte("test-event-key-0123456789abcdefgh"),
+		digest.PurposeAudit:   []byte("test-audit-key-0123456789abcdefgh"),
+		digest.PurposeIndex:   []byte("test-index-key-0123456789abcdefgh"),
+		digest.PurposeScoring: []byte("test-scoring-key-0123456789abcdefg"),
 	})
 	if err != nil {
 		t.Fatalf("digest.NewKeyring: %v", err)

@@ -20,9 +20,10 @@ import (
 func keyring(t *testing.T) *digest.Keyring {
 	t.Helper()
 	k, err := digest.NewKeyring(1, map[string][]byte{
-		digest.PurposeEvent: []byte("checks-test-event-key-0123456789ab"),
-		digest.PurposeAudit: []byte("checks-test-audit-key-0123456789ab"),
-		digest.PurposeIndex: []byte("checks-test-index-key-0123456789ab"),
+		digest.PurposeEvent:   []byte("checks-test-event-key-0123456789ab"),
+		digest.PurposeAudit:   []byte("checks-test-audit-key-0123456789ab"),
+		digest.PurposeIndex:   []byte("checks-test-index-key-0123456789ab"),
+		digest.PurposeScoring: []byte("checks-test-scoring-key-0123456789a"),
 	})
 	if err != nil {
 		t.Fatalf("NewKeyring: %v", err)

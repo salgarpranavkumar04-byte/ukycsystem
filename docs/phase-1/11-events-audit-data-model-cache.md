@@ -245,7 +245,7 @@ PII class: **none** · **enc** (encrypted envelope) · **hmac** (keyed index onl
 | KYC workflow | `ovd_records` | [03 §12.3](03-verification-ovd-evidence.md#123-ovd-record-fields) | M | enc, hmac | 1A |
 | KYC workflow | `raw_document_materials` | `material_id`, `ovd_id`, `blob_ref`, `dek_id`, `chunk_count`, `state`, `retention_until`, `legal_hold_ref` | M | enc (blob) | 1A |
 | KYC workflow | `capture_challenges` | `challenge_id`, `context`, `session_id \| transfer_session_id`, `server_nonce_hash`, `visual_code_hash`, `active_sequence`, `consent_artefact_digest`, `state`, `expires_at` | M | none | 1A |
-| Decision | `features` | `session_id`, `name`, `value_ppm`, `confidence_ppm`, `source_evidence_ids`, `feature_schema_version` | I | none | 1A |
+| Decision | `score_features` | `score_result_id`, `session_id`, `feature`, `value_ppm`, `confidence_ppm`, `source_evidence_ids`, `provider_class`, `feature_schema_version` (one row per feature of the input a result was computed from) | I | none | 1A |
 | Decision | `score_results` | [09 §27.4](09-scoring-and-policy-boundaries.md#274-output-contract--scoreresult-v1) | I (core) | none | 1A |
 | Decision | `decisions` | [09 §28.5](09-scoring-and-policy-boundaries.md#285-decision-record) | I (core) | none | 1A |
 | Credential | `issuance_jobs` | `job_id`, `block_id`, `block_version`, `policy_version`, `state`, `signing_object bytea`, `signature`, `agent_counter`, `orphan_signature_digest` | M | none | 1B |
@@ -278,7 +278,7 @@ PII class: **none** · **enc** (encrypted envelope) · **hmac** (keyed index onl
 | `identity_block_link_evidence` | `reliance_link_basis` |
 | `holder_verifications` | `evidence` (types `LIVENESS`, `HOLDER_MATCH`) + `capture_challenges` |
 | `trust_registry_entries` | Kept; hash-chained, co-signed, plus checkpoints |
-| `features` | Kept as contract surface |
+| `features` | Kept as contract surface; stored as `score_features`, keyed by the result it produced |
 | *(new)* | `issuance_jobs`, `credential_disclosures`, `credential_status_events`, `status_lists`, `raw_document_materials`, `holder_biometric_references`, `reliance_router_map`, `wrapped_deks`, `idempotency_records`, `outbox`, `audit_checkpoints`, tokens tables |
 
 ### 33.4 Key Constraints and Triggers

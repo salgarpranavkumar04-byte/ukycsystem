@@ -58,9 +58,10 @@ func TestStandInFindingsAreAcceptedByTheEvidenceTable(t *testing.T) {
 	}
 
 	keys, err := digest.NewKeyring(1, map[string][]byte{
-		digest.PurposeEvent: []byte("standin-it-event-key-0123456789abcd"),
-		digest.PurposeAudit: []byte("standin-it-audit-key-0123456789abcd"),
-		digest.PurposeIndex: []byte("standin-it-index-key-0123456789abcd"),
+		digest.PurposeEvent:   []byte("standin-it-event-key-0123456789abcd"),
+		digest.PurposeAudit:   []byte("standin-it-audit-key-0123456789abcd"),
+		digest.PurposeIndex:   []byte("standin-it-index-key-0123456789abcd"),
+		digest.PurposeScoring: []byte("standin-it-scoring-key-0123456789ab"),
 	})
 	if err != nil {
 		t.Fatalf("NewKeyring: %v", err)

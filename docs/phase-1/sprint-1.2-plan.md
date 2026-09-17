@@ -43,7 +43,7 @@ PII lint.
 | 4 | P1.3 / S10, S11 | Stand-in providers behind the `dev` build tag, signed responses, nonce echo, PASS/FAIL/UNKNOWN fixtures ✅ |
 | 5 | P1.3 / S7, S8, S9 | OVD Record and Raw Document Material as distinct aggregates; streamed encryption; purge by key destruction; `SourceDocumentVerifier` ✅ |
 | 6 | P1.4 / S1 | Hard-gate catalogue, evaluated outside scoring ✅ |
-| 7 | P1.4 / S2, S3, S4 | `ScoringEngine` contract and `score-stub-v0`: pure, deterministic, versioned, keyed input hash |
+| 7 | P1.4 / S2, S3, S4 | `ScoringEngine` contract and `score-stub-v0`: pure, deterministic, versioned, keyed input hash ✅ |
 | 8 | P1.4 / S5, S6 | Policy engine from versioned configuration; manual review bounded and supersession rather than mutation |
 | 9 | P1.5 / S1, S2, S3 | Identity Block: append-only versions, encrypted claims, institution-scoped lookup index, cascades |
 | 10 | P1.5 / S4 | Holder biometric reference: consent-gated enrolment, `biometric` KEK, destruction on withdrawal |
@@ -159,6 +159,45 @@ fail. `HG-PROV` is the fourth stand-in control. The property test runs 5,000 gen
 fixed seed and was confirmed load-bearing by letting an UNKNOWN on one document outrank a FAIL on
 another — caught at iteration 15.
 
+**Practical note on Batch 7.**
+
+- **Computing and recording are separate.** `Compute` runs the engine outside any transaction, under a
+  timeout; `RecordIn` stores the result inside the caller's unit, so batch 11 can commit it with the
+  session transition and the decision. A failed gate returns `NOT_SCORED` from `Compute` itself, so
+  "the engine is never called" is a property of one function rather than of every caller.
+- **Every engine failure is a result, not an error.** A panic, an error, a timeout, an unknown model, a
+  score outside 0–1000, a result claiming another model's version, or an engine returning `NOT_SCORED`
+  itself all become `ERRORED` with a specific reason. The session always has something to decide on.
+- **The kernel needed one change.** A machine could not be created directly into a terminal state, and
+  `NOT_SCORED` is born final. The validator now allows creation into initial *or* terminal states and
+  still refuses intermediate ones.
+- **Scoring has its own digest key** (`digest.PurposeScoring`). The input is a few integers and enums,
+  which a bare hash would give away.
+- **The database carries the invariants too.**
+  - The core columns are immutable by trigger, for every role.
+  - A session has at most one current result.
+  - `NOT_SCORED` cannot be superseded.
+  - Supersession cannot cross sessions: composite foreign keys, added after a mutation showed that the
+    service guard was the only thing stopping it.
+- **Determinism is pinned three ways:** 1000 in-process runs, a child process, and a committed golden
+  file with two cases, one scoring 1000 and one 666. With a single all-passing case the file would pin
+  only the ceiling, which almost any rule produces. Bounds use 5000 seeded inputs rather than `rapid`;
+  the inputs are small and flat, and a seed number reproduces a failure.
+- **Load-bearing tests.** Twelve code mutations, plus disabling the immutability trigger, each broke the
+  test meant to catch them. Among them:
+  - removing the gate short-circuit
+  - a bare SHA-256 input hash
+  - unsorted features
+  - no natural-key lookup
+  - no race retry
+  - no output validation
+  - UNKNOWN becoming zero
+  - a changed stub rule
+  - no same-session guard
+- **A parity gap closed on the way.** Nothing noticed a machine whose package was missing from the parity
+  suite's imports. A reverse check now requires every generated `<table>_<column>_known` constraint to
+  belong to a registered machine; deleting the scoring import fails it.
+
 **Why orchestration comes late (batch 11).** The session FSM lands in batch 1 because everything else
 hangs off its states, but *driving* it needs checks, evidence, gates, scoring and policy to exist.
 Writing the orchestrator first would mean writing it twice.
@@ -181,7 +220,7 @@ through hand-made fixtures.
 - [x] An evidence record missing provenance is rejected at insert
 - [x] A worker crash yields `TIMED_OUT` via lease expiry and a new attempt; a late result for a
       terminal check is discarded and audited
-- [ ] `score-stub-v0` is deterministic across 1000 runs and process restarts; `0 ≤ score ≤ 1000`
+- [x] `score-stub-v0` is deterministic across 1000 runs and process restarts; `0 ≤ score ≤ 1000`
 - [ ] No plaintext PII column exists, asserted by schema introspection
 - [ ] `lookup_index` is not comparable across institutions
 - [x] Stand-ins are compiled only under the `dev` build tag and refuse to start unless `ENV=dev`

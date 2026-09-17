@@ -134,9 +134,9 @@ func TestNewRejectsMalformedDefinitions(t *testing.T) {
 			},
 			expect: "initial state",
 		},
-		"creation into a non-initial state": {
+		"creation into an intermediate state": {
 			mutate: func(d *Definition[st]) { d.Transitions[0].To = sOpen },
-			expect: "not an initial state",
+			expect: "neither an initial nor a terminal state",
 		},
 		"duplicate creation trigger": {
 			mutate: func(d *Definition[st]) {
@@ -395,5 +395,39 @@ func TestBindingEscapesQuotes(t *testing.T) {
 	b := Binding{Column: "state", States: []string{"IT'S"}}
 	if got, want := b.CheckExpr(), "state IN ('IT''S')"; got != want {
 		t.Errorf("CheckExpr() = %q, want %q", got, want)
+	}
+}
+
+func TestACreationMayLandInATerminalState(t *testing.T) {
+	// Some records are born final: a score never computed because a gate
+	// failed has nothing left to happen to it. The terminal state is reachable
+	// through its creation alone.
+	type s string
+	const (
+		generated s = "GENERATED"
+		notScored s = "NOT_SCORED"
+		replaced  s = "SUPERSEDED"
+	)
+	m, err := New(Definition[s]{
+		Name: "born_final",
+		States: []StateSpec[s]{
+			{State: generated, Kind: KindInitial},
+			{State: notScored, Kind: KindTerminal},
+			{State: replaced, Kind: KindTerminal},
+		},
+		Transitions: []Transition[s]{
+			{Trigger: "generate", To: generated, Actors: []ActorKind{ActorService}, Event: "E", Audit: "A"},
+			{Trigger: "not_scored", To: notScored, Actors: []ActorKind{ActorService}, Event: "E", Audit: "A"},
+			{Trigger: "supersede", From: []s{generated}, To: replaced, Actors: []ActorKind{ActorService}, Event: "E", Audit: "A"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("a machine creating into a terminal state was refused: %v", err)
+	}
+	if _, err := m.Creation("not_scored"); err != nil {
+		t.Fatalf("the terminal creation does not resolve: %v", err)
+	}
+	if _, err := m.Find(notScored, "supersede"); err == nil {
+		t.Fatal("a record created terminal could still be transitioned")
 	}
 }

@@ -17,6 +17,7 @@ import (
 	// constraint silently stops being checked.
 	_ "ukyc/services/api-gateway/internal/domain/institution"
 	_ "ukyc/services/api-gateway/internal/domain/ovd"
+	_ "ukyc/services/api-gateway/internal/domain/scoring"
 	_ "ukyc/services/api-gateway/internal/domain/verification"
 )
 
@@ -143,5 +144,57 @@ func TestEveryRegisteredTableAndColumnExists(t *testing.T) {
 					b.Table, b.Column, dataType)
 			}
 		})
+	}
+}
+
+// TestEveryGeneratedConstraintBelongsToARegisteredMachine is the reverse of
+// the parity check. A machine that exists in the schema but was never imported
+// above would otherwise drop out of every registry-driven suite without a
+// single test failing.
+func TestEveryGeneratedConstraintBelongsToARegisteredMachine(t *testing.T) {
+	conn := connect(t)
+	ctx := context.Background()
+
+	registered := map[string]bool{}
+	for _, b := range fsm.Registry() {
+		registered[b.ConstraintName()] = true
+	}
+
+	rows, err := conn.Query(ctx,
+		// The generated shape exactly: a CHECK on one text column, named
+		// <table>_<column>_known. Other constraints that happen to end in
+		// _known, such as a role list on a text[] column, are not machines.
+		`SELECT t.relname, c.conname
+		   FROM pg_constraint c
+		   JOIN pg_class t ON t.oid = c.conrelid
+		   JOIN pg_namespace n ON n.oid = t.relnamespace
+		   JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = c.conkey[1]
+		  WHERE n.nspname = 'public' AND c.contype = 'c'
+		    AND cardinality(c.conkey) = 1
+		    AND a.atttypid = 'text'::regtype
+		    AND c.conname = t.relname || '_' || a.attname || '_known'
+		  ORDER BY c.conname`)
+	if err != nil {
+		t.Fatalf("list constraints: %v", err)
+	}
+	defer rows.Close()
+
+	seen := 0
+	for rows.Next() {
+		var table, name string
+		if err := rows.Scan(&table, &name); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		seen++
+		if !registered[name] {
+			t.Errorf("%s.%s is a generated state constraint with no registered machine; "+
+				"add the aggregate's package to the blank imports in this file", table, name)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate: %v", err)
+	}
+	if seen == 0 {
+		t.Fatal("no generated state constraints found; the query is not matching the naming convention")
 	}
 }
