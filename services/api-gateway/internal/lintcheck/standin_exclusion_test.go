@@ -54,5 +54,10 @@ func TestTheServiceBinaryDoesNotImportStandIns(t *testing.T) {
 		if strings.Contains(string(out), "internal/providers/standin") {
 			t.Fatalf("cmd/api-gateway depends on the stand-in package with tags=%q", tags)
 		}
+		// The test stack wires scripted providers and a fake document source;
+		// it is support for tests, never part of the service.
+		if strings.Contains(string(out), "internal/testenv") {
+			t.Fatalf("cmd/api-gateway depends on internal/testenv with tags=%q", tags)
+		}
 	}
 }

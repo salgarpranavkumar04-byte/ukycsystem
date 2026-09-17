@@ -323,9 +323,7 @@ func TestASessionIsJudgedUnderThePolicyItWasCreatedUnder(t *testing.T) {
 	// A new policy version that rejects low quality outright is loaded mid-flight.
 	v1, err := e.policies.Current(e.instID)
 	must(t, err)
-	updated, err := onboarding.NewPolicySet(v1, e.policy(t, "policy-v1.1.0", "REJECTED"))
-	must(t, err)
-	*e.policies = *updated
+	must(t, e.policies.Add(e.policy(t, "policy-v1.1.0", "REJECTED")))
 
 	e.script.set(verification.EvidenceLiveness, "*", verification.ResultUnknown, verification.ReasonLowQuality)
 	e.submit(t, c.SessionID, p.capture())

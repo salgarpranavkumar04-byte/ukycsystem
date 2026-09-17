@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"ukyc/services/api-gateway/generated"
+	"ukyc/services/api-gateway/internal/api"
 	"ukyc/services/api-gateway/internal/config"
 	"ukyc/services/api-gateway/internal/httpapi"
+	"ukyc/services/api-gateway/internal/idempotency"
 )
 
 type HealthPinger interface {
@@ -16,20 +18,39 @@ type HealthPinger interface {
 }
 
 type Server struct {
+	// Handlers serve the Phase 1A API; the health check is the server's own.
+	*api.Handlers
+
 	httpServer *http.Server
 	logger     *slog.Logger
 	cfg        *config.Config
 	pg         HealthPinger
 	valkey     HealthPinger
+	opts       Options
+}
+
+// Options are the API's dependencies. Left empty, the server answers its
+// health check and refuses every API route with DEPENDENCY_UNAVAILABLE.
+type Options struct {
+	API           *api.Handlers
+	Authenticator httpapi.Authenticator
+	Idempotency   *idempotency.Store
 }
 
 // NewServer creates a new HTTP server.
-func NewServer(cfg *config.Config, logger *slog.Logger, pg HealthPinger, valkey HealthPinger) *Server {
+func NewServer(cfg *config.Config, logger *slog.Logger, pg HealthPinger, valkey HealthPinger, opts ...Options) *Server {
 	s := &Server{
 		logger: logger,
 		cfg:    cfg,
 		pg:     pg,
 		valkey: valkey,
+	}
+	if len(opts) > 0 {
+		s.opts = opts[0]
+	}
+	s.Handlers = s.opts.API
+	if s.Handlers == nil {
+		s.Handlers = api.New(api.Deps{})
 	}
 
 	s.httpServer = &http.Server{
@@ -58,9 +79,11 @@ func (s *Server) router() http.Handler {
 			httpapi.Write(w, r, s.logger,
 				httpapi.Errorf(httpapi.CodeValidationFailed, "the request could not be read").WithCause(err))
 		},
+		// Handler errors arrive here too. Kernel errors keep their meaning —
+		// NOT_FOUND, CONFLICT, PRECONDITION_FAILED with its reason code — and
+		// anything unrecognised is INTERNAL.
 		ResponseErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
-			httpapi.Write(w, r, s.logger,
-				httpapi.Errorf(httpapi.CodeInternal, "the response could not be written").WithCause(err))
+			httpapi.Write(w, r, s.logger, httpapi.FromKernel(err))
 		},
 	})
 
@@ -74,9 +97,22 @@ func (s *Server) router() http.Handler {
 		Middlewares: []generated.MiddlewareFunc{httpapi.Route},
 	})
 
+	// Protection runs before the generated wrapper parses parameters, so an
+	// unauthenticated caller learns nothing from validation errors. The matched
+	// pattern is resolved from the mux first; api.Protect needs it.
+	protect := api.Protect(s.opts.Authenticator, s.opts.Idempotency, s.logger)
+	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, pattern := mux.Handler(r)
+		r = r.WithContext(httpapi.WithRoute(r.Context(), pattern))
+		protect(handler).ServeHTTP(w, r)
+	})
+
 	// RequestID is outermost so even an unrouted request gets an id to quote.
-	return httpapi.Chain(handler, httpapi.RequestID)
+	return httpapi.Chain(protected, httpapi.RequestID)
 }
+
+// Handler returns the full handler chain, for tests that serve it themselves.
+func (s *Server) Handler() http.Handler { return s.httpServer.Handler }
 
 // Start starts the HTTP server.
 func (s *Server) Start() error {

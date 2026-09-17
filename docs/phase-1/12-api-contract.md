@@ -60,6 +60,29 @@ create arbitrary check types or skip gates.
 | POST | `/api/v1/identity-blocks/{block_id}/claims:read` | REVIEWER | Claim values, `purpose_of_use=CDD_REVIEW`, audited | IK |
 | POST | `/api/v1/identity-blocks/{block_id}/suspend` · `/reinstate` · `/close` · `/revoke` | INST | Lifecycle with `reason_code` | IK |
 
+**Phase 1A implementation notes (groups A and B, audit routes)** (`internal/api`, Sprint 1.3 batch 2).
+
+- **Protection is declared once.** Authentication, the §24.3 action, idempotency and the object-route
+  flag are set in `api.Routes` and applied before the generated wrapper parses anything, so an
+  unauthenticated caller gets 401 before any validation error. A route the contract defines but the table
+  does not classify is refused at runtime, and a test fails first.
+- **Replays across crashes.** Domain command ids derive from the `Idempotency-Key`, so a retry after a
+  crash that lost the idempotency record replays the domain command rather than repeating it.
+- **Deviations.**
+  - `captures` takes an opaque `capture_ref`. Binding it to a `challenge_id` needs capture challenges,
+    which the §29 inventory places with single-use tokens in Phase 1B.
+  - `manual-review-resolutions` also accepts `RECHECK` with a `check_id`. That is how a reviewer asks for
+    the new evidence a `RESCORE` requires: the next attempt at an existing check, within its cap.
+  - `GET /ovds/{ovd_id}` uses the session-read action, and `claims:read` stays reviewer-only.
+- **Not built in 1A.**
+  - `ovd-uploads` and `osv-review`: the customer-upload and institution-OSV path has no verification route
+    yet.
+  - `capture-challenges`: Phase 1B, as above.
+  - These are recorded in the Gate 1A record as a scope question.
+- **Request bodies are not schema-validated at the edge.** The domain refuses bad values with a specific
+  reason (for example `LIFECYCLE_REASON_REQUIRED`), but unknown JSON fields are ignored rather than
+  refused. An OpenAPI request validator at the edge is an open hardening item.
+
 #### C. Credentials and Issuance (Phase 1B)
 
 | Method | Path | Actor | Purpose / guard | Idem. |

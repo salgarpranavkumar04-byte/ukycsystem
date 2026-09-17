@@ -39,15 +39,19 @@ type Action string
 const (
 	ActionSessionCreate   Action = "session.create"
 	ActionSessionRead     Action = "session.read"
+	ActionSessionCancel   Action = "session.cancel"
 	ActionCheckSubmit     Action = "check.submit"
 	ActionReviewResolve   Action = "review.resolve"
 	ActionOVDRead         Action = "ovd.read"
 	ActionBlockRead       Action = "block.read"
 	ActionBlockSuspend    Action = "block.suspend"
 	ActionBlockClose      Action = "block.close"
+	ActionBlockRevoke     Action = "block.revoke"
+	ActionBlockClaimsRead Action = "block.claims.read"
 	ActionNoticeRead      Action = "notice.read"
 	ActionAuditExport     Action = "audit.export"
 	ActionCheckpointRead  Action = "checkpoint.read"
+	ActionCheckpointAck   Action = "checkpoint.acknowledge"
 	ActionInstitutionRead Action = "institution.read"
 	// Governance actions run against the platform tenant.
 	ActionInstitutionRegister Action = "institution.register"
@@ -88,17 +92,21 @@ type rule struct {
 var rules = map[Action]rule{
 	ActionSessionCreate: {anyRole: []auth.Role{auth.RoleOnboarding}, doc: "§24.3 create own verification session"},
 	ActionSessionRead:   {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer}, doc: "§24.3 read own verification session"},
+	ActionSessionCancel: {anyRole: []auth.Role{auth.RoleOnboarding}, doc: "§34.2 A cancel own verification session"},
 	ActionCheckSubmit:   {anyRole: []auth.Role{auth.RoleOnboarding}, doc: "§24.3 submit checks"},
 	ActionReviewResolve: {anyRole: []auth.Role{auth.RoleReviewer}, doc: "§24.3 resolve manual review"},
 	ActionOVDRead:       {anyRole: []auth.Role{auth.RoleReviewer}, doc: "§24.3 read own OVD record (CDD_REVIEW)"},
 
-	ActionBlockRead:    {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer}, doc: "§24.3 read own Identity Block"},
-	ActionBlockSuspend: {anyRole: []auth.Role{auth.RoleIssuerAdmin}, doc: "§24.3 suspend own Identity Block"},
-	ActionBlockClose:   {anyRole: []auth.Role{auth.RoleIssuerAdmin}, doc: "§24.3 close own Identity Block"},
+	ActionBlockRead:       {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer}, doc: "§24.3 read own Identity Block"},
+	ActionBlockSuspend:    {anyRole: []auth.Role{auth.RoleIssuerAdmin}, doc: "§24.3 suspend own Identity Block"},
+	ActionBlockClose:      {anyRole: []auth.Role{auth.RoleIssuerAdmin}, doc: "§24.3 close own Identity Block"},
+	ActionBlockRevoke:     {anyRole: []auth.Role{auth.RoleIssuerAdmin}, doc: "§34.2 B revoke own Identity Block"},
+	ActionBlockClaimsRead: {anyRole: []auth.Role{auth.RoleReviewer}, doc: "§34.2 B read own block claims (CDD_REVIEW)"},
 
 	ActionNoticeRead:     {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin, auth.RoleRelier}, doc: "§24.3 read own notices"},
 	ActionAuditExport:    {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§24.3 export own audit"},
 	ActionCheckpointRead: {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§24.3 read own audit checkpoints"},
+	ActionCheckpointAck:  {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§30.20 acknowledge own audit checkpoint"},
 
 	// Reading the registry is open to every authenticated tenant: a verifier
 	// that cannot read the trust registry cannot verify anything.

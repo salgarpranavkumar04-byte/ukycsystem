@@ -15,7 +15,7 @@ This sprint adds no new product capability beyond what the gate checklist requir
 | Batch | Gate item | Delivers |
 |---|---|---|
 | 1 | 4 | **Audit checkpoints (§30.20).** Signed per-tenant chain checkpoints and checkpoint acknowledgment (T-AU-06); `trustctl audit verify` checks a chain against its checkpoints ✅ |
-| 2 | 7 | **Tenant API for Phase 1A (§34).** OpenAPI paths and strict-server handlers for sessions (create, get, cancel), onboarding consents, document receipt, capture submission, review (resolve, re-check, re-score) and identity blocks (get, suspend, reinstate, close, revoke). All go through authentication, the authz table and Idempotency-Key |
+| 2 | 7 | **Tenant API for Phase 1A (§34).** OpenAPI paths and strict-server handlers for sessions (create, get, cancel), onboarding consents, document receipt, capture submission, review (resolve, re-check, re-score) and identity blocks (get, suspend, reinstate, close, revoke). All go through authentication, the authz table and Idempotency-Key ✅ |
 | 3 | 7 | **BOLA suite (T-AZ-02).** Every object route, called across tenants, answers 404, and the suite is generated from the route table so a new route cannot skip it |
 | 4 | 6 | **T-FR-04.** UNKNOWN(LOW_QUALITY) findings are retried as new attempts within the cap before they stand. The document-source-unavailable variant of T-FR-01 produces exhaustion evidence |
 | 5 | — (known issue 4) | **Runtime wiring.** The gateway starts the outbox relay, check workers and the sweepers (session and review expiry, consent expiry, reference expiry and destruction, block archive and purge). A dev-only entry point wires the stand-ins; the gateway binary never imports them |
@@ -42,6 +42,31 @@ This sprint adds no new product capability beyond what the gate checklist requir
   - an idle tenant checkpointed repeatedly
 - **Two mutations first survived.** The forgery tests had broken the chain as well as the columns, so
   either check alone caught them. They now isolate each check.
+
+**Practical note on Batch 2.**
+
+- **Nineteen routes from §34.2 groups A and B plus the audit routes.** Each is backed by services already
+  built: the OpenAPI spec, the generated strict server, and handlers in `internal/api` with no rules of
+  their own. The implementation notes and deviations are recorded in
+  [12 §34.2](12-api-contract.md#342-endpoint-groups).
+- **`internal/testenv` builds the whole stack** with scripted providers, for tests at the system's edges.
+  A lintcheck test keeps it out of the gateway binary's dependencies.
+- **Tests go over HTTP with real API keys.**
+  - Refusals come before any parsing.
+  - An institution onboards a customer end to end, and a reviewer's claim read is audited under
+    `USE_CDD_REVIEW`.
+  - Retries are answered from the idempotency record, and a reused key is refused.
+  - A reviewer resolves a session; a creator acting as reviewer and resolution without reasons are refused.
+  - Block lifecycle works by role.
+  - An institution verifies its own audit checkpoint from the records the API pages to it, against its
+    pinned key, then acknowledges it.
+- **Mutation checks.** Five mutations of the protection layer were each caught: no authorization, no
+  idempotency, an unclassified route served, protection after parameter parsing, a route marked public.
+  The unclassified-route mutation first survived and got a direct unit test.
+- **Two things the tests surfaced.**
+  - Request bodies are not schema-validated at the edge; the domain refuses bad values with a precise
+    reason. Recorded as an open hardening item.
+  - `PolicySet` needed a safe way to add a tenant's policy at runtime.
 
 ## Decisions Needed From the Product Owner
 
