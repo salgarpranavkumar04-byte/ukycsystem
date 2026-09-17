@@ -45,7 +45,7 @@ PII lint.
 | 6 | P1.4 / S1 | Hard-gate catalogue, evaluated outside scoring ✅ |
 | 7 | P1.4 / S2, S3, S4 | `ScoringEngine` contract and `score-stub-v0`: pure, deterministic, versioned, keyed input hash ✅ |
 | 8 | P1.4 / S5, S6 | Policy engine from versioned configuration; manual review bounded and supersession rather than mutation ✅ |
-| 9 | P1.5 / S1, S2, S3 | Identity Block: append-only versions, encrypted claims, institution-scoped lookup index, cascades |
+| 9 | P1.5 / S1, S2, S3 | Identity Block: append-only versions, encrypted claims, institution-scoped lookup index, cascades ✅ |
 | 10 | P1.5 / S4 | Holder biometric reference: consent-gated enrolment, `biometric` KEK, destruction on withdrawal |
 | 11 | P1.3 / S2, S3 | Session orchestration end to end: stage advance, hard-gate short-circuit, `INSUFFICIENT_EVIDENCE`, manual review |
 | 12 | P1.5 / S5 | Gate 1A evidence: end-to-end test, reproducibility, gate checklist, sprint review and retrospective |
@@ -227,6 +227,51 @@ another — caught at iteration 15.
 - **Mutation checks.** Fifteen code mutations were each caught. The two that first survived were
   "first outcome wins" and a mutation that did not compile; tests now cover order-independent combining.
 
+**Practical note on Batch 9.**
+
+- **Versions are guarded in the database, not only in Go.**
+  - An insert into `identity_block_versions` needs a standing VERIFIED decision for the same session and
+    must be the block's current version number.
+  - The block's version pointer moves by one at a time.
+  - A deferred constraint trigger refuses a pointer to a version that was not written in the same
+    transaction.
+  - Versions are append-only, and ownership and provenance columns are immutable.
+  - Disabling the admissibility trigger made its test fail.
+- **Stand-in documents carry no names or dates of birth**, by batch 5's design. Block claims therefore
+  allow a fixture `subject_token` in place of a legal name, and the lookup index includes it. A stand-in
+  block and a real one for the same person would not collide, which is acceptable for fixtures and
+  written down.
+- **Material change is computed without decryption.** Each version records institution-keyed
+  fingerprints per claim. Legal name, date of birth, subject token and the primary document are
+  material; address, nationality and a renewed secondary document are not. Re-verifying the same
+  documents under new record ids is not a change. A key rotation makes everything count as changed.
+- **The CHECK constraints shaped the service.** Several constraints require a value in the same UPDATE
+  that changes state: an operational block must have a due date, a suspended block must name its
+  suspension, and an ended block must have a retention date.
+  - The service generates the suspension id itself rather than waiting for the kernel's event id.
+  - The due date and retention date are written as `now()` in that UPDATE, then set to
+    `now() + interval` in the same transaction.
+- **Cascades.** A dependent interface locks its rows with the block and applies inside the unit, and a
+  failing dependent rolls back the block transition. Phase 1A's only real dependent is the biometric
+  reference (batch 10); credentials and links are Phase 1B dependents.
+  - Reinstatement hands dependents the id of the suspension being ended.
+  - Close and revoke from SUSPENDED also carry it.
+- **Purge.**
+  - Destroys every version's claims key.
+  - Drops the lookup index; a CHECK constraint refuses a purged block that keeps one.
+  - Schedules the block's sessions' raw documents for purge.
+  - Refuses while retention runs or while any of that material is under legal hold.
+- **Two Definition of Done items closed.**
+  - A schema introspection test flags every column whose name looks like personal data unless it has
+    been reviewed with a reason; a planted `identity_blocks.legal_name` column failed it.
+  - Lookup indexes and fingerprints differ across institutions for the same person.
+- **A down-migration defect, found by a mutation round-trip.** Rolling back 000013 left
+  `verification_sessions.block_id` values behind, so re-applying the migration failed on the new foreign
+  key and left the database dirty. The down migration now clears them first; the round-trip with blocks
+  present has been re-run.
+- **Mutation checks.** Twelve code mutations and one trigger mutation were each caught. The legal-hold
+  mutation was caught by the material state machine as well as the guard: two layers.
+
 **Why orchestration comes late (batch 11).** The session FSM lands in batch 1 because everything else
 hangs off its states, but *driving* it needs checks, evidence, gates, scoring and policy to exist.
 Writing the orchestrator first would mean writing it twice.
@@ -250,8 +295,8 @@ through hand-made fixtures.
 - [x] A worker crash yields `TIMED_OUT` via lease expiry and a new attempt; a late result for a
       terminal check is discarded and audited
 - [x] `score-stub-v0` is deterministic across 1000 runs and process restarts; `0 ≤ score ≤ 1000`
-- [ ] No plaintext PII column exists, asserted by schema introspection
-- [ ] `lookup_index` is not comparable across institutions
+- [x] No plaintext PII column exists, asserted by schema introspection
+- [x] `lookup_index` is not comparable across institutions
 - [x] Stand-ins are compiled only under the `dev` build tag and refuse to start unless `ENV=dev`
 - [x] Purging raw material destroys the key, after which decryption fails
 - [ ] End-to-end test: session → stand-in evidence → gates → stub score → policy → decision → active

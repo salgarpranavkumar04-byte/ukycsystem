@@ -39,10 +39,12 @@ not a document store, not a biometric store, and never a cross-institution recor
 | `current_version_no` | int | Points to the latest immutable version. |
 | `cdd_due_at` | timestamptz | Next periodic CDD refresh due (institution policy; **requires legal review (Phase 6)** for periods). |
 | `cdd_risk_category` | enum, **institution-internal** | Never exported, never in credentials or links. |
-| `lookup_index` | HMAC-SHA-256 under an **institution-scoped** index key over normalised name + DOB + primary OVD number | Only for the institution's own duplicate detection and sanctions/PEP screening. Keys differ per institution, so values are **not comparable across institutions**. Explicitly not a cross-institution blind index (Phase 5). |
+| `lookup_index` | HMAC-SHA-256 under an **institution-scoped** index key over normalised name + DOB + primary OVD type and number (NFKC-folded, case- and separator-insensitive). Stand-in documents carry a fixture subject token instead of name and DOB, and the token is part of the input | Only for the institution's own duplicate detection and sanctions/PEP screening. Keys differ per institution, so values are **not comparable across institutions**. Explicitly not a cross-institution blind index (Phase 5). |
 | `created_from_session_id` | FK | Provenance. |
 | `origin` | `DIRECT_ONBOARDING` \| `ONBOARDING_REUSE` | How the block came to exist (`LINK_ONLY` sessions link an existing block and never create one). |
-| `closed_at`, `revoked_at`, `archived_until` | timestamptz | Lifecycle. |
+| `suspension_id` | UUID | The suspension in force. A reinstate, close or revoke cascade names it, so dependents reverse exactly what that suspension did. |
+| `lifecycle_reason` | reason code | Why the last institution-initiated lifecycle change happened. |
+| `closed_at`, `revoked_at`, `archived_at`, `retention_until`, `purged_at` | timestamptz | Lifecycle. `retention_until` is set on close or revoke from the institution's retention period (**requires legal review (Phase 6)**). |
 
 **`identity_block_versions`** (immutable, append-only)
 
@@ -51,7 +53,8 @@ not a document store, not a biometric store, and never a cross-institution recor
 | `block_id`, `version_no` | PK | — |
 | `claims_ct` | AES-256-GCM envelope (C3) under the owner's `pii` KEK | Claim values: `legal_name`, `date_of_birth`, `address`, `ovd_references[]` (type, masked number, issuing authority, expiry), `nationality`, as policy requires. |
 | `claim_names[]` | plaintext list | Which claims exist; no values. |
-| `claim_schema_version` | text | — |
+| `claim_schema_version` | text | `ukyc.identity-block-claims.v1` |
+| `claim_fingerprints`, `fingerprint_key_version` | institution-keyed HMAC per claim | Lets a refresh compute `changed_claim_names` and `material_change` without decrypting the previous version. Under a different key version everything counts as changed, so a rotation never under-reports. |
 | `source_session_id`, `source_decision_id` | FK | The session that produced this version. |
 | `ovd_record_ids[]`, `evidence_ids[]` | FK arrays | Provenance. |
 | `material_change` | bool + `changed_claim_names[]` | Drives credential cascades ([§7.4](#74-lifecycle-and-cascades)). |
@@ -77,6 +80,12 @@ institutions' identifiers, global identifiers, plaintext PII, reliance links.
 
 Lifecycle: `PROVISIONAL → ACTIVE ↔ SUSPENDED → CLOSED | REVOKED → ARCHIVED → PURGED`, and
 `PROVISIONAL → DISCARDED`. Full table: [10 §30.9](10-state-machines.md#309-identity-block).
+
+**Phase 1A implementation.** Cascades run through a `Dependent` interface, inside the block transition's
+unit, with every dependent row locked alongside the block in the canonical order. If any dependent
+fails, the block transition rolls back with it. Phase 1A's only dependent is the Holder Biometric
+Reference. The credential, reliance-link and notice columns below arrive in Phase 1B as further
+dependents, not as changes to the block.
 
 | Block transition | Effect on this institution's credentials | Effect on its Holder Biometric Reference | Effect on reliance links **where this block is the relier block** | Notices to reliers of **this institution's credentials** |
 |---|---|---|---|---|

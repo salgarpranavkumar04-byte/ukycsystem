@@ -15,6 +15,7 @@ import (
 	// Blank imports register each aggregate's state machine with the fsm
 	// registry via its init. Add a line here when a new machine lands, or its
 	// constraint silently stops being checked.
+	_ "ukyc/services/api-gateway/internal/domain/identityblock"
 	_ "ukyc/services/api-gateway/internal/domain/institution"
 	_ "ukyc/services/api-gateway/internal/domain/ovd"
 	_ "ukyc/services/api-gateway/internal/domain/policy"
