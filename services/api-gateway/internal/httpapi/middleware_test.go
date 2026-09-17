@@ -420,45 +420,58 @@ func TestTheHandlerStillReadsTheBodyBehindTheIdempotencyMiddleware(t *testing.T)
 }
 
 func TestConcurrentRetriesRunTheHandlerOnce(t *testing.T) {
-	slow := make(chan struct{})
+	// Deterministic rather than timed: the duplicates are sent only once the
+	// first request is provably inside its handler, and the handler is released
+	// only after they have all been answered. An earlier version slept 200 ms and
+	// hoped; under the full race-detector suite the duplicates arrived after the
+	// first request had finished, and the test failed on scheduling alone.
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+
 	h := newHarness(t, []string{"onboarding"}, authz.ActionSessionCreate,
 		func(w http.ResponseWriter, r *http.Request) {
-			<-slow
+			once.Do(func() { close(started) })
+			<-release
 			okHandler(w, r)
 		})
 
 	idem := "idem-" + uuid.NewString()
 
-	var (
-		wg        sync.WaitGroup
-		mu        sync.Mutex
-		statuses  []int
-		conflicts int
-	)
-	for range 6 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			resp := h.do(t, requestOpts{key: h.apiKey, idem: idem, body: `{}`})
-			mu.Lock()
-			defer mu.Unlock()
-			statuses = append(statuses, resp.StatusCode)
-			if resp.StatusCode == http.StatusConflict {
-				conflicts++
-			}
-		}()
+	firstStatus := make(chan int, 1)
+	go func() {
+		resp := h.do(t, requestOpts{key: h.apiKey, idem: idem, body: `{}`})
+		firstStatus <- resp.StatusCode
+	}()
+
+	<-started
+
+	// While the first request holds the key, every duplicate is told to retry.
+	for i := range 5 {
+		resp := h.do(t, requestOpts{key: h.apiKey, idem: idem, body: `{}`})
+		if resp.StatusCode != http.StatusConflict {
+			t.Fatalf("duplicate %d during the original got %d, want 409", i+1, resp.StatusCode)
+		}
+		body := decodeError(t, resp)
+		if body["code"] != string(httpapi.CodeConflict) || body["retryable"] != true {
+			t.Fatalf("duplicate %d got %v; it must be a retryable CONFLICT", i+1, body)
+		}
 	}
 
-	// Let the in-flight duplicates pile up before the first one finishes.
-	time.Sleep(200 * time.Millisecond)
-	close(slow)
-	wg.Wait()
+	close(release)
+	if got := <-firstStatus; got != http.StatusCreated {
+		t.Fatalf("the original request got %d, want 201", got)
+	}
+
+	// After it completes, a retry replays the stored answer.
+	replay := h.do(t, requestOpts{key: h.apiKey, idem: idem, body: `{}`})
+	if replay.StatusCode != http.StatusCreated || replay.Header.Get("Idempotent-Replay") != "true" {
+		t.Fatalf("a retry after completion got %d (replay=%q), want the stored 201",
+			replay.StatusCode, replay.Header.Get("Idempotent-Replay"))
+	}
 
 	if h.calls.Load() != 1 {
 		t.Fatalf("the handler ran %d times for one idempotency key, want 1", h.calls.Load())
-	}
-	if conflicts == 0 {
-		t.Fatalf("no duplicate was told to retry; statuses were %v", statuses)
 	}
 }
 

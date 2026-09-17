@@ -122,12 +122,28 @@ func (w *CheckWorker) Run(ctx context.Context, ref CheckRef) error {
 
 	switch {
 	case snap.state == CheckRequested:
-		if err := w.checks.Claim(ctx, ref, w.name, w.lease, "claim:"+ref.CheckID.String()); err != nil {
+		// The command id names this worker as well as the check. With the check
+		// alone, a rival worker's claim was indistinguishable from a replay of
+		// this one's: it came back as a success and both workers called the
+		// provider. Named per worker, a rival's claim is a different command and
+		// loses; this worker replaying its own claim after a restart is still a
+		// replay and resumes.
+		if err := w.checks.Claim(ctx, ref, w.name, w.lease, "claim:"+ref.CheckID.String()+":"+w.name); err != nil {
 			if fsm.IsCode(err, fsm.CodeIllegalTransition) || fsm.IsCode(err, fsm.CodeConflict) {
 				// Another worker got there first. Its job now.
 				return nil
 			}
 			return err
+		}
+		// Confirm the lease is actually ours before doing any work. A claim that
+		// returned success is not proof on its own, and the provider call is the
+		// expensive, externally visible part.
+		held, err := w.snapshot(ctx, ref)
+		if err != nil {
+			return err
+		}
+		if held.state != CheckInProgress || held.leasedBy != w.name {
+			return nil
 		}
 	case snap.state == CheckInProgress && snap.leasedBy == w.name && snap.leaseValid:
 		// This worker claimed it before a restart and still holds it: resume.

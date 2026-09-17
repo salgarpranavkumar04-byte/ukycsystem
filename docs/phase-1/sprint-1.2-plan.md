@@ -89,6 +89,18 @@ point for accountable events that are not transitions, because silently discardi
 provider that routinely answers after its deadline. Provider error text is never stored — it is
 written by someone else and could carry the value it failed on — only a code.
 
+A defect shipped in the batch 3 commit and was fixed in the next. Workers claimed with the command id
+`claim:<check>`, so a rival worker's claim was indistinguishable from a *replay* of the winner's: it
+returned success and both workers called the provider (7 of 10 race-detector runs). The claim id now
+names the worker, and a worker re-reads the lease before calling out. The batch 3 commit went in with
+that test failing because the verification command used `;` rather than gating the commit on the
+suite's exit status; commits are now gated. The gate then caught two older flakes on its first runs,
+both timing- or probability-dependent assertions rather than defects: a Sprint 1.1 idempotency test
+that slept 200 ms and hoped duplicates overlapped (now sequenced deterministically), and a batch 9
+stream test asserting a one-byte random plaintext does not appear in ~41 bytes of ciphertext, which
+it does about 15% of the time by chance (now applied only from 16 bytes; the other containment
+assertions were checked and are below one in a million).
+
 **Why orchestration comes late (batch 11).** The session FSM lands in batch 1 because everything else
 hangs off its states, but *driving* it needs checks, evidence, gates, scoring and policy to exist.
 Writing the orchestrator first would mean writing it twice.

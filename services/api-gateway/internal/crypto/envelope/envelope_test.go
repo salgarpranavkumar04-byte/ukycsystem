@@ -396,7 +396,11 @@ func TestStreamRoundTripAtSeveralSizes(t *testing.T) {
 			}
 
 			ciphertext := sealStream(t, key, plaintext)
-			if size > 0 && bytes.Contains(ciphertext, plaintext) {
+			// Only meaningful for a plaintext long enough not to turn up by
+			// chance. A single random byte appears somewhere in ~41 bytes of
+			// ciphertext about 15% of the time, which made this assertion fail
+			// intermittently for the one-byte case without anything being wrong.
+			if size >= 16 && bytes.Contains(ciphertext, plaintext) {
 				t.Fatal("the stream contains its plaintext")
 			}
 
