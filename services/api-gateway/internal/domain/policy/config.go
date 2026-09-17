@@ -1,0 +1,319 @@
+// Package policy turns gate results, evidence and a score result into a
+// decision, under an institution's versioned configuration
+// (docs/phase-1/09-scoring-and-policy-boundaries.md §28).
+//
+// It does not call providers, compute features or change evidence. Decide is a
+// pure function of its input and the policy file; the file's digest is on every
+// decision, so any decision can be traced to the exact rules that produced it.
+package policy
+
+import (
+	"bytes"
+	"crypto/sha256"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"slices"
+	"sort"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/santhosh-tekuri/jsonschema/v6"
+	"go.yaml.in/yaml/v3"
+
+	"ukyc/services/api-gateway/internal/domain/gates"
+	"ukyc/services/api-gateway/internal/domain/verification"
+)
+
+//go:embed policy-v1.schema.json
+var schemaV1 []byte
+
+// compiledSchema is compiled once; a schema that does not compile is a build
+// defect, not a runtime condition.
+var compiledSchema = func() *jsonschema.Schema {
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(schemaV1))
+	if err != nil {
+		panic(fmt.Sprintf("policy: embedded schema is not JSON: %v", err))
+	}
+	// Registered under its $id, so validation errors name the schema rather
+	// than a path on whichever machine the service happens to run.
+	const id = "https://ukyc.local/schemas/policy-v1.schema.json"
+	c := jsonschema.NewCompiler()
+	if err := c.AddResource(id, doc); err != nil {
+		panic(fmt.Sprintf("policy: add schema: %v", err))
+	}
+	s, err := c.Compile(id)
+	if err != nil {
+		panic(fmt.Sprintf("policy: compile schema: %v", err))
+	}
+	return s
+}()
+
+// Rule names in the configuration.
+const (
+	RuleDuplicateBlockFound = "duplicate_block_found"
+	RuleSanctionsHit        = "sanctions_hit"
+	RuleSanctionsUnknown    = "sanctions_unknown"
+)
+
+// ruleEvidence is the check a rule reads. A rule over a check the policy never
+// runs could never fire, which is a configuration mistake worth refusing.
+var ruleEvidence = map[string]verification.EvidenceType{
+	RuleDuplicateBlockFound: verification.EvidenceDuplicateCheck,
+	RuleSanctionsHit:        verification.EvidenceSanctionsScreening,
+	RuleSanctionsUnknown:    verification.EvidenceSanctionsScreening,
+}
+
+// file is the configuration as written.
+type file struct {
+	PolicyVersion string `yaml:"policy_version"`
+	InstitutionID string `yaml:"institution_id"`
+	Environment   string `yaml:"environment"`
+	Onboarding    struct {
+		Initial contextFile `yaml:"initial"`
+	} `yaml:"onboarding"`
+}
+
+type contextFile struct {
+	Gates                []string          `yaml:"gates"`
+	RequiredChecks       []string          `yaml:"required_checks"`
+	OptionalChecks       []string          `yaml:"optional_checks"`
+	AttemptCaps          map[string]int    `yaml:"attempt_caps"`
+	InsufficientEvidence map[string]string `yaml:"insufficient_evidence"`
+	Rules                map[string]string `yaml:"rules"`
+	Scoring              struct {
+		ModelVersion string `yaml:"model_version"`
+		UseScore     bool   `yaml:"use_score"`
+	} `yaml:"scoring"`
+	ManualReview struct {
+		SLAHours int  `yaml:"sla_hours"`
+		FourEyes bool `yaml:"four_eyes"`
+	} `yaml:"manual_review"`
+}
+
+// Policy is a validated, immutable institution policy.
+type Policy struct {
+	version       string
+	digest        string
+	institutionID uuid.UUID
+	environment   string
+	contexts      map[contextKey]*Context
+}
+
+type contextKey struct{ sessionType, subtype string }
+
+// Context is the policy for one session type and subtype.
+type Context struct {
+	SessionType    string
+	Subtype        string
+	Gates          []gates.ID
+	RequiredChecks []verification.EvidenceType
+	OptionalChecks []verification.EvidenceType
+	attemptCaps    map[string]int
+	insufficient   map[string]Outcome
+	rules          map[string]Outcome
+	ModelVersion   string
+	ReviewSLA      time.Duration
+	FourEyes       bool
+}
+
+// Version is the policy_version.
+func (p *Policy) Version() string { return p.version }
+
+// Digest is "sha256:" and the hex SHA-256 of the file exactly as loaded.
+func (p *Policy) Digest() string { return p.digest }
+
+// InstitutionID is the institution the policy governs.
+func (p *Policy) InstitutionID() uuid.UUID { return p.institutionID }
+
+// Context returns the policy for a session type and subtype.
+func (p *Policy) Context(sessionType, subtype string) (*Context, error) {
+	c, ok := p.contexts[contextKey{sessionType, subtype}]
+	if !ok {
+		return nil, fmt.Errorf("policy %s has no configuration for %s/%s sessions", p.version, sessionType, subtype)
+	}
+	return c, nil
+}
+
+// AttemptCap is the attempt cap for a check type.
+func (c *Context) AttemptCap(check verification.EvidenceType) int {
+	if n, ok := c.attemptCaps[string(check)]; ok {
+		return n
+	}
+	return c.attemptCaps["default"]
+}
+
+// ErrInvalid wraps every reason a policy file is refused.
+var ErrInvalid = errors.New("policy: invalid policy file")
+
+// Parse validates and loads a policy file for a deployment environment.
+//
+// Three layers, each catching what the one before cannot: the JSON Schema
+// (shape, enums, ranges, unknown keys), a strict decode (the struct and the
+// schema agree), and semantic checks that span fields (a policy cannot drop a
+// catalogued gate, or configure a rule for a check it never runs).
+func Parse(raw []byte, deploymentEnv string) (*Policy, error) {
+	var generic any
+	if err := yaml.Unmarshal(raw, &generic); err != nil {
+		return nil, fmt.Errorf("%w: not YAML: %v", ErrInvalid, err)
+	}
+	instance, err := toJSONValue(generic, "$")
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	if err := compiledSchema.Validate(instance); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+
+	var f file
+	dec := yaml.NewDecoder(bytes.NewReader(raw))
+	dec.KnownFields(true)
+	if err := dec.Decode(&f); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+
+	if f.Environment != deploymentEnv {
+		return nil, fmt.Errorf("%w: policy is for environment %q, this deployment is %q", ErrInvalid, f.Environment, deploymentEnv)
+	}
+	institutionID, err := uuid.Parse(f.InstitutionID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: institution_id: %v", ErrInvalid, err)
+	}
+
+	initial, err := buildContext(gates.SessionFull, "INITIAL", f.Onboarding.Initial)
+	if err != nil {
+		return nil, fmt.Errorf("%w: onboarding.initial: %v", ErrInvalid, err)
+	}
+
+	sum := sha256.Sum256(raw)
+	return &Policy{
+		version:       f.PolicyVersion,
+		digest:        fmt.Sprintf("sha256:%x", sum),
+		institutionID: institutionID,
+		environment:   f.Environment,
+		contexts:      map[contextKey]*Context{{gates.SessionFull, "INITIAL"}: initial},
+	}, nil
+}
+
+func buildContext(sessionType, subtype string, cf contextFile) (*Context, error) {
+	c := &Context{
+		SessionType: sessionType, Subtype: subtype,
+		attemptCaps:  map[string]int{},
+		insufficient: map[string]Outcome{},
+		rules:        map[string]Outcome{},
+		ModelVersion: cf.Scoring.ModelVersion,
+		ReviewSLA:    time.Duration(cf.ManualReview.SLAHours) * time.Hour,
+		FourEyes:     cf.ManualReview.FourEyes,
+	}
+
+	catalogue, err := gates.Catalogue(sessionType)
+	if err != nil {
+		return nil, err
+	}
+	for _, g := range cf.Gates {
+		id := gates.ID(g)
+		if !slices.Contains(catalogue, id) {
+			// Known to the schema, but not evaluated for this session type: a
+			// decision would wait for a result that never comes.
+			return nil, fmt.Errorf("gate %s is not evaluated for %s sessions", g, sessionType)
+		}
+		c.Gates = append(c.Gates, id)
+	}
+	for _, id := range catalogue {
+		if !slices.Contains(c.Gates, id) {
+			return nil, fmt.Errorf("gate %s is in the catalogue for %s sessions and cannot be removed", id, sessionType)
+		}
+	}
+
+	for _, ch := range cf.RequiredChecks {
+		c.RequiredChecks = append(c.RequiredChecks, verification.EvidenceType(ch))
+	}
+	for _, ch := range cf.OptionalChecks {
+		if slices.Contains(cf.RequiredChecks, ch) {
+			return nil, fmt.Errorf("check %s is both required and optional", ch)
+		}
+		c.OptionalChecks = append(c.OptionalChecks, verification.EvidenceType(ch))
+	}
+	gated, err := gates.GatedEvidence(sessionType)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range gated {
+		if !slices.Contains(c.RequiredChecks, t) {
+			return nil, fmt.Errorf("check %s backs a hard gate and must be required", t)
+		}
+	}
+
+	for k, v := range cf.AttemptCaps {
+		if k != "default" && !c.runs(verification.EvidenceType(k)) {
+			return nil, fmt.Errorf("attempt cap for %s, which this policy does not run", k)
+		}
+		c.attemptCaps[k] = v
+	}
+	for k, v := range cf.InsufficientEvidence {
+		c.insufficient[k] = Outcome(v)
+	}
+	for k, v := range cf.Rules {
+		if !c.runs(ruleEvidence[k]) {
+			return nil, fmt.Errorf("rule %s reads %s, which this policy does not run", k, ruleEvidence[k])
+		}
+		c.rules[k] = Outcome(v)
+	}
+	return c, nil
+}
+
+func (c *Context) runs(t verification.EvidenceType) bool {
+	return slices.Contains(c.RequiredChecks, t) || slices.Contains(c.OptionalChecks, t)
+}
+
+// toJSONValue converts decoded YAML into the value space JSON Schema
+// validates, refusing what JSON cannot express. YAML can spell .inf and .nan;
+// a policy threshold that is not a finite number is refused here, before any
+// rule could compare against it.
+func toJSONValue(v any, path string) (any, error) {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			conv, err := toJSONValue(x[k], path+"."+k)
+			if err != nil {
+				return nil, err
+			}
+			out[k] = conv
+		}
+		return out, nil
+	case map[any]any:
+		return nil, fmt.Errorf("%s: mapping keys must be strings", path)
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			conv, err := toJSONValue(e, fmt.Sprintf("%s[%d]", path, i))
+			if err != nil {
+				return nil, err
+			}
+			out[i] = conv
+		}
+		return out, nil
+	case float64:
+		if math.IsInf(x, 0) || math.IsNaN(x) {
+			return nil, fmt.Errorf("%s: non-finite number", path)
+		}
+		return json.Number(fmt.Sprint(x)), nil
+	case int:
+		return json.Number(fmt.Sprint(x)), nil
+	case int64:
+		return json.Number(fmt.Sprint(x)), nil
+	case uint64:
+		return json.Number(fmt.Sprint(x)), nil
+	case string, bool, nil:
+		return x, nil
+	}
+	return nil, fmt.Errorf("%s: unsupported value of type %T", path, v)
+}

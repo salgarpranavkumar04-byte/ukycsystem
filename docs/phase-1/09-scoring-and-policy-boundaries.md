@@ -210,47 +210,56 @@ catalogue for their context.
 
 ### 28.3 Policy Configuration
 
-Versioned file per institution, loaded at start-up, with its SHA-256 recorded in `policy_version` metadata.
-Any change is a new version. The file is validated against a JSON Schema: unknown gate ids rejected,
-thresholds finite and in range, references to known check types only.
+Versioned file per institution, loaded at start-up. Every decision records the `policy_version` and the
+`policy_digest`, which is the SHA-256 of the file exactly as loaded, so any change to the file,
+comments included, is a new digest. Validation has three layers:
+
+1. **JSON Schema** (`internal/domain/policy/policy-v1.schema.json`). It rejects:
+   - unknown keys and unknown gate ids
+   - unknown check types
+   - out-of-range integers
+   - an insufficient-evidence or rule outcome of `VERIFIED`
+   - `use_score: true`
+2. **Strict decode.** It rejects duplicate keys and non-string keys. Non-finite numbers (`.inf`,
+   `.nan`) are refused before schema validation.
+3. **Semantic checks.** They reject:
+   - a policy that removes a catalogued gate, or adds one not evaluated for the session type
+   - a gate-backed check that is not required
+   - a check listed as both required and optional
+   - a rule or attempt cap for a check the policy does not run
+   - a policy whose `environment` is not the deployment's
+
+Check names are the evidence catalogue names (§13.3); a check of type `LIVENESS` produces evidence of type
+`LIVENESS`. Phase 1A configures `onboarding.initial` only. The relying-party, issuance and reuse sections
+are Phase 1B and, until then, are unknown keys the schema refuses.
 
 ```yaml
 policy_version: policy-v1.0.0
-institution_id: inst_01HBANKA
+institution_id: 0192f000-0000-7000-8000-00000000a001
 environment: dev
 onboarding:
   initial:
-    required_checks: [OVD_SOURCE_SIGNATURE, OVD_INTEGRITY, OVD_EXPIRY, INITIAL_LIVENESS, IDENTITY_MATCH, DUPLICATE_BLOCK_CHECK, SANCTIONS_SCREENING]
-    optional_checks: [BIOMETRIC_AUTH, INSTITUTION_OSV_REVIEW]
-    attempt_caps: { default: 3 }
-    insufficient_evidence:
+    gates: [HG-DOC-SIG, HG-DOC-INT, HG-DOC-EXP, HG-LIVE-INIT, HG-IDMATCH, HG-CAPTURE, HG-PROV, HG-FRESH]
+    required_checks: [DOCUMENT_SOURCE_SIGNATURE, DOCUMENT_INTEGRITY, DOCUMENT_EXPIRY, LIVENESS, IDENTITY_MATCH]
+    optional_checks: [DUPLICATE_CHECK, SANCTIONS_SCREENING]
+    attempt_caps: { default: 3, LIVENESS: 5 }
+    insufficient_evidence:          # MANUAL_REVIEW or REJECTED only; never VERIFIED
+      default: MANUAL_REVIEW
       PROVIDER_UNAVAILABLE: MANUAL_REVIEW
       PROVIDER_TIMEOUT: MANUAL_REVIEW
       LOW_QUALITY: REJECTED
       TRUST_DATA_STALE: MANUAL_REVIEW
-    rules:
+    rules:                          # MANUAL_REVIEW or REJECTED only
       duplicate_block_found: MANUAL_REVIEW
       sanctions_hit: MANUAL_REVIEW
       sanctions_unknown: MANUAL_REVIEW
     scoring: { model_version: score-stub-v0, use_score: false }
-    issue_credential: true
-    portable_claims: [legal_name, date_of_birth, address]
-    max_credential_age_days: 365
-    manual_review_sla_hours: 72
-relying:
-  accepted_issuers: [inst_01HBANKA]
-  purposes:
-    ACCOUNT_OPENING:
-      min_overall_assurance: AL2
-      allow_reliance_basis: false
-      allow_suspect_credentials: false
-      max_status_age_seconds: 900
-      max_snapshot_age_seconds: 600
-      allowed_provider_classes: [STAND_IN]      # dev only; HG-PROV enforces per ENV
-  reuse_onboarding:
-    required_checks: [CREDENTIAL_REUSE_INTAKE, SANCTIONS_SCREENING]
-    scoring: { model_version: score-stub-v0, use_score: false }
+    manual_review: { sla_hours: 72, four_eyes: true }
 ```
+
+**Phase 1B additions** (not yet accepted by the schema): `issue_credential`, `portable_claims`,
+`max_credential_age_days`, the `relying` section (`accepted_issuers`, per-purpose assurance, reliance and
+provenance acceptance, status and snapshot freshness) and `reuse_onboarding`.
 
 ### 28.4 Decision Rules v1
 
@@ -264,6 +273,13 @@ relying:
 | 4 | Any `rules` condition true | Rule outcome | Rule reason |
 | 5 | `use_score = true` and score below configured threshold | Configured outcome | `SCORE_BELOW_THRESHOLD` (disabled in v1) |
 | 6 | Otherwise | `VERIFIED` | — |
+
+**Combining.** Where several reasons or rules apply, the strictest outcome wins
+(`REJECTED` > `MANUAL_REVIEW` > `VERIFIED`), whatever order they arrive in. An insufficient-evidence
+reason with no entry of its own takes `default`. Row 4 also covers a `FAIL` that no gate evaluated and no
+configured rule reads, for example a failed signature on a supporting document. That outcome is
+`MANUAL_REVIEW` with `UNHANDLED_EVIDENCE_FAILURE`: a failure is never read as a pass because nothing
+mentioned it.
 
 **Transfer pre-disclosure acceptance** (assertion E; no scoring):
 
@@ -292,6 +308,7 @@ transitions accordingly. A reviewer **cannot** resolve to `VERIFIED` when a hard
 | `reason_codes[]` | — |
 | `gate_results` | `{gate_id: PASS \| FAIL \| UNKNOWN}` |
 | `score_result_id` | Nullable |
+| `rule` | The §28.4 row (`R1_HARD_GATE_FAILED` … `R6_OTHERWISE`) or `REVIEWER_RESOLUTION` |
 | `policy_version`, `policy_digest` | — |
 | `basis` | `AUTOMATED` \| `MANUAL_REVIEW` |
 | `decided_by` | Principal (system or reviewer pseudonymous id) |

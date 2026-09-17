@@ -59,6 +59,12 @@ const (
 	// ReasonNoIdentityDocument means an onboarding session reached its gates
 	// without a single identity document to check.
 	ReasonNoIdentityDocument = "NO_IDENTITY_DOCUMENT"
+	// ReasonDocSigInvalid is HG-DOC-SIG's reason when the failing evidence
+	// named none of its own.
+	ReasonDocSigInvalid = "DOC_SIG_INVALID"
+	// ReasonUnspecified stands in for a FAIL or UNKNOWN that carried no reason.
+	// The result is what matters; a missing explanation never softens it.
+	ReasonUnspecified = "REASON_UNSPECIFIED"
 )
 
 // Evidence is the view of one live evidence record a gate needs.
@@ -159,6 +165,34 @@ const (
 	SessionReuse = "ONBOARDING_REUSE"
 )
 
+// Catalogue lists the gates Evaluate runs for a session type, in order. A
+// policy may add to this set and never remove from it (§28.2).
+func Catalogue(sessionType string) ([]ID, error) {
+	switch sessionType {
+	case SessionFull:
+		return []ID{DocSig, DocIntegrity, DocExpiry, LiveInitial, IdentityMat, Capture, Provenance, Freshness}, nil
+	case SessionReuse:
+		return []ID{ReuseIntake, Provenance, Freshness}, nil
+	}
+	return nil, fmt.Errorf("gates: no catalogue for session type %q", sessionType)
+}
+
+// GatedEvidence lists the evidence types the catalogue for a session type
+// cannot pass without. A check plan that did not require them could never
+// reach a decision other than insufficient evidence.
+func GatedEvidence(sessionType string) ([]verification.EvidenceType, error) {
+	switch sessionType {
+	case SessionFull:
+		return []verification.EvidenceType{
+			verification.EvidenceDocumentSourceSignature, verification.EvidenceDocumentIntegrity,
+			verification.EvidenceDocumentExpiry, verification.EvidenceLiveness, verification.EvidenceIdentityMatch,
+		}, nil
+	case SessionReuse:
+		return []verification.EvidenceType{verification.EvidenceCredentialReuse}, nil
+	}
+	return nil, fmt.Errorf("gates: no catalogue for session type %q", sessionType)
+}
+
 // classPermitted is §13.6: which provider classes may satisfy a gate where.
 func classPermitted(class verification.ProviderClass, env string) bool {
 	switch class {
@@ -243,29 +277,44 @@ func verdict(gate ID, records []Evidence, failReason string) Outcome {
 	}
 
 	out := Outcome{Gate: gate, Result: verification.ResultPass}
+	// The verdict follows the results, never the reasons: a FAIL that arrives
+	// without a reason code is still a FAIL.
+	var failed, unknown bool
 	var failReasons, unknownReasons []string
 	for _, e := range records {
 		out.EvidenceIDs = append(out.EvidenceIDs, e.ID)
 		switch e.Result {
 		case verification.ResultFail:
-			if failReason != "" {
+			failed = true
+			switch {
+			case failReason != "":
 				failReasons = append(failReasons, failReason)
-			} else {
+			case len(e.ReasonCodes) > 0:
 				failReasons = append(failReasons, e.ReasonCodes...)
+			case gate == DocSig:
+				failReasons = append(failReasons, ReasonDocSigInvalid)
+			default:
+				failReasons = append(failReasons, ReasonUnspecified)
 			}
 		case verification.ResultUnknown:
-			unknownReasons = append(unknownReasons, e.ReasonCodes...)
+			unknown = true
+			if len(e.ReasonCodes) > 0 {
+				unknownReasons = append(unknownReasons, e.ReasonCodes...)
+			} else {
+				unknownReasons = append(unknownReasons, ReasonUnspecified)
+			}
 		case verification.ResultPass:
 		default:
 			// An unrecognised result is never read as a pass.
+			unknown = true
 			unknownReasons = append(unknownReasons, ReasonEvidenceMissing)
 		}
 	}
 
 	switch {
-	case len(failReasons) > 0:
+	case failed:
 		out.Result, out.ReasonCodes = verification.ResultFail, dedupe(failReasons)
-	case len(unknownReasons) > 0:
+	case unknown:
 		out.Result, out.ReasonCodes = verification.ResultUnknown, dedupe(unknownReasons)
 	}
 	sortIDs(out.EvidenceIDs)
@@ -274,21 +323,24 @@ func verdict(gate ID, records []Evidence, failReason string) Outcome {
 
 func combine(gate ID, parts []Outcome) Outcome {
 	out := Outcome{Gate: gate, Result: verification.ResultPass}
-	var fail, unknown []string
+	var failed, unknown bool
+	var failReasons, unknownReasons []string
 	for _, p := range parts {
 		out.EvidenceIDs = append(out.EvidenceIDs, p.EvidenceIDs...)
 		switch p.Result {
 		case verification.ResultFail:
-			fail = append(fail, p.ReasonCodes...)
+			failed = true
+			failReasons = append(failReasons, p.ReasonCodes...)
 		case verification.ResultUnknown:
-			unknown = append(unknown, p.ReasonCodes...)
+			unknown = true
+			unknownReasons = append(unknownReasons, p.ReasonCodes...)
 		}
 	}
 	switch {
-	case len(fail) > 0:
-		out.Result, out.ReasonCodes = verification.ResultFail, dedupe(fail)
-	case len(unknown) > 0:
-		out.Result, out.ReasonCodes = verification.ResultUnknown, dedupe(unknown)
+	case failed:
+		out.Result, out.ReasonCodes = verification.ResultFail, dedupe(failReasons)
+	case unknown:
+		out.Result, out.ReasonCodes = verification.ResultUnknown, dedupe(unknownReasons)
 	}
 	out.EvidenceIDs = dedupeIDs(out.EvidenceIDs)
 	return out

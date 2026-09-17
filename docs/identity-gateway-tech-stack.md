@@ -59,6 +59,7 @@
 
 - **External REST API:** OpenAPI 3.1, written by hand as the source of truth in `/packages/shared-schemas/openapi`. Generate Go server interfaces and client stubs from it with `oapi-codegen` — this keeps the contract, not the code, authoritative, which matters even solo (it's what lets you regenerate the web SDK's client without hand-editing it).
 - **Webhook/event payload validation:** JSON Schema, validated at the boundary with `santhosh-tekuri/jsonschema`.
+- **Institution policy files (Phase 1A):** YAML, parsed with `go.yaml.in/yaml/v3` (the YAML organisation's maintained v3 line) and validated against an embedded JSON Schema with the same `santhosh-tekuri/jsonschema`, then decoded strictly with unknown fields refused. Chosen over JSON so operators can comment their rules; the digest recorded on each decision is over the file's exact bytes, comments included. See `docs/phase-1/09-scoring-and-policy-boundaries.md` §28.3.
 - **Internal RPC (introduced Phase 3, when `ml-inference-gateway` becomes a separate process):** gRPC + Protocol Buffers, linted for breaking changes with `buf`. Don't introduce gRPC before you have a second real internal service to talk to — Phase 0–2 core-only doesn't need it.
 - **API versioning:** path-based (`/api/v1/...`) per §75, enforced by the OpenAPI spec's server structure, not by convention alone.
 

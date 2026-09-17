@@ -44,7 +44,7 @@ PII lint.
 | 5 | P1.3 / S7, S8, S9 | OVD Record and Raw Document Material as distinct aggregates; streamed encryption; purge by key destruction; `SourceDocumentVerifier` ✅ |
 | 6 | P1.4 / S1 | Hard-gate catalogue, evaluated outside scoring ✅ |
 | 7 | P1.4 / S2, S3, S4 | `ScoringEngine` contract and `score-stub-v0`: pure, deterministic, versioned, keyed input hash ✅ |
-| 8 | P1.4 / S5, S6 | Policy engine from versioned configuration; manual review bounded and supersession rather than mutation |
+| 8 | P1.4 / S5, S6 | Policy engine from versioned configuration; manual review bounded and supersession rather than mutation ✅ |
 | 9 | P1.5 / S1, S2, S3 | Identity Block: append-only versions, encrypted claims, institution-scoped lookup index, cascades |
 | 10 | P1.5 / S4 | Holder biometric reference: consent-gated enrolment, `biometric` KEK, destruction on withdrawal |
 | 11 | P1.3 / S2, S3 | Session orchestration end to end: stage advance, hard-gate short-circuit, `INSUFFICIENT_EVIDENCE`, manual review |
@@ -198,6 +198,35 @@ another — caught at iteration 15.
   suite's imports. A reverse check now requires every generated `<table>_<column>_known` constraint to
   belong to a registered machine; deleting the scoring import fails it.
 
+**Practical note on Batch 8.**
+
+- **The policy file is YAML under an embedded JSON Schema,** with the three validation layers described
+  in [09 §28.3](09-scoring-and-policy-boundaries.md#283-policy-configuration). Phase 1A configures
+  `onboarding.initial` only; the Phase 1B sections are unknown keys and are refused, so nothing from 1B
+  can be configured early. The §28.3 example had drifted from the code's check names and is corrected.
+- **`Decide` and `Resolve` are pure.** A decision records its §28.4 rule, the gate results, the score
+  result, `policy_version` and `policy_digest`. The strictest outcome wins whatever order reasons arrive
+  in, and a FAIL that nothing speaks for becomes `MANUAL_REVIEW(UNHANDLED_EVIDENCE_FAILURE)`, judged
+  per record rather than per type.
+- **The property test found a real batch 6 defect.** A gate decided FAIL by counting reason codes, so a
+  FAIL (or UNKNOWN) arriving with no reason code read as PASS. For `HG-DOC-SIG`, which takes its reasons
+  from the evidence, a forged signature with no reason code passed the gate. Verdicts now follow results.
+  A reasonless FAIL or UNKNOWN gets `DOC_SIG_INVALID` or `REASON_UNSPECIFIED`, and the gate property test
+  now generates reasonless evidence; reintroducing the defect fails both suites.
+- **Decisions live in their own table.** One standing (`FINAL`) decision per session. Only a
+  `MANUAL_REVIEW` outcome can be superseded; the guard gives a 409, and a CHECK constraint also refuses
+  it. Composite foreign keys keep score results and superseded decisions inside the session. The core is
+  immutable by trigger. A resolution must be recorded by a `REVIEWER` actor, and it must supersede.
+- **Tests.**
+  - Every §28.4 row, table-driven.
+  - The insufficient-evidence map, per reason.
+  - 5000 generated sessions: any gate FAIL gives REJECTED whatever the score, and VERIFIED never comes
+    with a gate short of PASS, a FAIL anywhere, or an unscored session.
+  - 1000 generated reviews: VERIFIED over a failed gate is always refused.
+  - Ten direct-SQL attempts, each asserting the exact constraint that refuses it.
+- **Mutation checks.** Fifteen code mutations were each caught. The two that first survived were
+  "first outcome wins" and a mutation that did not compile; tests now cover order-independent combining.
+
 **Why orchestration comes late (batch 11).** The session FSM lands in batch 1 because everything else
 hangs off its states, but *driving* it needs checks, evidence, gates, scoring and policy to exist.
 Writing the orchestrator first would mean writing it twice.
@@ -212,7 +241,7 @@ through hand-made fixtures.
 - [x] Every legal transition succeeds and every illegal one is rejected, for **at least two**
       aggregates, both suites generated from the transition tables — this closes the item Sprint 1.1
       carried. Four aggregates, 423 state/trigger pairs, all from the registry
-- [ ] A hard-gate `FAIL` yields `REJECTED` whatever the score says (property test), and the scoring
+- [x] A hard-gate `FAIL` yields `REJECTED` whatever the score says (property test), and the scoring
       engine is never invoked
 - [ ] `UNKNOWN` evidence and exhausted attempts produce `INSUFFICIENT_EVIDENCE`, never a pass or a zero
 - [x] A retry is a new check row; a `COMPLETED` check produces exactly one evidence record;

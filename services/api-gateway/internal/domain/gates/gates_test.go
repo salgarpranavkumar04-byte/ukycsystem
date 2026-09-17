@@ -387,7 +387,7 @@ func TestAnyGateFailureFailsTheSessionWhateverElseIsTrue(t *testing.T) {
 		docs := []string{"ovd-a", "ovd-b"}[:1+rng.Intn(2)]
 		in := Input{SessionType: SessionFull, Env: envs[rng.Intn(len(envs))], At: now, IdentityDocuments: docs}
 
-		anyFail := false
+		anyFail, anyUnknown := false, false
 		for _, typ := range gated {
 			subjects := []string{"capture"}
 			if typ == verification.EvidenceDocumentSourceSignature || typ == verification.EvidenceDocumentIntegrity ||
@@ -399,10 +399,13 @@ func TestAnyGateFailureFailsTheSessionWhateverElseIsTrue(t *testing.T) {
 					continue // sometimes missing
 				}
 				r := results[rng.Intn(len(results))]
-				if r == verification.ResultFail {
-					anyFail = true
-				}
+				anyFail = anyFail || r == verification.ResultFail
+				anyUnknown = anyUnknown || r == verification.ResultUnknown
 				e := ev(typ, r, s, "SOME_REASON")
+				if rng.Intn(3) == 0 {
+					// Providers do not always explain themselves.
+					e.ReasonCodes = nil
+				}
 				e.ProviderClass = classes[rng.Intn(len(classes))]
 				if rng.Intn(10) == 0 {
 					e.ValidUntil = now.Add(-time.Minute)
@@ -418,8 +421,13 @@ func TestAnyGateFailureFailsTheSessionWhateverElseIsTrue(t *testing.T) {
 		if anyFail && !got.Failed() {
 			t.Fatalf("iteration %d: gated evidence failed but the session did not: %+v", i, got.Outcomes)
 		}
-		if got.Passed() && (anyFail || len(in.Evidence) == 0) {
-			t.Fatalf("iteration %d: passed despite a failure or no evidence", i)
+		if got.Passed() && (anyFail || anyUnknown || len(in.Evidence) == 0) {
+			t.Fatalf("iteration %d: passed despite a failure, an unknown or no evidence", i)
+		}
+		for _, o := range got.Outcomes {
+			if o.Result != verification.ResultPass && len(o.ReasonCodes) == 0 {
+				t.Fatalf("iteration %d: %s is %s with no reason", i, o.Gate, o.Result)
+			}
 		}
 	}
 }
@@ -463,5 +471,65 @@ func TestEvaluateRejectsIncompleteInput(t *testing.T) {
 	in.SessionType = "SOMETHING_ELSE"
 	if _, err := Evaluate(in); err == nil {
 		t.Error("Evaluate accepted an unknown session type")
+	}
+}
+
+// Catalogue is what policy validation trusts; it must be exactly what Evaluate
+// runs, or a policy could be accepted for gates that never execute.
+func TestCatalogueMatchesWhatEvaluateRuns(t *testing.T) {
+	for _, sessionType := range []string{SessionFull, SessionReuse} {
+		in := happy()
+		in.SessionType = sessionType
+		r, err := Evaluate(in)
+		if err != nil {
+			t.Fatalf("%s: Evaluate: %v", sessionType, err)
+		}
+		var ran []ID
+		for _, o := range r.Outcomes {
+			ran = append(ran, o.Gate)
+		}
+		want, err := Catalogue(sessionType)
+		if err != nil {
+			t.Fatalf("Catalogue: %v", err)
+		}
+		if !slices.Equal(ran, want) {
+			t.Fatalf("%s: Evaluate ran %v, Catalogue says %v", sessionType, ran, want)
+		}
+	}
+	if _, err := Catalogue("TRANSFER"); err == nil {
+		t.Fatal("a catalogue was returned for a session type Phase 1A does not have")
+	}
+}
+
+// A FAIL or UNKNOWN is what it says whether or not the provider gave a reason.
+// Found by the policy property test: HG-DOC-SIG takes its reasons from the
+// evidence, and a FAIL with none used to read as a pass.
+func TestAResultWithoutReasonCodesKeepsItsVerdict(t *testing.T) {
+	gated := map[verification.EvidenceType]ID{
+		verification.EvidenceDocumentSourceSignature: DocSig,
+		verification.EvidenceDocumentIntegrity:       DocIntegrity,
+		verification.EvidenceDocumentExpiry:          DocExpiry,
+		verification.EvidenceLiveness:                LiveInitial,
+		verification.EvidenceIdentityMatch:           IdentityMat,
+	}
+	for typ, gate := range gated {
+		for _, result := range []verification.Result{verification.ResultFail, verification.ResultUnknown} {
+			t.Run(string(gate)+"/"+string(result), func(t *testing.T) {
+				in := happy()
+				for i := range in.Evidence {
+					if in.Evidence[i].Type == typ {
+						in.Evidence[i].Result, in.Evidence[i].ReasonCodes = result, nil
+					}
+				}
+				r, err := Evaluate(in)
+				if err != nil {
+					t.Fatalf("Evaluate: %v", err)
+				}
+				o := outcome(t, r, gate)
+				if o.Result != result || len(o.ReasonCodes) == 0 {
+					t.Fatalf("%s evidence without reasons gave %s %v", result, o.Result, o.ReasonCodes)
+				}
+			})
+		}
 	}
 }
