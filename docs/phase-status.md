@@ -1,8 +1,9 @@
 # uKYC — Project Phase Status
 
 _Last updated: 2026-09-18 — **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** by product-owner acceptance.
-**Phase 1B IN PROGRESS: Sprint 1.4 (P1.6, trust registry and signing agents)**, plan in
-`docs/phase-1/sprint-1.4-plan.md`. Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness
+**Phase 1B IN PROGRESS: Sprint 1.4 (P1.6, trust registry and signing agents) complete locally, all seven
+batches; branch not yet pushed**, plan and review in `docs/phase-1/sprint-1.4-plan.md`. Next: push and
+CI, then Sprint 1.5 (P1.7 issuance). Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness
 adapter), ask the product owner for the current liveness engine path._
 
 **Bring this file into any new planning chat**, along with `identity-gateway-tech-stack.md`,
@@ -186,8 +187,9 @@ retrospective are in `docs/phase-1/sprint-1.2-plan.md`.
 
 Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.4–1.8).
 
-- [ ] Sprint 1.4 — P1.6 trust registry and signing agents (7 batches). Branch
-      `feature/phase-1b-sprint-1.4-trust-registry`, not yet pushed.
+- [x] Sprint 1.4 — P1.6 trust registry and signing agents (7 batches), complete locally 2026-09-18.
+      Branch `feature/phase-1b-sprint-1.4-trust-registry`, **not yet pushed**: its Definition of Done
+      waits on CI. Review and retrospective are in the sprint plan.
   - [x] Batch 1: registry log (hash-chained, signed entries) and signed checkpoints.
   - [x] Batch 2: root of trust (offline `trust_root` certifies the `registry_ops` key, windows by `log_seq`).
   - [x] Batch 3: signing agent (mTLS, per-context schemas, rate limits, hash-chained signing log).
@@ -218,7 +220,14 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         - Gateway job `signing-log-reconciliation`; `trustctl registry reconcile`.
         - `registry certify` now signs through the trust agent.
         - `verify.sh` green: 585 + 36 tests. 11 mutations, all caught.
-  - [ ] Batch 7: drills, mutation checks, docs as built, sprint review and retrospective.
+  - [x] Batch 7: drills, docs as built, sprint review and retrospective.
+        - `scripts/drills/trust-registry.sh`: the real binaries, two banks through their own agents,
+          rotation, compromise, verification, reconciliation and two attacks. 19 checks, all passing.
+        - Institution tooling: `trustctl agent prove-admin`, `key register`, `key revoke`.
+        - Two defects the drill found are fixed: lineage after a compromise, and the signature order.
+- [ ] Next: push the branch, open the PR, CI green. Then Sprint 1.5 — P1.7 issuance (credentials,
+      receipts, status lists), which joins issuance receipts to reconciliation. Before P1.12 (liveness
+      adapter), ask the product owner for the liveness engine's current path.
 
 ## Decisions Log
 

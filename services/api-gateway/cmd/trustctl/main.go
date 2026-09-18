@@ -57,6 +57,12 @@ func run(args []string) error {
 		return agentKeygen(args[2:])
 	case "agent disable-key":
 		return agentDisableKey(args[2:])
+	case "agent prove-admin":
+		return agentProveAdmin(ctx, args[2:])
+	case "key register":
+		return keyRegister(ctx, args[2:])
+	case "key revoke":
+		return keyRevoke(ctx, args[2:])
 	case "root init":
 		return rootInit(args[2:])
 	case "root certify":
@@ -107,6 +113,22 @@ func usage() {
         AGENT_RELOAD_INTERVAL). Declaring the compromise in the registry is a
         separate step.
 
+  trustctl agent prove-admin --agent-url <url> --agent-name <n> --institution <id> --admin-key-id <id> --nonce <nonce>
+        Have the institution's agent sign its admin key's proof of possession
+        over the registration nonce; prints the signature governance submits.
+
+  trustctl key register --gateway <url> --agent-url <url> --agent-name <n> --institution <id>
+                        --admin-key-id <id> --key-id <id> [--previous <id>] [--valid-days <n>]
+        Register one of the institution's keys: a registry nonce, then the
+        proof of possession, the admin co-signature and — with --previous, a
+        rotation — the continuity signature, all made in the institution's
+        agent. The API key is read from UKYC_API_KEY (issuer_admin).
+
+  trustctl key revoke --gateway <url> --agent-url <url> --agent-name <n> --institution <id>
+                      --admin-key-id <id> --key-id <id> --reason <r> [--compromised-since <seq>]
+        Revoke one of the institution's keys, co-signed by its admin key in
+        the agent. The API key is read from UKYC_API_KEY.
+
   trustctl root init [--path <offline root dir>]
         Create an offline trust_root key (default $HOME/.ukyc/root, never under
         SECRETS_PATH) and print the TRUST_ROOT_PUBKEYS line deployments pin.
@@ -116,9 +138,10 @@ func usage() {
         Sign a certification of a platform key with the offline root. Needs
         nothing online; the output is appended with trustctl registry certify.
 
-  trustctl registry certify --registry <id> --in <certification file>
+  trustctl registry certify --registry <id> --in <certification file> [--agent-url <url>]
         Append a root certification to the registry, signed by this deployment's
-        registry_ops key. A new registry's first entry certifies that key itself.
+        registry_ops key — in the trust agent when TRUST_AGENT_URL (or
+        --agent-url) is set. A new registry's first entry certifies that key.
 
   trustctl registry verify --registry <id> [--pin-root <key-id=b64url,...>] [--dsn <dsn>]
         Recompute the registry from its rows against the pinned roots: every
@@ -127,9 +150,9 @@ func usage() {
   trustctl registry reconcile --registry <id> (--signing-log <file> | --agent-url <url> [--agent-name <n>])
                               [--institution <id>] [--dsn <dsn>]
         Compare a signing agent's log with the registry (T-SIG-15). Without
-        --institution: a trust agent against the entries and checkpoints its
-        keys signed. With it: an institution's own agent against every key
-        registered, activated or revoked in its name (§21.4). Exits non-zero
+        --institution: the trust agent against every registry entry and
+        checkpoint signature. With it: an institution's own agent against every
+        key registered, activated or revoked in its name (§21.4). Exits non-zero
         on a critical finding.
 
   trustctl principal create (--platform | --tenant <uuid>) --roles <r1,r2> --label <label>

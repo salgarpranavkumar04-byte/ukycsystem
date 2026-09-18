@@ -41,7 +41,7 @@ Each batch names the Gate 1B item or test it serves.
 | 4 | Gate 1B item 1 | ✅ **Institution lifecycle through the registry** (4a domain, 4b API). Governance API (platform tenant): register with the `institution_admin` public key, proof of possession over a registry nonce, approve with capabilities, reject, suspend, reinstate, revoke. Each is a registry entry. `institutions` becomes a projection of the log, and a test rebuilds it from the log and compares |
 | 5 | Gate 1B item 3; T-SIG-14 | ✅ **Signing-key lifecycle** (5a domain, 5b API and agents). `KEY_REGISTERED` needs PoP by the new key, the institution-admin co-signature, a continuity signature by the current same-purpose key when one is active, and an unused nonce. `KEY_ACTIVATED` moves the predecessor to `RETIRING` in the same transaction. A sweep retires keys after the grace window. `KEY_REVOKED` covers compromise, with `compromised_since_log_seq`. `signing_keys` is a projection with every lifecycle `log_seq`. Agents reload their active keys |
 | 6 | T-SIG-15 | ✅ **Signing-log reconciliation.** Compare an agent's signing log with the registry: a signature with no entry or receipt, or an entry with no signature, is a key-compromise indicator. Registry entries are reconciled now; issuance receipts join in P1.7. Also the §21.4 monitoring rule: an institution is alerted to a `KEY_REGISTERED` or `KEY_ACTIVATED` naming it that its own agent did not initiate |
-| 7 | Gate 1B items 1, 3, 11 | **Drills, docs, review.** End to end: two banks registered and activated through the API and their agents; a planned rotation; a declared compromise; `trustctl registry verify` against the pinned root; a rewritten entry detected. Mutation checks. Docs as-built. Sprint review and retrospective |
+| 7 | Gate 1B items 1, 3, 11 | ✅ **Drills, docs, review.** End to end: two banks registered and activated through the API and their agents; a planned rotation; a declared compromise; `trustctl registry verify` against the pinned root; a rewritten entry detected. Mutation checks. Docs as-built. Sprint review and retrospective |
 
 **Practical note on Batch 1.**
 
@@ -327,6 +327,39 @@ Each batch names the Gate 1B item or test it serves.
 - **Mutation checks.** 11, all caught. One first attempt did not compile; it was rewritten.
 - **Receipts.** Issuance receipts join reconciliation in P1.7, as planned.
 
+**Practical note on Batch 7 (drills).**
+
+- **The drill is committed.** `scripts/drills/trust-registry.sh` runs the real binaries as separate
+  processes — a trust agent, two banks' agents, the gateway — on a throwaway database. 19 checks, 11
+  seconds, and it cleans up after itself. Each refusal check asserts its reason, not only a non-zero exit.
+- **Institution tooling it needed.** Without it, an institution could not register a key without writing
+  code:
+  - `trustctl agent prove-admin`: the admin key's proof, made in the agent;
+  - `trustctl key register`: nonce, proof, co-signature and continuity, all in the agent;
+  - `trustctl key revoke`: co-signed in the agent.
+
+  The API key comes from `UKYC_API_KEY`, never a flag.
+- **What the drill found.**
+  - `key register --previous` always asked for a continuity signature, so after a compromise a
+    replacement could not name its revoked predecessor. The registry requires continuity only while the
+    predecessor is ACTIVE, and the tool now checks before asking.
+  - The tool made the proof and co-signature before the continuity signature. When the agent refused
+    the continuity signature (its key disabled), the two earlier signatures were left in the agent's log
+    for nothing. Reconciliation showed them as warnings. Continuity now comes first.
+  - The gateway's reconciliation job runs first one interval (5 minutes) after start. In the manual run
+    it found the rogue entry then, logged it at error level and audited it. The committed drill checks the
+    same finding with `trustctl registry reconcile` rather than wait.
+- **Manual run, before the script** (2026-09-18):
+  - two banks onboarded through their agents, each proving its admin key;
+  - a planned rotation (old key RETIRING at 15, new ACTIVE at 16), then Bank A's co-signed revocation;
+  - a compromise at Bank B (locally disabled, the agent refusing it, declared from its registration),
+    replaced; then a second compromise, replaced with lineage;
+  - 20 entries verified against the pinned root, with a checkpoint signed in the agent;
+  - all three agents reconciled clean;
+  - an entry signed with a copy of the `registry_ops` key verified, and was reported by reconciliation
+    and by the gateway's job;
+  - a rewritten entry failed verification.
+
 ## Decisions and Deviations Recorded Up Front
 
 | Topic | Decision |
@@ -349,10 +382,76 @@ Each batch names the Gate 1B item or test it serves.
 
 ## Definition of Done (Sprint 1.4)
 
-- [ ] Every batch merged with CI green
-- [ ] Registry FSMs (§30.1–30.3) in the conformance suite
-- [ ] T-SIG-13, T-SIG-14, T-SIG-15 green; T-SIG-09's registry half (a rewritten or forked log is detected)
-- [ ] `docs/phase-status.md` and this plan updated as built
+- [ ] Every batch merged with CI green. All ten commits are verified locally with `verify.sh`; the branch
+      has not been pushed
+- [x] Registry FSMs in the conformance suite: institution (§30.1), signing key (§30.2), registry nonce
+      (§30.21). §30.3's proposal states are not persisted (batch 4a note), so there is no table to check
+- [x] T-SIG-13, T-SIG-14, T-SIG-15 green; T-SIG-09's registry half (rewrites caught layer by layer;
+      a rewrite by the key holder caught by an earlier checkpoint)
+- [x] `docs/phase-status.md` and this plan updated as built
+
+## Sprint Review
+
+**Delivered (2026-09-18):** all seven batches. Commits `ae7d651` (plan), `6c697a3`, `4ec1bcc`, `20fdbc8`,
+`e8db8dc`, `05badaf`, `9d3c188`, `bf9b606`, `e766e16`, and the batch 7 commit.
+
+- **The sprint goal is met.**
+  - An offline root certifies the online key.
+  - Institutions and their keys exist only through signed, hash-chained, co-signed registry entries.
+  - Every institution key is held by the institution's own agent process.
+  - A rewritten registry is detected by verification. A registry signature made outside the agent is
+    detected by reconciliation.
+- **What an institution can do now.** Be registered, prove its admin key, and register, rotate and revoke
+  its keys: all through its own agent, over the API, with `trustctl`. It can also check, from its agent's
+  log, that nothing was done in its name without it.
+- **Scale.**
+  - 19 migrations; 35 API routes.
+  - 13 state machines in the conformance suite.
+  - 41 packages in the standard run (585 tests) and 36 tests under the dev tag.
+  - A 19-check process drill.
+- **Mutation checks this sprint.** 84 across the batches. The survivors were each either a
+  missing test, now written, or a second layer of the same control, recorded.
+- **Defects found in code already committed.**
+  - `registry certify` signed outside the trust agent (batch 6).
+  - `issueNonceIn` would hand a replayed command a nonce it never stored (batch 5a).
+  - The end-to-end client sent no idempotency key on bodyless POSTs (batch 5b).
+  - The institution key-id format could not appear in a URL (batch 5a).
+  - Batch 4b first drafted its routes against the wrong prefix, and the forbidden-endpoint lint refused
+    them.
+- **Carried forward, recorded rather than hidden.**
+  - `institution_admin` rotation (§26.2).
+  - The emergency path's rotation delay (Phase 2).
+  - Reconciliation findings are held per process, not in a table (Phase 2 observability).
+  - Issuance receipts join reconciliation in P1.7.
+  - `trustctl` has no unit tests of its own; the drill covers its wiring.
+
+## Retrospective
+
+- **What went well.**
+  - Putting every signature an entry depends on into the entry made verification complete from the log.
+    A forged key is not just unapproved; its log fails to project, so a test can show it.
+  - Running the real binaries found three defects the in-process tests could not see: the bootstrap
+    signing outside the agent, the lineage gap after a compromise, and orphan signatures from a refused
+    rotation.
+  - The forbidden-endpoint lint caught a design drift (`…/institutions/{id}` reads) twice. The fix each
+    time was to go back to the design, not to weaken the lint.
+  - Mutations whose first form did not compile were rewritten until they did, not counted as caught.
+- **What went badly.**
+  - During the manual drill I printed a throwaway governance API key to the session transcript. My
+    pattern for capturing it (`uk_…`) did not match the real format (`ukyc_dev_…`), so neither the
+    capture nor the redaction worked. The key was valid only for the drill's own database. I revoked it at
+    once, minted its replacement without printing it, and dropped the database at the end. The committed
+    drill captures keys by the real pattern, only into 0600 files, and checks the file is not empty.
+  - The first manual drill script lost Bank A's registration nonce to a bash quoting bug (brace expansion
+    inside a command substitution) and had to be rebuilt from scratch. JSON in drills is now built with
+    `jq -n`, never by string interpolation.
+  - The branch has still not been pushed. The Sprint 1.3 retrospective asked for CI once mid-sprint, and
+    it has not happened.
+- **Change for the next sprint.**
+  - Push and run CI before Sprint 1.5 starts.
+  - Treat a secret's printed form as unknown until tested: a capture pattern gets a test on a real value
+    first.
+  - Keep a process drill for each sprint that adds a process or a CLI.
 
 ## Out of Scope
 
