@@ -14,6 +14,7 @@ const (
 	CtxCredential          Context = "ukyc/credential/v1"
 	CtxStatusList          Context = "ukyc/status-list/v1"
 	CtxKeyRegistrationPoP  Context = "ukyc/key-registration-pop/v1"
+	CtxKeyContinuity       Context = "ukyc/key-continuity/v1"
 	CtxInstitutionCosign   Context = "ukyc/institution-cosign/v1"
 	CtxRegistryEntry       Context = "ukyc/registry-entry/v1"
 	CtxRegistryCheckpoint  Context = "ukyc/registry-checkpoint/v1"
@@ -46,6 +47,10 @@ const (
 	// PurposeKeyRegistration is the new key proving possession of itself. It is
 	// not stored as a key's purpose; a key uses it once, before it has one.
 	PurposeKeyRegistration Purpose = "key_registration"
+	// PurposeKeyContinuity is a key vouching for its successor of the same
+	// purpose (§21.4 step 5). Like key_registration it is never a key's stored
+	// purpose: an ACTIVE key uses it once, when it is rotated out.
+	PurposeKeyContinuity Purpose = "key_continuity"
 )
 
 // purposeContexts is the §20.2 table.
@@ -65,6 +70,7 @@ var purposeContexts = map[Purpose][]Context{
 	PurposeDocumentIssuer:      {CtxSourceDocument},
 	PurposeProviderResponse:    {CtxProviderResponse},
 	PurposeKeyRegistration:     {CtxKeyRegistrationPoP},
+	PurposeKeyContinuity:       {CtxKeyContinuity},
 }
 
 // Allows reports whether a key of this purpose may sign this context.

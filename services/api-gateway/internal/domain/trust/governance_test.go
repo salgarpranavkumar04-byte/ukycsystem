@@ -24,7 +24,7 @@ type bank struct {
 
 func newBank(t *testing.T, id uuid.UUID) *bank {
 	t.Helper()
-	admin := key(t, id.String()+"/institution_admin/v1", signing.PurposeInstitutionAdmin)
+	admin := key(t, id.String()+".institution_admin.v1", signing.PurposeInstitutionAdmin)
 	log, err := agent.OpenSigningLog(filepath.Join(t.TempDir(), "signing-log.jsonl"))
 	must(t, err)
 	a, err := agent.New(agent.Config{Mode: agent.ModeInstitution, InstitutionID: id.String(), PerMinute: 100, PerDay: 1000},

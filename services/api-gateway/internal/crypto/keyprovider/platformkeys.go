@@ -49,7 +49,7 @@ func (p *LocalKeyringProvider) PlatformSigner(purpose signing.Purpose) (*signing
 	if err != nil {
 		return nil, err
 	}
-	return latestSigner(dir, "platform/"+string(purpose), purpose)
+	return latestSigner(dir, "platform/"+string(purpose), "/", purpose)
 }
 
 // institutionPurposes are the keys an institution's signing agent holds
@@ -74,13 +74,14 @@ func (p *LocalKeyringProvider) GenerateInstitutionSigningKey(institutionID strin
 }
 
 // InstitutionSigner returns a signer over the current version of an
-// institution key. Its key id is <institution>/<purpose>/v<N>.
+// institution key. Its key id is <institution>.<purpose>.v<N>: institution key
+// ids appear in the registry's URLs, so they are path-safe.
 func (p *LocalKeyringProvider) InstitutionSigner(institutionID string, purpose signing.Purpose) (*signing.LocalSigner, error) {
 	dir, err := p.institutionDir(institutionID, purpose)
 	if err != nil {
 		return nil, err
 	}
-	return latestSigner(dir, institutionID+"/"+string(purpose), purpose)
+	return latestSigner(dir, institutionID+"."+string(purpose), ".", purpose)
 }
 
 func (p *LocalKeyringProvider) institutionDir(institutionID string, purpose signing.Purpose) (string, error) {
@@ -132,8 +133,9 @@ func generateSeed(dir string) (int, error) {
 	return next, nil
 }
 
-// latestSigner loads the newest seed in dir.
-func latestSigner(dir, keyIDPrefix string, purpose signing.Purpose) (*signing.LocalSigner, error) {
+// latestSigner loads the newest seed in dir. Its key id is the prefix, the
+// separator and v<N>.
+func latestSigner(dir, keyIDPrefix, sep string, purpose signing.Purpose) (*signing.LocalSigner, error) {
 	versions, err := seedVersions(dir)
 	if err != nil {
 		return nil, fmt.Errorf("%w (%s)", err, purpose)
@@ -158,7 +160,7 @@ func latestSigner(dir, keyIDPrefix string, purpose signing.Purpose) (*signing.Lo
 	if len(seed) != ed25519.SeedSize {
 		return nil, fmt.Errorf("keyprovider: signing key file holds %d bytes, want %d", len(seed), ed25519.SeedSize)
 	}
-	return signing.NewLocalSigner(fmt.Sprintf("%s/v%d", keyIDPrefix, version), purpose, ed25519.NewKeyFromSeed(seed))
+	return signing.NewLocalSigner(fmt.Sprintf("%s%sv%d", keyIDPrefix, sep, version), purpose, ed25519.NewKeyFromSeed(seed))
 }
 
 func seedVersions(dir string) ([]int, error) {

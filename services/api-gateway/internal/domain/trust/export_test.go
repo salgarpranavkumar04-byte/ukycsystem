@@ -8,3 +8,17 @@ func SetSignTimeout(d time.Duration) (restore func()) {
 	signTimeout = d
 	return func() { signTimeout = old }
 }
+
+// SetAfterKeysRead runs fn once, between an institution revocation reading
+// the institution's keys and taking its locks.
+func SetAfterKeysRead(fn func()) (restore func()) {
+	old := afterKeysRead
+	var once bool
+	afterKeysRead = func() {
+		if !once {
+			once = true
+			fn()
+		}
+	}
+	return func() { afterKeysRead = old }
+}

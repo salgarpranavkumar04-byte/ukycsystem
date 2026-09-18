@@ -196,8 +196,18 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
   - [x] Batch 4b: governance API on the designed `/api/v1/admin/institutions…` paths (platform tenant
         only); registry entries and checkpoint reads for every tenant. The gateway requires the trust
         agent when a registry is configured. `verify.sh` green: 560 + 35 tests.
-  - [ ] Batch 5: signing-key lifecycle (register with PoP + co-signature, activate/retire, revoke and
-        compromise; keys served as `GET /api/v1/trust/keys/{key_id}`, not per institution).
+  - [x] Batch 5a: signing-key lifecycle in the domain.
+        - Register with PoP + admin co-signature + continuity + nonce.
+        - Activate (predecessor → RETIRING in the same unit), retire sweep, revoke and compromise.
+        - Institution revocation cascades to its keys.
+        - `signing_keys` projection (migration 000019), rebuilt and re-verified from the log by
+          `trust.Project`.
+        - `verify.sh` green: 574 + 35 tests. 22 mutations, all caught.
+  - [ ] Batch 5b: key API and agents.
+        - Nonce, key registration and revocation for institutions; activate, reject and compromise for
+          governance.
+        - Keys served as `GET /api/v1/trust/keys/{key_id}`, not per institution.
+        - Agent: multiple key versions, continuity signing, local key disable, reload.
   - [ ] Batch 6: signing-log reconciliation (T-SIG-15) and the §21.4 monitoring rule.
   - [ ] Batch 7: drills, mutation checks, docs as built, sprint review and retrospective.
 

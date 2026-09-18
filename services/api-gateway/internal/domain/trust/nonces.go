@@ -89,7 +89,7 @@ func (l *Log) issueNonceIn(ctx context.Context, u *applier.Unit, institutionID u
 	nonce := base64.RawURLEncoding.EncodeToString(raw)
 	var expires time.Time
 	id := uuid.Must(uuid.NewV7())
-	_, err := applier.CreateIn(ctx, u, applier.Creation[NonceState]{
+	res, err := applier.CreateIn(ctx, u, applier.Creation[NonceState]{
 		Machine: NonceMachine, Table: "registry_nonces", IDColumn: "nonce_id",
 		ID: id, TenantID: l.tenantID,
 		Command: applier.Command{Trigger: TriggerIssueNonce, Actor: l.service(), CommandID: commandID,
@@ -105,6 +105,11 @@ func (l *Log) issueNonceIn(ctx context.Context, u *applier.Unit, institutionID u
 	})
 	if err != nil {
 		return "", time.Time{}, err
+	}
+	// Only the nonce's hash is stored, so a replayed command cannot be given
+	// its nonce again — and must not be handed a fresh one that was never kept.
+	if res.Replayed {
+		return "", time.Time{}, fsm.Conflict("%s: this command's nonce was already issued, and is returned only once", ReasonNonceNotUsable)
 	}
 	return nonce, expires, nil
 }

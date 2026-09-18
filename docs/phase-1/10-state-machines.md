@@ -143,6 +143,23 @@ stateDiagram-v2
 | RETIRING | RETIRED | Grace window elapsed | SYS:sweeper | `now() ≥ retiring_at + grace` (default 24 h); in-flight issuance jobs on this key finished or re-signed | `STD` + registry entry `KEY_RETIRED` | SigningKeyRetired | KEY_RETIRED | TIMER | CMD | Jobs still pending → skip, next run |
 | ACTIVE, RETIRING, RETIRED | REVOKED | Revoke / declare compromise | INST (`institution_admin` co-sign) or GOV (emergency) | Reason code; if `COMPROMISED`: `compromised_since_log_seq ≤ head` | `STD` + registry entries `KEY_REVOKED` (+ `KEY_COMPROMISE_DECLARED`); issuance jobs using key → FAILED; agents reload | SigningKeyRevoked | KEY_REVOKED | CLIENT | IK, VER | Trust signer unavailable → 503; the agent disables the key locally immediately regardless (fail closed) |
 
+**Implementation notes (Sprint 1.4 batch 5a)** (`internal/domain/signingkey`, `internal/domain/trust/keys.go`).
+
+- **Actors as built.**
+  - `register`: the institution.
+  - `activate` and `reject`: governance.
+  - `begin_retiring` and `retire`: the trust service. `begin_retiring` happens only inside a successor's
+    activation.
+  - `revoke`: the institution (co-signed) or governance.
+- **Institution revocation.** ACTIVE, RETIRING and RETIRED keys go to REVOKED (`INSTITUTION_REVOKED`).
+  There is no `REGISTERED → REVOKED`, so REGISTERED keys go to REJECTED.
+- **Invariant.** A partial unique index (`signing_keys_one_active`) allows one ACTIVE key per institution
+  and purpose.
+- **Compromise position.** `compromised_since_log_seq` must lie between the key's `registered_log_seq`
+  and the registry head.
+- **Not yet enforced.** The in-flight issuance guard on `retire` and the "issuance jobs → FAILED" effect
+  of `revoke` wait for P1.7.
+
 ### 30.3 Trust Registry Entry
 
 | State | Kind | Meaning |

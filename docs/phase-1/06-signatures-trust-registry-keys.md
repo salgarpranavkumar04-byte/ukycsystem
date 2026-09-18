@@ -304,6 +304,30 @@ deterministically from entries. The log is the source of truth.
 entry names its own `institution_id` and it did not initiate it (compared against its own agent's
 registration log). This detects a rogue registration even though co-signature should prevent it.
 
+**Phase 1B implementation notes (Sprint 1.4 batch 5a)** (`internal/domain/trust/keys.go`, `projection.go`,
+`internal/domain/signingkey`, migration 000019).
+
+- **What is signed.** Steps 3–5 sign one **key record**: `{registry_id, institution_id, key_id, purpose,
+  alg, public_key, environment, previous_key_id, valid_until, registry_nonce}`.
+  - The proof of possession is over the record's fields (`ukyc/key-registration-pop/v1`).
+  - The admin co-signature is over the record's digest (`ukyc/institution-cosign/v1`, entry type
+    `KEY_REGISTERED`).
+  - The continuity signature is over the digest too, under a new context, `ukyc/key-continuity/v1`, by the
+    key it names.
+
+  The record names the nonce, so none of the three can be replayed into another registration.
+- **The log carries the proof.** `KEY_REGISTERED` holds the record and all three signatures. A
+  co-signed revocation holds its record and co-signature. `trust.Project` re-checks every one from the
+  entries alone, and refuses a log that does not follow. A key the operator added without the
+  institution's admin key does not just go unapproved: the log that contains it fails verification.
+- **Continuity rule.** It is required exactly when the institution has an ACTIVE key of the purpose, and
+  the record must name that key. With no ACTIVE key (after a compromise), registration needs the admin
+  co-signature and governance activation. That is the emergency path: its rotation delay is modelled and
+  arrives in Phase 2.
+- **Activation.** The predecessor goes to RETIRING in the same unit, `KEY_RETIRING` before `KEY_ACTIVATED`.
+  Only the key the co-signed record replaces can be retired this way.
+- **Monitoring rule.** Not built yet; batch 6.
+
 ### 21.5 Resolution Contract
 
 ```go

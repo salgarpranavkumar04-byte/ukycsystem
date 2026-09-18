@@ -489,7 +489,7 @@ func TestPlatformKeysCannotSignCredentialsOrStatusLists(t *testing.T) {
 
 func TestEveryDeclaredContextIsReachableAndKnown(t *testing.T) {
 	declared := []Context{
-		CtxCredential, CtxStatusList, CtxKeyRegistrationPoP, CtxInstitutionCosign,
+		CtxCredential, CtxStatusList, CtxKeyRegistrationPoP, CtxKeyContinuity, CtxInstitutionCosign,
 		CtxRegistryEntry, CtxRegistryCheckpoint, CtxAuditCheckpoint, CtxIssuanceReceipt,
 		CtxPresentationReceipt, CtxRootCertification, CtxSourceDocument, CtxProviderResponse,
 	}

@@ -68,7 +68,7 @@ func TestGovernanceRunsAnInstitutionThroughTheRegistryOverTheAPI(t *testing.T) {
 	}
 	reg := governor.post("/api/v1/admin/institutions", map[string]any{
 		"legal_entity_ref": "LEI-API-" + uuid.NewString()[:8], "display_name": "API Bank", "environment": "dev",
-		"admin_key_id": "api-bank/institution_admin/v1", "admin_public_key": base64.RawURLEncoding.EncodeToString(pub),
+		"admin_key_id": "api-bank.institution_admin.v1", "admin_public_key": base64.RawURLEncoding.EncodeToString(pub),
 		"can_issue": true, "can_rely": true,
 	}).must(t, http.StatusCreated)
 	id, nonce := reg.str("institution_id"), reg.str("nonce")
@@ -76,7 +76,7 @@ func TestGovernanceRunsAnInstitutionThroughTheRegistryOverTheAPI(t *testing.T) {
 		t.Fatalf("registration %s", reg.raw)
 	}
 
-	signed, err := trust.PoPFor(w.stack.Registry.RegistryID(), uuid.MustParse(id), "api-bank/institution_admin/v1",
+	signed, err := trust.PoPFor(w.stack.Registry.RegistryID(), uuid.MustParse(id), "api-bank.institution_admin.v1",
 		signing.PurposeInstitutionAdmin, pub, "dev", nonce)
 	if err != nil {
 		t.Fatal(err)

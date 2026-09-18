@@ -39,7 +39,7 @@ Each batch names the Gate 1B item or test it serves.
 | 2 | Gate 1B item 1, 3 | ✅ **Root of trust.** `trustctl root init` creates an offline `trust_root` key outside `SECRETS_PATH`. `trustctl root certify` signs `ROOT_CERTIFICATION` for the online keys (`registry_ops`, `trust_log`, `presentation_binding`). Deployments pin `TRUST_ROOT_PUBKEYS`. The registry refuses entries and checkpoints from a key the root has not certified. `trustctl registry verify --pin-root` checks the whole log |
 | 3 | Gate 1B item 1; T-SIG-13 | ✅ **Signing agent.** A separate binary (`cmd/signing-agent`) in `institution` or `trust` mode, holding its keys on its own secrets mount. mTLS against a development CA (`trustctl pki dev`). It refuses a context its key's purpose does not allow, another institution's header, a payload failing the context's schema, an environment mismatch, and requests over its rate limits. Hash-chained, append-only signing log. The core signs registry entries and checkpoints through the trust-mode agent, not a local key |
 | 4 | Gate 1B item 1 | ✅ **Institution lifecycle through the registry** (4a domain, 4b API). Governance API (platform tenant): register with the `institution_admin` public key, proof of possession over a registry nonce, approve with capabilities, reject, suspend, reinstate, revoke. Each is a registry entry. `institutions` becomes a projection of the log, and a test rebuilds it from the log and compares |
-| 5 | Gate 1B item 3; T-SIG-14 | **Signing-key lifecycle.** `KEY_REGISTERED` needs PoP by the new key, the institution-admin co-signature, a continuity signature by the current same-purpose key when one is active, and an unused nonce. `KEY_ACTIVATED` moves the predecessor to `RETIRING` in the same transaction. A sweep retires keys after the grace window. `KEY_REVOKED` covers compromise, with `compromised_since_log_seq`. `signing_keys` is a projection with every lifecycle `log_seq`. Agents reload their active keys |
+| 5 | Gate 1B item 3; T-SIG-14 | **Signing-key lifecycle** (✅ 5a domain; 5b API and agents). `KEY_REGISTERED` needs PoP by the new key, the institution-admin co-signature, a continuity signature by the current same-purpose key when one is active, and an unused nonce. `KEY_ACTIVATED` moves the predecessor to `RETIRING` in the same transaction. A sweep retires keys after the grace window. `KEY_REVOKED` covers compromise, with `compromised_since_log_seq`. `signing_keys` is a projection with every lifecycle `log_seq`. Agents reload their active keys |
 | 6 | T-SIG-15 | **Signing-log reconciliation.** Compare an agent's signing log with the registry: a signature with no entry or receipt, or an entry with no signature, is a key-compromise indicator. Registry entries are reconciled now; issuance receipts join in P1.7. Also the §21.4 monitoring rule: an institution is alerted to a `KEY_REGISTERED` or `KEY_ACTIVATED` naming it that its own agent did not initiate |
 | 7 | Gate 1B items 1, 3, 11 | **Drills, docs, review.** End to end: two banks registered and activated through the API and their agents; a planned rotation; a declared compromise; `trustctl registry verify` against the pinned root; a rewritten entry detected. Mutation checks. Docs as-built. Sprint review and retrospective |
 
@@ -188,6 +188,62 @@ Each batch names the Gate 1B item or test it serves.
 - **Mutation checks.** Four, all caught. Stripping `UseNumber` would not be caught by today's bodies,
   whose numbers are small integers; it is kept as a defensive rule and recorded here.
 
+**Practical note on Batch 5a (domain).**
+
+- **What was built.** The `signing_key` machine (§30.2), migration 000019 (`signing_keys`), and in
+  `internal/domain/trust` the key lifecycle (`keys.go`) and a projection of the whole log (`projection.go`).
+- **Registration** (`RegisterKey`). The institution submits a key record naming a single-use registry
+  nonce, with three signatures:
+  - the new key's proof of possession;
+  - its `institution_admin` key's co-signature over the record's digest;
+  - when the institution has an ACTIVE key of the same purpose, that key's continuity signature, under a
+    new context, `ukyc/key-continuity/v1`. A `credential_signing` key may sign only credentials, so
+    continuity gets its own context. It is signed by the key it names, like a proof of possession.
+
+  `KEY_REGISTERED` carries the record and all three signatures, so they are checked again from the log.
+  The same key id with the same key is a replay; anything else under a taken id, or a public key already
+  registered (an admin key included), is a conflict.
+- **Activation** (`ActivateKey`). Only for an ACTIVE institution. If a same-purpose key is ACTIVE, it must be
+  the one the co-signed record replaces. It moves to RETIRING in the same unit, and `KEY_RETIRING` is
+  appended before `KEY_ACTIVATED`. No log position has two ACTIVE keys, and a partial unique index makes
+  the database hold that too.
+- **Retirement.** `RetireDue` retires RETIRING keys after the grace window (24 h by default). The check
+  for in-flight issuance arrives with P1.7.
+- **Revocation.**
+  - An institution revokes its own key on its admin key's co-signature (`SUPERSEDED`, `COMPROMISED`,
+    `ADMINISTRATIVE`).
+  - Governance declares a compromise on the emergency path, with `compromised_since_log_seq` between the
+    key's registration and the registry head.
+  - A key of another institution is not found.
+- **Institution revocation cascades.** Every open key moves in the same unit: ACTIVE, RETIRING and
+  RETIRED keys are REVOKED (`INSTITUTION_REVOKED`), and REGISTERED keys are REJECTED. Key registration
+  and activation lock the institution row, so neither can slip past. A key registered between the
+  revocation reading the keys and locking them is caught inside the unit, and the revocation runs again.
+- **Projection.** `Project` replays the log and refuses one that does not follow:
+  - a key its admin key did not co-sign;
+  - a missing continuity signature;
+  - a transition §30.2 forbids;
+  - two ACTIVE keys at once;
+  - a key registered for a revoked institution;
+  - an unauthorised revocation.
+
+  Tests compare it field by field with `signing_keys`.
+- **Key ids are path-safe.** They appear in `/api/v1/trust/keys/{key_id}`. The keyring now names
+  institution keys `<institution>.<purpose>.v<N>`, and admin key ids follow the same rule.
+- **Tests (11).**
+  - Rotation end to end, and T-SIG-14: every missing or wrong signature, and a reused, foreign or
+    replayed nonce. A refusal appends nothing.
+  - Continuity, activation rules, revocation and compromise, and the cascade.
+  - A registration racing the revocation, plus a deterministic version of that race.
+  - Forged key entries, each refused for its own stated reason.
+- **Mutation checks.** 22, all caught in the end. The first run left three survivors, each a real gap in
+  the tests:
+  - a record naming another institution, co-signed by that other institution's admin key;
+  - the cascade's check for a key registered meanwhile, which a live race rarely reaches;
+  - a forged case that failed for an unrelated reason.
+
+  Each now has a test that fails for the stated reason.
+
 ## Decisions and Deviations Recorded Up Front
 
 | Topic | Decision |
@@ -197,6 +253,11 @@ Each batch names the Gate 1B item or test it serves.
 | Audit checkpoints | Move from the core's local `registry_ops` key (Phase 1A) to the trust-mode agent in batch 3. Institutions keep pinning the same public key |
 | Credential and status-list contexts | The agent refuses `ukyc/credential/v1` and `ukyc/status-list/v1` until their schemas land in P1.7. It fails closed; it is never a generic signer |
 | Governance principal | The platform tenant's `governance` role, as in the Phase 1A authz table. Multi-party governance stays Phase 5 |
+| Continuity signature (batch 5) | A new context, `ukyc/key-continuity/v1`, signed by the predecessor key under a pseudo-purpose (`key_continuity`), as a proof of possession is. No key purpose could otherwise sign it |
+| Retirement entries (batch 5) | §21.2 lists an `institution_admin` co-signature for `KEY_RETIRING`/`KEY_RETIRED`; §30.2 has the trust service and the sweeper make them. Built as §30.2. The institution's consent is its co-signed registration naming `previous_key_id`, and activation refuses to retire any other key |
+| Cascade to REGISTERED keys (batch 5) | §30.2 has no `REGISTERED → REVOKED`, so an institution's revocation rejects its pending keys (`KEY_REJECTED`, reason `INSTITUTION_REVOKED`) |
+| `KEY_COMPROMISE_DECLARED` (batch 5) | An audit event, as in the Key Compromise Procedure, not a new entry type. A compromise is `KEY_REVOKED` with reason `COMPROMISED` and `compromised_since_log_seq` |
+| `institution_admin` rotation (§26.2) | Not in Sprint 1.4. It needs the governance-only emergency path that §21.4 defers to Phase 2. Backlog |
 
 ## Definition of Done (Sprint 1.4)
 
