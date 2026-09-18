@@ -31,6 +31,25 @@ linters:
             - pkg: github.com/redis/go-redis/v9
               desc: "verifier must not read caches; status data is passed in (ADR-011)"
 
+        # The signing agent holds keys and signs; it must never reach into the
+        # domain or the database. Its whole attack surface is its API and its
+        # keyring (docs/phase-1/06-signatures-trust-registry-keys.md §20.3).
+        signing-agent-isolation:
+          files:
+            - "**/internal/agent/**"
+            - "**/cmd/signing-agent/**"
+          deny:
+            - pkg: ukyc/services/api-gateway/internal/domain
+              desc: "the signing agent must not import domain packages (ADR-018)"
+            - pkg: ukyc/services/api-gateway/internal/db
+              desc: "the signing agent must not touch the database (ADR-018)"
+            - pkg: github.com/jackc/pgx/v5
+              desc: "the signing agent must not touch the database (ADR-018)"
+            - pkg: ukyc/services/api-gateway/internal/service
+              desc: "the signing agent is not the gateway (ADR-018)"
+            - pkg: ukyc/services/api-gateway/internal/kernel
+              desc: "the signing agent keeps no domain state (ADR-018)"
+
         # Only the key provider reads key material from disk. Anything else doing
         # file I/O for secrets is a bug worth failing the build over.
         # See docs/phase-1/07-encryption.md §22.6.

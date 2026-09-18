@@ -151,7 +151,8 @@ func build(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, logger *
 	}
 	settings := service.Settings{
 		Env: cfg.Env, SecretsPath: cfg.SecretsPath, BlobPath: cfg.BlobPath, PolicyPath: cfg.PolicyPath,
-		Logger: logger,
+		TrustAgent: service.TrustAgent{URL: cfg.TrustAgentURL, CAFile: cfg.AgentCAFile, CertFile: cfg.CoreTLSCert, KeyFile: cfg.CoreTLSKey},
+		Logger:     logger,
 	}
 	if extend != nil {
 		if err := extend(ctx, pool, &settings); err != nil {

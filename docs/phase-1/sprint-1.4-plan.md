@@ -37,7 +37,7 @@ Each batch names the Gate 1B item or test it serves.
 |---|---|---|
 | 1 | Gate 1B item 1, 3; T-SIG-09 (foundation) | ✅ **Registry log.** Append-only `registry_entries` with a gapless `log_seq` (assigned under the registry head lock), `entry_hash(n) = SHA-256(entry_hash(n-1) ‖ u64be(log_seq) ‖ entry_type ‖ body_digest)`, JCS bodies, and a `registry_ops` signature on every entry. Signed registry checkpoints (every 100 entries or 60 s). A chain verifier that recomputes everything from the rows. *Proposals (§30.3) and registry nonces moved to batches 4–5, where co-signing first needs them* |
 | 2 | Gate 1B item 1, 3 | ✅ **Root of trust.** `trustctl root init` creates an offline `trust_root` key outside `SECRETS_PATH`. `trustctl root certify` signs `ROOT_CERTIFICATION` for the online keys (`registry_ops`, `trust_log`, `presentation_binding`). Deployments pin `TRUST_ROOT_PUBKEYS`. The registry refuses entries and checkpoints from a key the root has not certified. `trustctl registry verify --pin-root` checks the whole log |
-| 3 | Gate 1B item 1; T-SIG-13 | **Signing agent.** A separate binary (`cmd/signing-agent`) in `institution` or `trust` mode, holding its keys on its own secrets mount. mTLS against a development CA (`trustctl pki dev`). It refuses a context its key's purpose does not allow, another institution's header, a payload failing the context's schema, an environment mismatch, and requests over its rate limits. Hash-chained, append-only signing log. The core signs registry entries and checkpoints through the trust-mode agent, not a local key |
+| 3 | Gate 1B item 1; T-SIG-13 | ✅ **Signing agent.** A separate binary (`cmd/signing-agent`) in `institution` or `trust` mode, holding its keys on its own secrets mount. mTLS against a development CA (`trustctl pki dev`). It refuses a context its key's purpose does not allow, another institution's header, a payload failing the context's schema, an environment mismatch, and requests over its rate limits. Hash-chained, append-only signing log. The core signs registry entries and checkpoints through the trust-mode agent, not a local key |
 | 4 | Gate 1B item 1 | **Institution lifecycle through the registry.** Governance API (platform tenant): register with the `institution_admin` public key, proof of possession over a registry nonce, approve with capabilities, reject, suspend, reinstate, revoke. Each is a registry entry. `institutions` becomes a projection of the log, and a test rebuilds it from the log and compares |
 | 5 | Gate 1B item 3; T-SIG-14 | **Signing-key lifecycle.** `KEY_REGISTERED` needs PoP by the new key, the institution-admin co-signature, a continuity signature by the current same-purpose key when one is active, and an unused nonce. `KEY_ACTIVATED` moves the predecessor to `RETIRING` in the same transaction. A sweep retires keys after the grace window. `KEY_REVOKED` covers compromise, with `compromised_since_log_seq`. `signing_keys` is a projection with every lifecycle `log_seq`. Agents reload their active keys |
 | 6 | T-SIG-15 | **Signing-log reconciliation.** Compare an agent's signing log with the registry: a signature with no entry or receipt, or an entry with no signature, is a key-compromise indicator. Registry entries are reconciled now; issuance receipts join in P1.7. Also the §21.4 monitoring rule: an institution is alerted to a `KEY_REGISTERED` or `KEY_ACTIVATED` naming it that its own agent did not initiate |
@@ -90,6 +90,39 @@ Each batch names the Gate 1B item or test it serves.
 - **Mutation checks.** Eight. Seven caught. One survived by design: removing the root-purpose check in
   `SignCertification` is still refused by the signing library, because a non-root key may not sign the
   root-certification context. That is two layers of one control, recorded.
+
+**Practical note on Batch 3.**
+
+- **The agent** (`internal/agent`, `cmd/signing-agent`). It runs in `trust` mode (`registry_ops`,
+  `trust_log`, `presentation_binding`) or `institution` mode (`institution_admin`, `credential_signing`,
+  `status_signing`), from its own keyring (`AGENT_SECRETS_PATH`, refused if it is the core's), over mTLS 1.3.
+- **What it signs.** Only bytes that are their own canonical form, and only contexts it has a schema for:
+  registry entries, registry checkpoints and audit checkpoints in trust mode; institution co-signatures in
+  institution mode. A trust agent signs only its own registry's entries. An institution agent signs only
+  in its own institution's name. Credential and status-list contexts are refused until P1.7.
+- **The signing log.** Hash-chained JSONL recording the object's digest, never the object. A signature
+  the log cannot record is not released, and an altered log stops the agent from starting.
+- **Equivocation.** The agent does not refuse a second signature at the same registry position. A unit
+  that fails after signing is retried at that position, and a refusal would wedge the registry. Instead
+  the signing log keeps both, and batch 6's reconciliation surfaces them. Registry appends go last in
+  their unit, so only a failed commit produces one.
+- **The core's side** (`internal/agentclient`). A `signing.Signer` over mTLS that checks every returned
+  signature under the agent's advertised key before using it. With `TRUST_AGENT_URL` set, the gateway
+  loads no platform key: audit checkpoints are signed in the agent. Without it, the Phase 1A local key is
+  still used; batch 4 makes the agent mandatory once the registry is served.
+- **Keys and PKI.** `trustctl pki dev` writes a development CA and certificates. `trustctl agent keygen`
+  writes an institution agent's keys to the agent's keyring. The key provider now stores institution
+  signing keys under `signing/<institution>/<purpose>/`, sharing code with platform keys.
+- **Depguard.** `signing-agent-isolation`: the agent may not import domain, kernel, database or service
+  packages.
+- **Tests.**
+  - T-SIG-13: 16 refusal cases, and none reaches the signing log.
+  - The rate limit; the signing log's durability and chain; one key per purpose.
+  - The registry signing through a real agent over mTLS and verifying against the pinned root.
+  - No client certificate, another CA, the wrong server name and plain HTTP are all refused.
+  - An impostor agent's signature is rejected by the client.
+  - A gateway with no platform key signs audit checkpoints through the agent.
+- **Mutation checks.** Ten, all caught.
 
 ## Decisions and Deviations Recorded Up Front
 

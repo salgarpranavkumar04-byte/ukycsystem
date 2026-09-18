@@ -50,6 +50,10 @@ func run(args []string) error {
 		return keyringPlatform(args[2:])
 	case "keyring digest":
 		return keyringDigest(args[2:])
+	case "pki dev":
+		return pkiDev(args[2:])
+	case "agent keygen":
+		return agentKeygen(args[2:])
 	case "root init":
 		return rootInit(args[2:])
 	case "root certify":
@@ -80,6 +84,14 @@ func usage() {
         Generate a new version of every digest key (event payloads, check
         inputs, lookup indexes). The gateway uses the newest version; lookups
         against data indexed under an earlier one stop matching. Development only.
+
+  trustctl pki dev --out <dir> [--agents trust,bank-a,...] [--days <n>]
+        Write a development CA and mTLS certificates for the core and each
+        signing agent.
+
+  trustctl agent keygen --institution <id> [--path <agent keyring>]
+        Create an institution agent's keys (institution_admin, credential_signing,
+        status_signing) in the agent's own keyring, never the core's.
 
   trustctl root init [--path <offline root dir>]
         Create an offline trust_root key (default $HOME/.ukyc/root, never under

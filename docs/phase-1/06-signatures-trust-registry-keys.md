@@ -107,6 +107,20 @@ sequenceDiagram
 | Environments | Keys carry `environment ∈ {dev, test, prod}`; an agent refuses to sign with a key whose environment ≠ its configured environment. Dev keys are rejected by any non-dev verifier. |
 | Failure | Agent unavailable: the issuance job stays `SIGNATURE_PENDING` and retries with backoff; a credential is never exposed unsigned ([10 §30.12](10-state-machines.md#3012-issuance-job)). |
 
+**Phase 1B implementation notes (Sprint 1.4 batch 3)** (`internal/agent`, `internal/agentclient`,
+`cmd/signing-agent`).
+
+- **Location.** The agent is a separate binary in the api-gateway module, not its own module: it shares the
+  internal canonical-JSON and signing packages. Depguard keeps it out of the domain, the kernel and the
+  database.
+- **Transport and schemas.** mTLS 1.3 against a development CA. Schemas exist for the registry entry, the
+  registry checkpoint, the audit checkpoint and the institution co-signature. Every other context is
+  refused until its schema lands.
+- **Signing log.** It records the object's SHA-256, never the object, and is fsynced before a signature is
+  released.
+- **Equivocation.** It is detected by reconciliation, not refused, because a refusal could wedge the
+  registry after a failed commit.
+
 ### 20.4 Verification Algorithm (Relying Party Verifier)
 
 The verifier lives in the isolated `verifier` module ([01 §5.5](01-overview-scope-principles.md#55-code-module-layout)). Its

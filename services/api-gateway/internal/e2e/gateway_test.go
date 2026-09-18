@@ -5,6 +5,9 @@ package e2e_test
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -20,6 +23,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"ukyc/services/api-gateway/internal/agent"
 	"ukyc/services/api-gateway/internal/auth"
 	"ukyc/services/api-gateway/internal/config"
 	"ukyc/services/api-gateway/internal/crypto/keyprovider"
@@ -68,6 +72,13 @@ type gateway struct {
 
 func newGateway(t *testing.T) *gateway {
 	t.Helper()
+	return newGatewayWith(t, nil)
+}
+
+// newGatewayWith builds a gateway; with a trust agent, the gateway's keyring
+// holds no platform key and every registry_ops signature goes through the agent.
+func newGatewayWith(t *testing.T, trustAgent *service.TrustAgent) *gateway {
+	t.Helper()
 	ctx := context.Background()
 	pool := connect(t, "APP_DSN")
 	migrator := connect(t, "MIGRATE_DSN")
@@ -95,8 +106,10 @@ func newGateway(t *testing.T) *gateway {
 	}
 	_, err = keys.GenerateDigestKeys()
 	must(t, err)
-	_, err = keys.GeneratePlatformSigningKey(signing.PurposeRegistryOps)
-	must(t, err)
+	if trustAgent == nil {
+		_, err = keys.GeneratePlatformSigningKey(signing.PurposeRegistryOps)
+		must(t, err)
+	}
 
 	policies := t.TempDir()
 	must(t, os.WriteFile(filepath.Join(policies, "gateway-bank.yaml"), []byte(fmt.Sprintf(policyYAML, g.instID)), 0o600))
@@ -112,6 +125,9 @@ func newGateway(t *testing.T) *gateway {
 		JobInterval: 100 * time.Millisecond,
 		Checkpoint:  checkpoint.Policy{Every: 5, Interval: time.Second},
 		Logger:      logger,
+	}
+	if trustAgent != nil {
+		settings.TrustAgent = *trustAgent
 	}
 	must(t, devwiring.Extend(ctx, pool, &settings))
 	svc, err := service.Build(ctx, pool, settings)
@@ -363,5 +379,56 @@ func TestTheGatewayExpiresAbandonedSessions(t *testing.T) {
 		`SELECT state FROM identity_blocks WHERE block_id = $1`, uuid.MustParse(created.str("block_id"))).Scan(&blockState))
 	if blockState != "DISCARDED" {
 		t.Fatalf("the provisional block is %s, want DISCARDED", blockState)
+	}
+}
+
+// With a trust agent configured, the gateway holds no platform key at all: its
+// audit checkpoints are signed in the agent's process, recorded in the agent's
+// signing log, and verify under the agent's key (Sprint 1.4 batch 3).
+func TestTheGatewaySignsCheckpointsThroughTheTrustAgent(t *testing.T) {
+	pki := t.TempDir()
+	must(t, agent.DevPKI(pki, []string{"trust"}, time.Hour))
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	held, err := signing.NewLocalSigner("platform/registry_ops/v1", signing.PurposeRegistryOps, priv)
+	must(t, err)
+	logPath := filepath.Join(t.TempDir(), "signing-log.jsonl")
+	signLog, err := agent.OpenSigningLog(logPath)
+	must(t, err)
+	a, err := agent.New(agent.Config{Mode: agent.ModeTrust, RegistryID: "test-gateway", PerMinute: 1000, PerDay: 10000},
+		[]agent.Key{held}, signLog)
+	must(t, err)
+	tlsConfig, err := agent.ServerTLS(filepath.Join(pki, "agent-trust.pem"), filepath.Join(pki, "agent-trust.key"), filepath.Join(pki, "ca.pem"))
+	must(t, err)
+	agentSrv := httptest.NewUnstartedServer(a.Handler())
+	agentSrv.TLS = tlsConfig
+	agentSrv.StartTLS()
+	t.Cleanup(agentSrv.Close)
+
+	g := newGatewayWith(t, &service.TrustAgent{URL: agentSrv.URL, CAFile: filepath.Join(pki, "ca.pem"),
+		CertFile: filepath.Join(pki, "core.pem"), KeyFile: filepath.Join(pki, "core.key")})
+	onboarding := g.key(t, auth.RoleOnboarding)
+	auditor := g.key(t, auth.RoleAuditReader)
+	if got := g.onboard(t, onboarding, "fx-pass-001"); got.str("state") != "VERIFIED" {
+		t.Fatalf("onboarding ended %s", got.str("state"))
+	}
+	cp := g.until(t, auditor, "/api/v1/audit/checkpoints/latest", "a checkpoint signed through the agent",
+		func(c call) bool { return c.str("signature") != "" })
+	if cp.str("signer_key_id") != held.KeyID() || cp.str("signer_public_key") != base64.RawURLEncoding.EncodeToString(held.PublicKey()) {
+		t.Fatalf("checkpoint %s is not the agent's key's", cp.raw)
+	}
+	signed, _ := base64.RawURLEncoding.DecodeString(cp.str("signed_bytes"))
+	sig, _ := base64.RawURLEncoding.DecodeString(cp.str("signature"))
+	if _, err := signing.Verify(held.RegistryKey(), signing.CtxAuditCheckpoint, signed, sig); err != nil {
+		t.Fatalf("the checkpoint does not verify under the agent's key: %v", err)
+	}
+	records, err := agent.ReadSigningLog(logPath)
+	must(t, err)
+	found := false
+	for _, r := range records {
+		found = found || (r.Ctx == string(signing.CtxAuditCheckpoint) && r.RequestedBy == "svc_gateway")
+	}
+	if !found {
+		t.Fatalf("the agent's signing log has no audit checkpoint signature: %+v", records)
 	}
 }
