@@ -610,3 +610,66 @@ func TestAnotherTenantsCheckReadsAsAbsent(t *testing.T) {
 		t.Fatalf("got %v, want NOT_FOUND", err)
 	}
 }
+
+// T-FR-04: a low-quality UNKNOWN is tried again within the cap; the UNKNOWN
+// stands until a later finding supersedes it, and at the cap it is final.
+func TestALowQualityFindingIsRetriedWithinTheCap(t *testing.T) {
+	f := newChecksFixture(t)
+	ctx := context.Background()
+	ref := f.schedule(t, verification.EvidenceDocumentIntegrity, 3)
+
+	attempt := func(r verification.CheckRef, fnd verification.Finding) *verification.CheckRef {
+		t.Helper()
+		f.claim(t, r)
+		cmd := uuid.NewString()
+		if _, err := f.checks.Complete(ctx, r, fnd, cmd); err != nil {
+			t.Fatalf("Complete: %v", err)
+		}
+		// A replayed completion must not schedule a second retry.
+		if _, err := f.checks.Complete(ctx, r, fnd, cmd); err != nil {
+			t.Fatalf("replayed Complete: %v", err)
+		}
+		var next uuid.UUID
+		err := f.pool.QueryRow(ctx, `SELECT check_id FROM verification_checks WHERE supersedes_check_id = $1`, r.CheckID).Scan(&next)
+		if err != nil {
+			return nil
+		}
+		return &verification.CheckRef{TenantID: r.TenantID, CheckID: next}
+	}
+
+	second := attempt(ref, finding(verification.ResultUnknown, verification.ReasonLowQuality))
+	if second == nil {
+		t.Fatal("a low-quality finding with attempts left was not retried")
+	}
+	if state, _ := f.checkState(t, *second); state != "REQUESTED" {
+		t.Fatalf("the retry is %s", state)
+	}
+	if n := f.evidenceCount(t, "evidence_type = 'DOCUMENT_INTEGRITY' AND state = 'ACTIVE' AND result = 'UNKNOWN'"); n != 1 {
+		t.Fatalf("%d live UNKNOWN findings while the retry waits, want 1", n)
+	}
+
+	third := attempt(*second, finding(verification.ResultUnknown, verification.ReasonLowQuality))
+	if third == nil {
+		t.Fatal("the second low-quality finding was not retried")
+	}
+	if last := attempt(*third, finding(verification.ResultUnknown, verification.ReasonLowQuality)); last != nil {
+		t.Fatal("a retry was scheduled past the cap")
+	}
+	if n := f.evidenceCount(t, "evidence_type = 'DOCUMENT_INTEGRITY' AND state = 'ACTIVE'"); n != 1 {
+		t.Fatalf("%d live findings at the cap, want the last one only", n)
+	}
+	var attempts int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM verification_checks WHERE session_id = $1 AND check_type = 'DOCUMENT_INTEGRITY'`,
+		f.sessionID).Scan(&attempts); err != nil || attempts != 3 {
+		t.Fatalf("%d attempts (%v), want 3", attempts, err)
+	}
+
+	// Other UNKNOWNs are not retried: another attempt would say the same.
+	other := f.schedule(t, verification.EvidenceDocumentExpiry, 3)
+	if next := attempt(other, finding(verification.ResultUnknown, verification.ReasonInconclusiveSignal)); next != nil {
+		t.Fatal("an inconclusive signal was retried")
+	}
+	if next := attempt(f.schedule(t, verification.EvidenceDocumentSourceSignature, 3), finding(verification.ResultFail, "DOC_SIG_INVALID")); next != nil {
+		t.Fatal("a FAIL was retried")
+	}
+}

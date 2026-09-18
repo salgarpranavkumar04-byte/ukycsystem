@@ -1,0 +1,77 @@
+package api_test
+
+import (
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"go.yaml.in/yaml/v3"
+
+	"ukyc/services/api-gateway/internal/api"
+	"ukyc/services/api-gateway/internal/authz"
+)
+
+// Every operation in the contract has a protection rule, and every rule names
+// an operation that exists. A route added to the spec without a rule would be
+// refused at runtime; this makes it fail here first.
+func TestEveryContractRouteIsClassified(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "packages", "shared-schemas", "openapi", "ukyc.yaml"))
+	if err != nil {
+		t.Fatalf("read spec: %v", err)
+	}
+	var doc struct {
+		Paths map[string]map[string]any `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("parse spec: %v", err)
+	}
+	inSpec := map[string]bool{}
+	for path, item := range doc.Paths {
+		for method := range item {
+			switch method {
+			case "get", "post", "put", "patch", "delete":
+				inSpec[strings.ToUpper(method)+" "+path] = true
+			}
+		}
+	}
+
+	var missing, stale []string
+	for op := range inSpec {
+		if _, ok := api.Routes[op]; !ok {
+			missing = append(missing, op)
+		}
+	}
+	for op, spec := range api.Routes {
+		if op == "/" || op == "" {
+			continue
+		}
+		if !inSpec[op] {
+			stale = append(stale, op)
+		}
+		if !spec.Public && !slicesContains(authz.Actions(), spec.Action) {
+			t.Errorf("%s names action %q, which the authorization table does not define", op, spec.Action)
+		}
+		if strings.HasPrefix(op, "POST ") && !spec.Idempotent {
+			t.Errorf("%s mutates and is not idempotent (§34.1)", op)
+		}
+		if strings.Contains(op, "{") && !spec.Object {
+			t.Errorf("%s names a resource but is not marked as an object route for the BOLA suite", op)
+		}
+	}
+	sort.Strings(missing)
+	sort.Strings(stale)
+	if len(missing) > 0 || len(stale) > 0 {
+		t.Fatalf("unclassified routes %v; rules for routes not in the contract %v", missing, stale)
+	}
+}
+
+func slicesContains(actions []authz.Action, a authz.Action) bool {
+	for _, x := range actions {
+		if x == a {
+			return true
+		}
+	}
+	return false
+}

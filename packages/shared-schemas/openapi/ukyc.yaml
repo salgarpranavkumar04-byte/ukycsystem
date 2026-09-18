@@ -8,8 +8,8 @@ info:
     Phase 0 delivered the health endpoint and contract-only entity shapes.
     Phase 1A corrects those shapes (CR1–CR7 of docs/phase-1/12-api-contract.md §34.6)
     so they can express real decisions, provenance and audit, and adds a shared
-    error model. Endpoints for verification sessions, credentials and transfers
-    are added by later Phase 1 epics.
+    error model, the onboarding, identity-block and audit endpoints (§34.2 A, B).
+    Credential and transfer endpoints arrive with Phase 1B.
 
     Canonical state names live in docs/phase-1/10-state-machines.md; the enums
     below must stay in sync with the Go transition tables.
@@ -33,8 +33,578 @@ paths:
               schema:
                 $ref: '#/components/schemas/HealthResponse'
 
+  # ------------------------------------------------------------------ Phase 1A
+  # docs/phase-1/12-api-contract.md §34.2 groups A and B, and the audit routes.
+  # Every route below requires a tenant API key; every POST requires an
+  # Idempotency-Key header. Another tenant's resource answers 404, exactly as a
+  # resource that does not exist.
+
+  /api/v1/verification-sessions:
+    post:
+      summary: Open an onboarding session (INITIAL, or CDD_REFRESH of an owned block)
+      operationId: CreateVerificationSession
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateVerificationSessionRequest' }
+      responses:
+        '201':
+          description: Session created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerificationSessionView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/verification-sessions/{session_id}:
+    get:
+      summary: A session's state, stage and decision summary; never evidence signals
+      operationId: GetVerificationSession
+      parameters: [{ $ref: '#/components/parameters/SessionId' }]
+      responses:
+        '200':
+          description: The session
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerificationSessionView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/verification-sessions/{session_id}/consents:
+    post:
+      summary: Record an onboarding consent collected in the institution's channel
+      operationId: RecordSessionConsent
+      parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RecordConsentRequest' }
+      responses:
+        '201':
+          description: Consent recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsentView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/verification-sessions/{session_id}/ovd-sources:
+    post:
+      summary: Pull a signed document from a source; uses the session's SOURCE_DOCUMENT_FETCH consent
+      operationId: PullSourceDocument
+      parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PullSourceDocumentRequest' }
+      responses:
+        '201':
+          description: Document received and queued for verification
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OvdView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/verification-sessions/{session_id}/captures:
+    post:
+      summary: Submit the liveness capture for a session waiting for one
+      operationId: SubmitCapture
+      parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SubmitCaptureRequest' }
+      responses:
+        '202':
+          description: Capture accepted; liveness is being checked
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerificationSessionView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/verification-sessions/{session_id}/checks:
+    get:
+      summary: The session's checks, with attempt, state, result class and reason codes
+      operationId: ListSessionChecks
+      parameters: [{ $ref: '#/components/parameters/SessionId' }]
+      responses:
+        '200':
+          description: Checks
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CheckList' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/verification-sessions/{session_id}/manual-review-resolutions:
+    post:
+      summary: Resolve a session in manual review, request a re-check, or request a re-score
+      operationId: ResolveManualReview
+      parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ManualReviewResolutionRequest' }
+      responses:
+        '200':
+          description: Resolution applied
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerificationSessionView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/verification-sessions/{session_id}/cancel:
+    post:
+      summary: Cancel a session before its decision
+      operationId: CancelVerificationSession
+      parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      responses:
+        '200':
+          description: Session cancelled
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerificationSessionView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/ovds/{ovd_id}:
+    get:
+      summary: Document record metadata; claim names and masked number only
+      operationId: GetOvd
+      parameters: [{ $ref: '#/components/parameters/OvdId' }]
+      responses:
+        '200':
+          description: The document record
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OvdView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/ovds/{ovd_id}/claims:read:
+    post:
+      summary: Decrypted document claims for a reviewer, under CDD_REVIEW; audited
+      operationId: ReadOvdClaims
+      parameters: [{ $ref: '#/components/parameters/OvdId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClaimsReadRequest' }
+      responses:
+        '200':
+          description: Claims
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OvdClaimsView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/identity-blocks/{block_id}:
+    get:
+      summary: Block state, current version and claim names; never claim values
+      operationId: GetIdentityBlock
+      parameters: [{ $ref: '#/components/parameters/BlockId' }]
+      responses:
+        '200':
+          description: The block
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IdentityBlockView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/identity-blocks/{block_id}/claims:read:
+    post:
+      summary: Decrypted block claims for a reviewer, under CDD_REVIEW; audited
+      operationId: ReadIdentityBlockClaims
+      parameters: [{ $ref: '#/components/parameters/BlockId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClaimsReadRequest' }
+      responses:
+        '200':
+          description: Claims of the block's current version
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IdentityBlockClaimsView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/identity-blocks/{block_id}/suspend:
+    post:
+      operationId: SuspendIdentityBlock
+      summary: Suspend a block and what depends on it
+      parameters: [{ $ref: '#/components/parameters/BlockId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { $ref: '#/components/requestBodies/Lifecycle' }
+      responses:
+        '200': { $ref: '#/components/responses/IdentityBlock' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/identity-blocks/{block_id}/reinstate:
+    post:
+      operationId: ReinstateIdentityBlock
+      summary: End a block's suspension
+      parameters: [{ $ref: '#/components/parameters/BlockId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { $ref: '#/components/requestBodies/Lifecycle' }
+      responses:
+        '200': { $ref: '#/components/responses/IdentityBlock' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/identity-blocks/{block_id}/close:
+    post:
+      operationId: CloseIdentityBlock
+      summary: End the relationship normally
+      parameters: [{ $ref: '#/components/parameters/BlockId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { $ref: '#/components/requestBodies/Lifecycle' }
+      responses:
+        '200': { $ref: '#/components/responses/IdentityBlock' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/identity-blocks/{block_id}/revoke:
+    post:
+      operationId: RevokeIdentityBlock
+      summary: Mark the identity invalid
+      parameters: [{ $ref: '#/components/parameters/BlockId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { $ref: '#/components/requestBodies/Lifecycle' }
+      responses:
+        '200': { $ref: '#/components/responses/IdentityBlock' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/audit/checkpoints/latest:
+    get:
+      summary: The tenant's latest signed audit checkpoint
+      operationId: GetLatestAuditCheckpoint
+      responses:
+        '200':
+          description: The checkpoint
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditCheckpointView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge:
+    post:
+      summary: Acknowledge a checkpoint by echoing its head hash
+      operationId: AcknowledgeAuditCheckpoint
+      parameters:
+        - name: checkpoint_seq
+          in: path
+          required: true
+          schema: { type: integer, format: int64, minimum: 1 }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AcknowledgeCheckpointRequest' }
+      responses:
+        '200':
+          description: Acknowledged
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditCheckpointView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/audit/records:
+    get:
+      summary: The tenant's own audit chain records, in order, for independent verification
+      operationId: ListAuditRecords
+      parameters:
+        - name: after_seq
+          in: query
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 100 }
+      responses:
+        '200':
+          description: Records
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditRecordPage' }
+        default: { $ref: '#/components/responses/Error' }
+
 components:
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, pattern: '^[A-Za-z0-9._:-]{8,255}$' }
+    SessionId:
+      name: session_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    OvdId:
+      name: ovd_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    BlockId:
+      name: block_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  requestBodies:
+    Lifecycle:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/LifecycleRequest' }
+
+  responses:
+    Error:
+      description: Any error, in the shared shape
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorResponse' }
+    IdentityBlock:
+      description: The block after the change
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/IdentityBlockView' }
+
   schemas:
+
+    # ------------------------------------------------------------ Phase 1A API
+    CreateVerificationSessionRequest:
+      type: object
+      additionalProperties: false
+      required: [subtype]
+      properties:
+        subtype: { type: string, enum: [INITIAL, CDD_REFRESH] }
+        block_id:
+          description: Required for CDD_REFRESH; the institution's own ACTIVE or SUSPENDED block.
+          type: string
+          format: uuid
+
+    DecisionSummary:
+      type: object
+      required: [decision_id, decision_type, outcome, rule, reason_codes, basis, policy_version, decided_at]
+      properties:
+        decision_id: { type: string, format: uuid }
+        decision_type: { type: string, enum: [ONBOARDING, MANUAL_REVIEW_RESOLUTION] }
+        outcome: { type: string, enum: [VERIFIED, MANUAL_REVIEW, REJECTED] }
+        rule: { type: string }
+        reason_codes: { type: array, items: { type: string } }
+        basis: { type: string, enum: [AUTOMATED, MANUAL_REVIEW] }
+        policy_version: { type: string }
+        decided_at: { type: string, format: date-time }
+
+    VerificationSessionView:
+      type: object
+      required: [session_id, session_type, subtype, state, check_plan_version, expires_at]
+      properties:
+        session_id: { type: string, format: uuid }
+        session_type: { type: string, enum: [ONBOARDING_FULL] }
+        subtype: { type: string, enum: [INITIAL, CDD_REFRESH] }
+        state: { type: string }
+        block_id: { type: string, format: uuid }
+        check_plan_version: { type: string }
+        expires_at: { type: string, format: date-time }
+        review_due_at: { type: string, format: date-time }
+        waiting_for:
+          description: What the session needs next when it is not moving (DOCUMENT, CAPTURE, CHECKS, REVIEWER).
+          type: string
+        decision: { $ref: '#/components/schemas/DecisionSummary' }
+
+    RecordConsentRequest:
+      type: object
+      additionalProperties: false
+      required: [consent_type, text_version, valid_until]
+      properties:
+        consent_type: { type: string, enum: [BIOMETRIC_REUSE_ENROLLMENT, SOURCE_DOCUMENT_FETCH, BIOMETRIC_AUTH] }
+        text_version: { type: string, minLength: 1, maxLength: 128 }
+        valid_until: { type: string, format: date-time }
+
+    ConsentView:
+      type: object
+      required: [consent_id, consent_type, state, valid_until]
+      properties:
+        consent_id: { type: string, format: uuid }
+        consent_type: { type: string }
+        state: { type: string }
+        valid_until: { type: string, format: date-time }
+
+    PullSourceDocumentRequest:
+      type: object
+      additionalProperties: false
+      required: [subject_ref, document_type]
+      properties:
+        subject_ref:
+          description: The source's reference for the subject, as issued by the holder's consent flow. Opaque; never a document number.
+          type: string
+          minLength: 1
+          maxLength: 128
+        document_type: { type: string, enum: [PAN, PASSPORT, DRIVING_LICENCE, VOTER_ID] }
+
+    OvdView:
+      type: object
+      required: [ovd_id, session_id, document_type, source_type, state, claim_names]
+      properties:
+        ovd_id: { type: string, format: uuid }
+        session_id: { type: string, format: uuid }
+        document_type: { type: string }
+        source_type: { type: string }
+        state: { type: string }
+        claim_names: { type: array, items: { type: string } }
+        number_masked: { type: string, maxLength: 4 }
+        expires_on: { type: string, format: date }
+
+    SubmitCaptureRequest:
+      type: object
+      additionalProperties: false
+      required: [capture_ref]
+      properties:
+        capture_ref:
+          description: The institution channel's reference for the capture. Capture challenges bind it from Phase 1B.
+          type: string
+          minLength: 1
+          maxLength: 256
+
+    CheckView:
+      type: object
+      required: [check_id, check_type, attempt_no, attempt_cap, state, reason_codes]
+      properties:
+        check_id: { type: string, format: uuid }
+        check_type: { type: string }
+        attempt_no: { type: integer }
+        attempt_cap: { type: integer }
+        state: { type: string }
+        result: { type: string, enum: [PASS, FAIL, UNKNOWN] }
+        reason_codes: { type: array, items: { type: string } }
+
+    CheckList:
+      type: object
+      required: [checks]
+      properties:
+        checks: { type: array, items: { $ref: '#/components/schemas/CheckView' } }
+
+    ManualReviewResolutionRequest:
+      type: object
+      additionalProperties: false
+      required: [resolution]
+      properties:
+        resolution:
+          description: VERIFIED or REJECTED resolve the review; RECHECK runs a check again as its next attempt; RESCORE scores again once new evidence exists.
+          type: string
+          enum: [VERIFIED, REJECTED, RECHECK, RESCORE]
+        reason_codes: { type: array, items: { type: string, pattern: '^[A-Z][A-Z0-9_]*$' } }
+        check_id: { type: string, format: uuid }
+
+    ClaimsReadRequest:
+      type: object
+      additionalProperties: false
+      required: [purpose_of_use]
+      properties:
+        purpose_of_use: { type: string, enum: [CDD_REVIEW] }
+
+    OvdClaimsView:
+      type: object
+      required: [document_type]
+      properties:
+        document_type: { type: string }
+        subject_token: { type: string }
+        document_number: { type: string }
+        issued_on: { type: string }
+        expires_on: { type: string }
+
+    OvdReferenceView:
+      type: object
+      required: [ovd_id, document_type, primary]
+      properties:
+        ovd_id: { type: string, format: uuid }
+        document_type: { type: string }
+        number_masked: { type: string }
+        issuing_authority: { type: string }
+        expires_on: { type: string }
+        primary: { type: boolean }
+
+    IdentityBlockClaimsView:
+      type: object
+      required: [version_no, ovd_references]
+      properties:
+        version_no: { type: integer }
+        legal_name: { type: string }
+        date_of_birth: { type: string }
+        address: { type: string }
+        nationality: { type: string }
+        subject_token: { type: string }
+        ovd_references: { type: array, items: { $ref: '#/components/schemas/OvdReferenceView' } }
+
+    IdentityBlockView:
+      type: object
+      required: [block_id, subject_reference, state, current_version_no, claim_names]
+      properties:
+        block_id: { type: string, format: uuid }
+        subject_reference: { type: string }
+        state: { type: string }
+        current_version_no: { type: integer }
+        claim_names: { type: array, items: { type: string } }
+        cdd_due_at: { type: string, format: date-time }
+        lifecycle_reason: { type: string }
+
+    LifecycleRequest:
+      type: object
+      additionalProperties: false
+      required: [reason_code]
+      properties:
+        reason_code: { type: string, pattern: '^[A-Z][A-Z0-9_]*$' }
+
+    AuditCheckpointView:
+      type: object
+      required: [checkpoint_seq, last_seq, head_hash, issued_at, signer_key_id, signer_public_key, signed_bytes, signature, acknowledged]
+      properties:
+        checkpoint_seq: { type: integer, format: int64 }
+        last_seq: { type: integer, format: int64 }
+        head_hash: { description: base64url, type: string }
+        issued_at: { type: string, format: date-time }
+        signer_key_id: { type: string }
+        signer_public_key: { description: base64url; pin it out of band before trusting a checkpoint, type: string }
+        signed_bytes: { description: base64url of the exact signed object, type: string }
+        signature: { description: base64url, type: string }
+        acknowledged: { type: boolean }
+
+    AcknowledgeCheckpointRequest:
+      type: object
+      additionalProperties: false
+      required: [head_hash]
+      properties:
+        head_hash: { description: base64url head hash as downloaded, type: string }
+
+    AuditRecordView:
+      type: object
+      required: [seq, audit_id, audit_type, actor_type, actor_id, outcome, reason_codes, model_versions, payload_hmac, audit_key_version, prev_hash, record_hash, occurred_at]
+      properties:
+        seq: { type: integer, format: int64 }
+        audit_id: { type: string, format: uuid }
+        event_id: { type: string, format: uuid }
+        audit_type: { type: string }
+        actor_type: { type: string }
+        actor_id: { type: string }
+        target_type: { type: string }
+        target_id: { type: string }
+        outcome: { type: string }
+        reason_codes: { type: array, items: { type: string } }
+        policy_version: { type: string }
+        model_versions: { type: array, items: { type: string } }
+        thresholds_version: { type: string }
+        request_id: { type: string }
+        correlation_id: { type: string }
+        payload_hmac: { description: base64url, type: string }
+        audit_key_version: { type: integer }
+        prev_hash: { description: base64url, type: string }
+        record_hash: { description: base64url, type: string }
+        occurred_at: { type: string, format: date-time }
+
+    AuditRecordPage:
+      type: object
+      required: [records]
+      properties:
+        records: { type: array, items: { $ref: '#/components/schemas/AuditRecordView' } }
+        next_after_seq: { type: integer, format: int64 }
 
     HealthResponse:
       type: object

@@ -1,9 +1,9 @@
 # uKYC — Gate 1A Record
 
 **Gate:** 1A, Core Onboarding Skeleton ([16 §44.1](16-phase-boundaries-and-roadmap.md#441-gate-checklists))
-**Status:** **NOT PASSED — evaluation in progress.** 5 items met, 3 partial, 1 open (product-owner acceptance).
+**Status:** **NOT PASSED — evaluation in progress.** 7 items met, 1 partial (a green CI run on GitHub), 1 open (product-owner acceptance). Updated during Sprint 1.3.
 **Evaluated:** 2026-09-17, at the end of Sprint 1.2
-**Branch:** `feature/phase-1a-p1.0-contract-prep` (not yet merged to `main`)
+**Branch:** Sprint 1.2 merged to `main` (PR #3); Sprint 1.3 on `feature/phase-1a-sprint-1.3-gate-closure`
 
 This record says, item by item, what the evidence is and what is missing. An item is *met* only if its
 evidence is a test or artefact that exists in the repository and passes. Open work is planned in
@@ -13,15 +13,15 @@ evidence is a test or artefact that exists in the repository and passes. Open wo
 
 | # | Gate 1A item | Status | Evidence | Missing |
 |---|---|---|---|---|
-| 1 | G-01: ADR-001 accepted; roadmap and tech-stack amendments merged | **Partial** | ADR-001 accepted 2026-09-16; amendments in `ce076d7` | Not merged: neither the Phase 0 PR nor this branch has reached `main`. The branch was pushed 2026-09-17. Its first GitHub CI run passed lint, tests and the dev-tag E2E suite, but the Docker build failed: the image was `golang:1.25` and `go.mod` requires 1.26. That is fixed, and a test now catches the drift. A green run is still to be shown |
+| 1 | G-01: ADR-001 accepted; roadmap and tech-stack amendments merged | **Partial** | ADR-001 accepted 2026-09-16; amendments in `ce076d7` | Merged to `main` in PR #3 (2026-09-17); Sprint 1.3 work is on `feature/phase-1a-sprint-1.3-gate-closure`. Its first GitHub CI run passed lint, tests and the dev-tag E2E suite, but the Docker build failed: the image was `golang:1.25` and `go.mod` requires 1.26. That is fixed, and a test now catches the drift. A green run is still to be shown |
 | 2 | Session → stand-in evidence → gates → `score-stub-v0` → policy → decision → Identity Block `ACTIVE`, reproducibly, with reason codes and versions | **Met** | `internal/e2e` (dev tag) — see [below](#item-2-end-to-end) | — |
 | 3 | Every legal and illegal transition test generated and green for 1A FSMs | **Met** | `internal/schemacheck` conformance suite: 11 machines, 707 state/trigger pairs, 101 legal. The reverse parity check fails if a machine's package is left out of the suite | — |
-| 4 | Audit chain verifies; checkpoints issued; no PII in events, audit or logs (PII lint + log scan) | **Partial** | Chain verification in every domain suite and E2E. `scripts/lint-pii.py` in CI. E2E scans domain events and worker logs for fixture identifiers (the log scan fails if the worker's raw provider error is logged again) | **Audit checkpoints are not built** (§30.20, epic P1.1). No scan of the service's captured logs in CI |
-| 5 | AES envelope for all P2/P3 data; no plaintext PII columns; no key material in DB or repo | **Partial** | Envelopes: OVD claims (C2), raw documents (STREAM), block claims (C3), biometric templates (C4). `TestNoColumnHoldsPlaintextPersonalData` flags any unreviewed PII-shaped column (a planted `identity_blocks.legal_name` failed it). DEKs are stored wrapped; KEKs live only in keyring files under `SECRETS_PATH` | **No automated secret scan** of the repository |
-| 6 | Idempotency, concurrency and failure-path tests (T-FR-01…05, 11, 12) green | **Partial** | T-FR-02, 03, 05 in `internal/e2e`; T-FR-11, 12 in `verification/worker_test.go`; T-FR-01 as `TestExhaustedAttemptsAreInsufficientEvidence`. Idempotency and concurrency: replay tests in every store, `TestConcurrentAdvancesSettleOnOneOutcome`, the kernel soak tests | **T-FR-04:** LOW_QUALITY is rejected per policy **without the retries** the test requires. **T-FR-01** is covered for an unavailable liveness provider; an unavailable document *source* leaves the session waiting for a document rather than producing exhaustion evidence |
-| 7 | Security review: authz matrix tests, BOLA suite, forbidden-endpoint check | **Partial** | Authz matrix: `internal/authz` tests. Forbidden endpoints: `TestTheContractHasNoForbiddenEndpoint` (T-API-02) over `ukyc.yaml`, with a self-test proving each §34.3 pattern matches | **No BOLA suite, because no tenant-facing domain routes exist yet.** The OpenAPI contract has `/healthz` only. Onboarding is reachable from Go, not over HTTP |
+| 4 | Audit chain verifies; checkpoints issued; no PII in events, audit or logs (PII lint + log scan) | **Met** | Chain verification in every domain suite and E2E. Checkpoints are issued by the running gateway: its `audit-checkpoints` job signs each tenant's chain on its cadence, and `TestTheGatewayRunsOnboardingWithoutBeingDriven` verifies one over the API and acknowledges it (Sprint 1.3 batch 5). `scripts/lint-pii.py` in CI polices the log calls in source. The logs a running service writes are scanned in CI's dev-tag step: `TestTheGatewayLogsNothingPersonal` runs five fixtures through the assembled gateway at debug level and requires every line to be structured, free of fixture identifiers, free of PII-shaped keys, and free of Aadhaar-, PAN-, phone-, email-, passport- and date-shaped values; the fixture catalogue's E2E run is scanned the same way. Reintroducing the raw provider error in the worker's log fails both (Sprint 1.3 batch 6) | — |
+| 5 | AES envelope for all P2/P3 data; no plaintext PII columns; no key material in DB or repo | **Met** | Envelopes: OVD claims (C2), raw documents (STREAM), block claims (C3), biometric templates (C4). `TestNoColumnHoldsPlaintextPersonalData` flags any unreviewed PII-shaped column (a planted `identity_blocks.legal_name` failed it). DEKs are stored wrapped; KEKs, digest keys and the platform signing key live only in keyring files under `SECRETS_PATH`. `scripts/scan-secrets.py` runs in CI and `verify.sh` over every file git tracks or would add: private key blocks, key-file extensions, API keys, provider tokens, passworded connection strings and high-entropy values. Its self-test runs first, and a planted OpenSSH key, `.key` file and passworded DSN each failed it (Sprint 1.3 batch 6). One reviewed exception: the RFC 8032 test vectors | — |
+| 6 | Idempotency, concurrency and failure-path tests (T-FR-01…05, 11, 12) green | **Met** | T-FR-01: `TestAnUnavailableDocumentProviderEndsInReview` (document provider exhausted, then MANUAL_REVIEW) and `TestExhaustedAttemptsAreInsufficientEvidence`. T-FR-02, 03, 04, 05 in `internal/e2e` (T-FR-04: three liveness attempts, then REJECTED `LOW_QUALITY`; retry rules in `TestALowQualityFindingIsRetriedWithinTheCap`). T-FR-11, 12 in `verification/worker_test.go`. Idempotency and concurrency: replay tests in every store, API retries answered from the record, `TestConcurrentAdvancesSettleOnOneOutcome`, kernel soak tests | A document *source* that does not answer a pull returns 503 and records nothing; the session waits for a document until its TTL |
+| 7 | Security review: authz matrix tests, BOLA suite, forbidden-endpoint check | **Met** | Authz matrix: `internal/authz` tests. BOLA (T-AZ-02): `TestEveryObjectRouteHidesAnotherTenantsResources`, generated from the route table; each object route answers another tenant exactly as it answers a missing resource and changes nothing, and removing a tenant filter fails it. Forbidden endpoints (T-API-02) over `ukyc.yaml`. Every route classified in one protection table, applied before parameter parsing | Not in Phase 1A by product-owner decision (2026-09-17): `ovd-uploads` and `osv-review` move to the Phase 4 mock ecosystem; `capture-challenges` stay Phase 1B. Request bodies are not schema-validated at the edge; the domain refuses bad values |
 | 8 | Documentation updated to as-built; known issues recorded | **Met** | Implementation notes in 03, 09, 10 (§30.4, §30.10, §30.15), 11 and 02; sprint plans with a practical note per batch; this record | — |
-| 9 | Explicit acceptance by the product owner | **Open** | — | Requested once items 1 and 4–7 are closed |
+| 9 | Explicit acceptance by the product owner | **Open** | — | Requested once item 1 is closed: the branch pushed, when the product owner asks, and CI green on GitHub |
 
 ## Item 2: end to end
 
@@ -47,12 +47,12 @@ against the trust list, and integrity and expiry are checked by the core rules.
 
 ## Known issues and decisions for the product owner
 
-1. **Holder biometric reference enrollment is not orchestrated.**
+1. **Holder biometric reference enrollment is not orchestrated.** *Decided 2026-09-17: moved to Gate 1B
+   with P1.12.*
    - `biometricref.References.Enroll` is built and tested (consent-gated, live-capture only, destroyed
      on withdrawal, database-enforced).
-   - The identity stage does not call it, because extracting a template needs a template-extraction
-     contract, and that belongs to the liveness engine integration (P1.12).
-   - **Proposed:** move orchestrated enrollment to Gate 1B with P1.12.
+   - Orchestrating it needs the template-extraction contract, which belongs to the liveness engine
+     integration.
    - **Needed first:** the current liveness engine path.
 2. **A duplicate found only at block activation.**
    - The duplicate check before the decision is what normally catches a duplicate.

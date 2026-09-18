@@ -9,10 +9,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
 
+	"github.com/oapi-codegen/runtime"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
@@ -67,6 +69,60 @@ func (e AuditEventOutcome) Valid() bool {
 	}
 }
 
+// Defines values for CheckViewResult.
+const (
+	CheckViewResultFAIL    CheckViewResult = "FAIL"
+	CheckViewResultPASS    CheckViewResult = "PASS"
+	CheckViewResultUNKNOWN CheckViewResult = "UNKNOWN"
+)
+
+// Valid indicates whether the value is a known member of the CheckViewResult enum.
+func (e CheckViewResult) Valid() bool {
+	switch e {
+	case CheckViewResultFAIL:
+		return true
+	case CheckViewResultPASS:
+		return true
+	case CheckViewResultUNKNOWN:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ClaimsReadRequestPurposeOfUse.
+const (
+	CDDREVIEW ClaimsReadRequestPurposeOfUse = "CDD_REVIEW"
+)
+
+// Valid indicates whether the value is a known member of the ClaimsReadRequestPurposeOfUse enum.
+func (e ClaimsReadRequestPurposeOfUse) Valid() bool {
+	switch e {
+	case CDDREVIEW:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CreateVerificationSessionRequestSubtype.
+const (
+	CreateVerificationSessionRequestSubtypeCDDREFRESH CreateVerificationSessionRequestSubtype = "CDD_REFRESH"
+	CreateVerificationSessionRequestSubtypeINITIAL    CreateVerificationSessionRequestSubtype = "INITIAL"
+)
+
+// Valid indicates whether the value is a known member of the CreateVerificationSessionRequestSubtype enum.
+func (e CreateVerificationSessionRequestSubtype) Valid() bool {
+	switch e {
+	case CreateVerificationSessionRequestSubtypeCDDREFRESH:
+		return true
+	case CreateVerificationSessionRequestSubtypeINITIAL:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DecisionBasis.
 const (
 	DecisionBasisAUTOMATED    DecisionBasis = "AUTOMATED"
@@ -87,19 +143,19 @@ func (e DecisionBasis) Valid() bool {
 
 // Defines values for DecisionDecisionType.
 const (
-	MANUALREVIEWRESOLUTION DecisionDecisionType = "MANUAL_REVIEW_RESOLUTION"
-	ONBOARDING             DecisionDecisionType = "ONBOARDING"
-	PREDISCLOSURE          DecisionDecisionType = "PRE_DISCLOSURE"
+	DecisionDecisionTypeMANUALREVIEWRESOLUTION DecisionDecisionType = "MANUAL_REVIEW_RESOLUTION"
+	DecisionDecisionTypeONBOARDING             DecisionDecisionType = "ONBOARDING"
+	DecisionDecisionTypePREDISCLOSURE          DecisionDecisionType = "PRE_DISCLOSURE"
 )
 
 // Valid indicates whether the value is a known member of the DecisionDecisionType enum.
 func (e DecisionDecisionType) Valid() bool {
 	switch e {
-	case MANUALREVIEWRESOLUTION:
+	case DecisionDecisionTypeMANUALREVIEWRESOLUTION:
 		return true
-	case ONBOARDING:
+	case DecisionDecisionTypeONBOARDING:
 		return true
-	case PREDISCLOSURE:
+	case DecisionDecisionTypePREDISCLOSURE:
 		return true
 	default:
 		return false
@@ -166,6 +222,63 @@ func (e DecisionStatus) Valid() bool {
 	case DecisionStatusFINAL:
 		return true
 	case DecisionStatusSUPERSEDED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionSummaryBasis.
+const (
+	DecisionSummaryBasisAUTOMATED    DecisionSummaryBasis = "AUTOMATED"
+	DecisionSummaryBasisMANUALREVIEW DecisionSummaryBasis = "MANUAL_REVIEW"
+)
+
+// Valid indicates whether the value is a known member of the DecisionSummaryBasis enum.
+func (e DecisionSummaryBasis) Valid() bool {
+	switch e {
+	case DecisionSummaryBasisAUTOMATED:
+		return true
+	case DecisionSummaryBasisMANUALREVIEW:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionSummaryDecisionType.
+const (
+	DecisionSummaryDecisionTypeMANUALREVIEWRESOLUTION DecisionSummaryDecisionType = "MANUAL_REVIEW_RESOLUTION"
+	DecisionSummaryDecisionTypeONBOARDING             DecisionSummaryDecisionType = "ONBOARDING"
+)
+
+// Valid indicates whether the value is a known member of the DecisionSummaryDecisionType enum.
+func (e DecisionSummaryDecisionType) Valid() bool {
+	switch e {
+	case DecisionSummaryDecisionTypeMANUALREVIEWRESOLUTION:
+		return true
+	case DecisionSummaryDecisionTypeONBOARDING:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DecisionSummaryOutcome.
+const (
+	DecisionSummaryOutcomeMANUALREVIEW DecisionSummaryOutcome = "MANUAL_REVIEW"
+	DecisionSummaryOutcomeREJECTED     DecisionSummaryOutcome = "REJECTED"
+	DecisionSummaryOutcomeVERIFIED     DecisionSummaryOutcome = "VERIFIED"
+)
+
+// Valid indicates whether the value is a known member of the DecisionSummaryOutcome enum.
+func (e DecisionSummaryOutcome) Valid() bool {
+	switch e {
+	case DecisionSummaryOutcomeMANUALREVIEW:
+		return true
+	case DecisionSummaryOutcomeREJECTED:
+		return true
+	case DecisionSummaryOutcomeVERIFIED:
 		return true
 	default:
 		return false
@@ -310,6 +423,75 @@ func (e EvidenceStatus) Valid() bool {
 	case EvidenceStatusINVALIDATED:
 		return true
 	case EvidenceStatusSUPERSEDED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ManualReviewResolutionRequestResolution.
+const (
+	ManualReviewResolutionRequestResolutionRECHECK  ManualReviewResolutionRequestResolution = "RECHECK"
+	ManualReviewResolutionRequestResolutionREJECTED ManualReviewResolutionRequestResolution = "REJECTED"
+	ManualReviewResolutionRequestResolutionRESCORE  ManualReviewResolutionRequestResolution = "RESCORE"
+	ManualReviewResolutionRequestResolutionVERIFIED ManualReviewResolutionRequestResolution = "VERIFIED"
+)
+
+// Valid indicates whether the value is a known member of the ManualReviewResolutionRequestResolution enum.
+func (e ManualReviewResolutionRequestResolution) Valid() bool {
+	switch e {
+	case ManualReviewResolutionRequestResolutionRECHECK:
+		return true
+	case ManualReviewResolutionRequestResolutionREJECTED:
+		return true
+	case ManualReviewResolutionRequestResolutionRESCORE:
+		return true
+	case ManualReviewResolutionRequestResolutionVERIFIED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PullSourceDocumentRequestDocumentType.
+const (
+	DRIVINGLICENCE PullSourceDocumentRequestDocumentType = "DRIVING_LICENCE"
+	PAN            PullSourceDocumentRequestDocumentType = "PAN"
+	PASSPORT       PullSourceDocumentRequestDocumentType = "PASSPORT"
+	VOTERID        PullSourceDocumentRequestDocumentType = "VOTER_ID"
+)
+
+// Valid indicates whether the value is a known member of the PullSourceDocumentRequestDocumentType enum.
+func (e PullSourceDocumentRequestDocumentType) Valid() bool {
+	switch e {
+	case DRIVINGLICENCE:
+		return true
+	case PAN:
+		return true
+	case PASSPORT:
+		return true
+	case VOTERID:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RecordConsentRequestConsentType.
+const (
+	RecordConsentRequestConsentTypeBIOMETRICAUTH            RecordConsentRequestConsentType = "BIOMETRIC_AUTH"
+	RecordConsentRequestConsentTypeBIOMETRICREUSEENROLLMENT RecordConsentRequestConsentType = "BIOMETRIC_REUSE_ENROLLMENT"
+	RecordConsentRequestConsentTypeSOURCEDOCUMENTFETCH      RecordConsentRequestConsentType = "SOURCE_DOCUMENT_FETCH"
+)
+
+// Valid indicates whether the value is a known member of the RecordConsentRequestConsentType enum.
+func (e RecordConsentRequestConsentType) Valid() bool {
+	switch e {
+	case RecordConsentRequestConsentTypeBIOMETRICAUTH:
+		return true
+	case RecordConsentRequestConsentTypeBIOMETRICREUSEENROLLMENT:
+		return true
+	case RecordConsentRequestConsentTypeSOURCEDOCUMENTFETCH:
 		return true
 	default:
 		return false
@@ -538,6 +720,66 @@ func (e VerificationSessionSubtype) Valid() bool {
 	}
 }
 
+// Defines values for VerificationSessionViewSessionType.
+const (
+	VerificationSessionViewSessionTypeONBOARDINGFULL VerificationSessionViewSessionType = "ONBOARDING_FULL"
+)
+
+// Valid indicates whether the value is a known member of the VerificationSessionViewSessionType enum.
+func (e VerificationSessionViewSessionType) Valid() bool {
+	switch e {
+	case VerificationSessionViewSessionTypeONBOARDINGFULL:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VerificationSessionViewSubtype.
+const (
+	VerificationSessionViewSubtypeCDDREFRESH VerificationSessionViewSubtype = "CDD_REFRESH"
+	VerificationSessionViewSubtypeINITIAL    VerificationSessionViewSubtype = "INITIAL"
+)
+
+// Valid indicates whether the value is a known member of the VerificationSessionViewSubtype enum.
+func (e VerificationSessionViewSubtype) Valid() bool {
+	switch e {
+	case VerificationSessionViewSubtypeCDDREFRESH:
+		return true
+	case VerificationSessionViewSubtypeINITIAL:
+		return true
+	default:
+		return false
+	}
+}
+
+// AcknowledgeCheckpointRequest defines model for AcknowledgeCheckpointRequest.
+type AcknowledgeCheckpointRequest struct {
+	// HeadHash base64url head hash as downloaded
+	HeadHash string `json:"head_hash"`
+}
+
+// AuditCheckpointView defines model for AuditCheckpointView.
+type AuditCheckpointView struct {
+	Acknowledged  bool  `json:"acknowledged"`
+	CheckpointSeq int64 `json:"checkpoint_seq"`
+
+	// HeadHash base64url
+	HeadHash string    `json:"head_hash"`
+	IssuedAt time.Time `json:"issued_at"`
+	LastSeq  int64     `json:"last_seq"`
+
+	// Signature base64url
+	Signature string `json:"signature"`
+
+	// SignedBytes base64url of the exact signed object
+	SignedBytes string `json:"signed_bytes"`
+	SignerKeyId string `json:"signer_key_id"`
+
+	// SignerPublicKey base64url; pin it out of band before trusting a checkpoint
+	SignerPublicKey string `json:"signer_public_key"`
+}
+
 // AuditEvent Tamper-evident, PII-free audit record in a per-tenant hash chain.
 // The payload itself is never stored; only a keyed HMAC of it.
 // See docs/phase-1/11-events-audit-data-model-cache.md §32.
@@ -580,6 +822,87 @@ type AuditEventActorType string
 // AuditEventOutcome defines model for AuditEvent.Outcome.
 type AuditEventOutcome string
 
+// AuditRecordPage defines model for AuditRecordPage.
+type AuditRecordPage struct {
+	NextAfterSeq *int64            `json:"next_after_seq,omitempty"`
+	Records      []AuditRecordView `json:"records"`
+}
+
+// AuditRecordView defines model for AuditRecordView.
+type AuditRecordView struct {
+	ActorId         string              `json:"actor_id"`
+	ActorType       string              `json:"actor_type"`
+	AuditId         openapi_types.UUID  `json:"audit_id"`
+	AuditKeyVersion int                 `json:"audit_key_version"`
+	AuditType       string              `json:"audit_type"`
+	CorrelationId   *string             `json:"correlation_id,omitempty"`
+	EventId         *openapi_types.UUID `json:"event_id,omitempty"`
+	ModelVersions   []string            `json:"model_versions"`
+	OccurredAt      time.Time           `json:"occurred_at"`
+	Outcome         string              `json:"outcome"`
+
+	// PayloadHmac base64url
+	PayloadHmac   string  `json:"payload_hmac"`
+	PolicyVersion *string `json:"policy_version,omitempty"`
+
+	// PrevHash base64url
+	PrevHash    string   `json:"prev_hash"`
+	ReasonCodes []string `json:"reason_codes"`
+
+	// RecordHash base64url
+	RecordHash        string  `json:"record_hash"`
+	RequestId         *string `json:"request_id,omitempty"`
+	Seq               int64   `json:"seq"`
+	TargetId          *string `json:"target_id,omitempty"`
+	TargetType        *string `json:"target_type,omitempty"`
+	ThresholdsVersion *string `json:"thresholds_version,omitempty"`
+}
+
+// CheckList defines model for CheckList.
+type CheckList struct {
+	Checks []CheckView `json:"checks"`
+}
+
+// CheckView defines model for CheckView.
+type CheckView struct {
+	AttemptCap  int                `json:"attempt_cap"`
+	AttemptNo   int                `json:"attempt_no"`
+	CheckId     openapi_types.UUID `json:"check_id"`
+	CheckType   string             `json:"check_type"`
+	ReasonCodes []string           `json:"reason_codes"`
+	Result      *CheckViewResult   `json:"result,omitempty"`
+	State       string             `json:"state"`
+}
+
+// CheckViewResult defines model for CheckView.Result.
+type CheckViewResult string
+
+// ClaimsReadRequest defines model for ClaimsReadRequest.
+type ClaimsReadRequest struct {
+	PurposeOfUse ClaimsReadRequestPurposeOfUse `json:"purpose_of_use"`
+}
+
+// ClaimsReadRequestPurposeOfUse defines model for ClaimsReadRequest.PurposeOfUse.
+type ClaimsReadRequestPurposeOfUse string
+
+// ConsentView defines model for ConsentView.
+type ConsentView struct {
+	ConsentId   openapi_types.UUID `json:"consent_id"`
+	ConsentType string             `json:"consent_type"`
+	State       string             `json:"state"`
+	ValidUntil  time.Time          `json:"valid_until"`
+}
+
+// CreateVerificationSessionRequest defines model for CreateVerificationSessionRequest.
+type CreateVerificationSessionRequest struct {
+	// BlockId Required for CDD_REFRESH; the institution's own ACTIVE or SUSPENDED block.
+	BlockId *openapi_types.UUID                     `json:"block_id,omitempty"`
+	Subtype CreateVerificationSessionRequestSubtype `json:"subtype"`
+}
+
+// CreateVerificationSessionRequestSubtype defines model for CreateVerificationSessionRequest.Subtype.
+type CreateVerificationSessionRequestSubtype string
+
 // Decision Policy outcome with the gate results and versions that produced it.
 // See docs/phase-1/09-scoring-and-policy-boundaries.md §28.5.
 type Decision struct {
@@ -618,6 +941,27 @@ type DecisionOutcome string
 
 // DecisionStatus defines model for Decision.Status.
 type DecisionStatus string
+
+// DecisionSummary defines model for DecisionSummary.
+type DecisionSummary struct {
+	Basis         DecisionSummaryBasis        `json:"basis"`
+	DecidedAt     time.Time                   `json:"decided_at"`
+	DecisionId    openapi_types.UUID          `json:"decision_id"`
+	DecisionType  DecisionSummaryDecisionType `json:"decision_type"`
+	Outcome       DecisionSummaryOutcome      `json:"outcome"`
+	PolicyVersion string                      `json:"policy_version"`
+	ReasonCodes   []string                    `json:"reason_codes"`
+	Rule          string                      `json:"rule"`
+}
+
+// DecisionSummaryBasis defines model for DecisionSummary.Basis.
+type DecisionSummaryBasis string
+
+// DecisionSummaryDecisionType defines model for DecisionSummary.DecisionType.
+type DecisionSummaryDecisionType string
+
+// DecisionSummaryOutcome defines model for DecisionSummary.Outcome.
+type DecisionSummaryOutcome string
 
 // ErrorResponse Shared error model for every non-2xx response (roadmap §76).
 // `details` never carries personal data; it carries reason codes and
@@ -711,9 +1055,100 @@ type HealthResponse struct {
 	Valkey   string `json:"valkey"`
 }
 
+// IdentityBlockClaimsView defines model for IdentityBlockClaimsView.
+type IdentityBlockClaimsView struct {
+	Address       *string            `json:"address,omitempty"`
+	DateOfBirth   *string            `json:"date_of_birth,omitempty"`
+	LegalName     *string            `json:"legal_name,omitempty"`
+	Nationality   *string            `json:"nationality,omitempty"`
+	OvdReferences []OvdReferenceView `json:"ovd_references"`
+	SubjectToken  *string            `json:"subject_token,omitempty"`
+	VersionNo     int                `json:"version_no"`
+}
+
+// IdentityBlockView defines model for IdentityBlockView.
+type IdentityBlockView struct {
+	BlockId          openapi_types.UUID `json:"block_id"`
+	CddDueAt         *time.Time         `json:"cdd_due_at,omitempty"`
+	ClaimNames       []string           `json:"claim_names"`
+	CurrentVersionNo int                `json:"current_version_no"`
+	LifecycleReason  *string            `json:"lifecycle_reason,omitempty"`
+	State            string             `json:"state"`
+	SubjectReference string             `json:"subject_reference"`
+}
+
+// LifecycleRequest defines model for LifecycleRequest.
+type LifecycleRequest struct {
+	ReasonCode string `json:"reason_code"`
+}
+
+// ManualReviewResolutionRequest defines model for ManualReviewResolutionRequest.
+type ManualReviewResolutionRequest struct {
+	CheckId     *openapi_types.UUID `json:"check_id,omitempty"`
+	ReasonCodes *[]string           `json:"reason_codes,omitempty"`
+
+	// Resolution VERIFIED or REJECTED resolve the review; RECHECK runs a check again as its next attempt; RESCORE scores again once new evidence exists.
+	Resolution ManualReviewResolutionRequestResolution `json:"resolution"`
+}
+
+// ManualReviewResolutionRequestResolution VERIFIED or REJECTED resolve the review; RECHECK runs a check again as its next attempt; RESCORE scores again once new evidence exists.
+type ManualReviewResolutionRequestResolution string
+
+// OvdClaimsView defines model for OvdClaimsView.
+type OvdClaimsView struct {
+	DocumentNumber *string `json:"document_number,omitempty"`
+	DocumentType   string  `json:"document_type"`
+	ExpiresOn      *string `json:"expires_on,omitempty"`
+	IssuedOn       *string `json:"issued_on,omitempty"`
+	SubjectToken   *string `json:"subject_token,omitempty"`
+}
+
+// OvdReferenceView defines model for OvdReferenceView.
+type OvdReferenceView struct {
+	DocumentType     string             `json:"document_type"`
+	ExpiresOn        *string            `json:"expires_on,omitempty"`
+	IssuingAuthority *string            `json:"issuing_authority,omitempty"`
+	NumberMasked     *string            `json:"number_masked,omitempty"`
+	OvdId            openapi_types.UUID `json:"ovd_id"`
+	Primary          bool               `json:"primary"`
+}
+
+// OvdView defines model for OvdView.
+type OvdView struct {
+	ClaimNames   []string            `json:"claim_names"`
+	DocumentType string              `json:"document_type"`
+	ExpiresOn    *openapi_types.Date `json:"expires_on,omitempty"`
+	NumberMasked *string             `json:"number_masked,omitempty"`
+	OvdId        openapi_types.UUID  `json:"ovd_id"`
+	SessionId    openapi_types.UUID  `json:"session_id"`
+	SourceType   string              `json:"source_type"`
+	State        string              `json:"state"`
+}
+
 // PolicyDecision Deprecated Phase 0 name. Retained as an alias so existing references keep
 // resolving; use Decision in new work.
 type PolicyDecision = Decision
+
+// PullSourceDocumentRequest defines model for PullSourceDocumentRequest.
+type PullSourceDocumentRequest struct {
+	DocumentType PullSourceDocumentRequestDocumentType `json:"document_type"`
+
+	// SubjectRef The source's reference for the subject, as issued by the holder's consent flow. Opaque; never a document number.
+	SubjectRef string `json:"subject_ref"`
+}
+
+// PullSourceDocumentRequestDocumentType defines model for PullSourceDocumentRequest.DocumentType.
+type PullSourceDocumentRequestDocumentType string
+
+// RecordConsentRequest defines model for RecordConsentRequest.
+type RecordConsentRequest struct {
+	ConsentType RecordConsentRequestConsentType `json:"consent_type"`
+	TextVersion string                          `json:"text_version"`
+	ValidUntil  time.Time                       `json:"valid_until"`
+}
+
+// RecordConsentRequestConsentType defines model for RecordConsentRequest.ConsentType.
+type RecordConsentRequestConsentType string
 
 // ScoreResult Versioned, immutable scoring output. In Phase 1 the engine is
 // score-stub-v0: deterministic and bounded, but not a risk measure
@@ -751,6 +1186,12 @@ type ScoreResultDecisionCandidate string
 // ScoreResultStatus NOT_SCORED when a hard gate failed (the engine is never called);
 // ERRORED on contract violation or engine failure.
 type ScoreResultStatus string
+
+// SubmitCaptureRequest defines model for SubmitCaptureRequest.
+type SubmitCaptureRequest struct {
+	// CaptureRef The institution channel's reference for the capture. Capture challenges bind it from Phase 1B.
+	CaptureRef string `json:"capture_ref"`
+}
 
 // VerificationCheck One attempt at one check. Retries are new rows with attempt_no + 1;
 // history is never overwritten. See docs/phase-1/10-state-machines.md §30.5.
@@ -803,8 +1244,217 @@ type VerificationSessionStatus string
 // VerificationSessionSubtype INITIAL or CDD_REFRESH for full onboarding; CLAIMS or LINK_ONLY for reuse.
 type VerificationSessionSubtype string
 
+// VerificationSessionView defines model for VerificationSessionView.
+type VerificationSessionView struct {
+	BlockId          *openapi_types.UUID                `json:"block_id,omitempty"`
+	CheckPlanVersion string                             `json:"check_plan_version"`
+	Decision         *DecisionSummary                   `json:"decision,omitempty"`
+	ExpiresAt        time.Time                          `json:"expires_at"`
+	ReviewDueAt      *time.Time                         `json:"review_due_at,omitempty"`
+	SessionId        openapi_types.UUID                 `json:"session_id"`
+	SessionType      VerificationSessionViewSessionType `json:"session_type"`
+	State            string                             `json:"state"`
+	Subtype          VerificationSessionViewSubtype     `json:"subtype"`
+
+	// WaitingFor What the session needs next when it is not moving (DOCUMENT, CAPTURE, CHECKS, REVIEWER).
+	WaitingFor *string `json:"waiting_for,omitempty"`
+}
+
+// VerificationSessionViewSessionType defines model for VerificationSessionView.SessionType.
+type VerificationSessionViewSessionType string
+
+// VerificationSessionViewSubtype defines model for VerificationSessionView.Subtype.
+type VerificationSessionViewSubtype string
+
+// BlockId defines model for BlockId.
+type BlockId = openapi_types.UUID
+
+// IdempotencyKey defines model for IdempotencyKey.
+type IdempotencyKey = string
+
+// OvdId defines model for OvdId.
+type OvdId = openapi_types.UUID
+
+// SessionId defines model for SessionId.
+type SessionId = openapi_types.UUID
+
+// Error Shared error model for every non-2xx response (roadmap §76).
+// `details` never carries personal data; it carries reason codes and
+// identifiers only.
+type Error = ErrorResponse
+
+// IdentityBlock defines model for IdentityBlock.
+type IdentityBlock = IdentityBlockView
+
+// Lifecycle defines model for Lifecycle.
+type Lifecycle = LifecycleRequest
+
+// AcknowledgeAuditCheckpointParams defines parameters for AcknowledgeAuditCheckpoint.
+type AcknowledgeAuditCheckpointParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// ListAuditRecordsParams defines parameters for ListAuditRecords.
+type ListAuditRecordsParams struct {
+	AfterSeq *int64 `form:"after_seq,omitempty" json:"after_seq,omitempty"`
+	Limit    *int   `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ReadIdentityBlockClaimsParams defines parameters for ReadIdentityBlockClaims.
+type ReadIdentityBlockClaimsParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// CloseIdentityBlockParams defines parameters for CloseIdentityBlock.
+type CloseIdentityBlockParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// ReinstateIdentityBlockParams defines parameters for ReinstateIdentityBlock.
+type ReinstateIdentityBlockParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// RevokeIdentityBlockParams defines parameters for RevokeIdentityBlock.
+type RevokeIdentityBlockParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// SuspendIdentityBlockParams defines parameters for SuspendIdentityBlock.
+type SuspendIdentityBlockParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// ReadOvdClaimsParams defines parameters for ReadOvdClaims.
+type ReadOvdClaimsParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// CreateVerificationSessionParams defines parameters for CreateVerificationSession.
+type CreateVerificationSessionParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// CancelVerificationSessionParams defines parameters for CancelVerificationSession.
+type CancelVerificationSessionParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// SubmitCaptureParams defines parameters for SubmitCapture.
+type SubmitCaptureParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// RecordSessionConsentParams defines parameters for RecordSessionConsent.
+type RecordSessionConsentParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// ResolveManualReviewParams defines parameters for ResolveManualReview.
+type ResolveManualReviewParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// PullSourceDocumentParams defines parameters for PullSourceDocument.
+type PullSourceDocumentParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// AcknowledgeAuditCheckpointJSONRequestBody defines body for AcknowledgeAuditCheckpoint for application/json ContentType.
+type AcknowledgeAuditCheckpointJSONRequestBody = AcknowledgeCheckpointRequest
+
+// ReadIdentityBlockClaimsJSONRequestBody defines body for ReadIdentityBlockClaims for application/json ContentType.
+type ReadIdentityBlockClaimsJSONRequestBody = ClaimsReadRequest
+
+// CloseIdentityBlockJSONRequestBody defines body for CloseIdentityBlock for application/json ContentType.
+type CloseIdentityBlockJSONRequestBody = LifecycleRequest
+
+// ReinstateIdentityBlockJSONRequestBody defines body for ReinstateIdentityBlock for application/json ContentType.
+type ReinstateIdentityBlockJSONRequestBody = LifecycleRequest
+
+// RevokeIdentityBlockJSONRequestBody defines body for RevokeIdentityBlock for application/json ContentType.
+type RevokeIdentityBlockJSONRequestBody = LifecycleRequest
+
+// SuspendIdentityBlockJSONRequestBody defines body for SuspendIdentityBlock for application/json ContentType.
+type SuspendIdentityBlockJSONRequestBody = LifecycleRequest
+
+// ReadOvdClaimsJSONRequestBody defines body for ReadOvdClaims for application/json ContentType.
+type ReadOvdClaimsJSONRequestBody = ClaimsReadRequest
+
+// CreateVerificationSessionJSONRequestBody defines body for CreateVerificationSession for application/json ContentType.
+type CreateVerificationSessionJSONRequestBody = CreateVerificationSessionRequest
+
+// SubmitCaptureJSONRequestBody defines body for SubmitCapture for application/json ContentType.
+type SubmitCaptureJSONRequestBody = SubmitCaptureRequest
+
+// RecordSessionConsentJSONRequestBody defines body for RecordSessionConsent for application/json ContentType.
+type RecordSessionConsentJSONRequestBody = RecordConsentRequest
+
+// ResolveManualReviewJSONRequestBody defines body for ResolveManualReview for application/json ContentType.
+type ResolveManualReviewJSONRequestBody = ManualReviewResolutionRequest
+
+// PullSourceDocumentJSONRequestBody defines body for PullSourceDocument for application/json ContentType.
+type PullSourceDocumentJSONRequestBody = PullSourceDocumentRequest
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// GetLatestAuditCheckpoint The tenant's latest signed audit checkpoint
+	// (GET /api/v1/audit/checkpoints/latest)
+	GetLatestAuditCheckpoint(w http.ResponseWriter, r *http.Request)
+	// AcknowledgeAuditCheckpoint Acknowledge a checkpoint by echoing its head hash
+	// (POST /api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge)
+	AcknowledgeAuditCheckpoint(w http.ResponseWriter, r *http.Request, checkpointSeq int64, params AcknowledgeAuditCheckpointParams)
+	// ListAuditRecords The tenant's own audit chain records, in order, for independent verification
+	// (GET /api/v1/audit/records)
+	ListAuditRecords(w http.ResponseWriter, r *http.Request, params ListAuditRecordsParams)
+	// GetIdentityBlock Block state, current version and claim names; never claim values
+	// (GET /api/v1/identity-blocks/{block_id})
+	GetIdentityBlock(w http.ResponseWriter, r *http.Request, blockId BlockId)
+	// ReadIdentityBlockClaims Decrypted block claims for a reviewer, under CDD_REVIEW; audited
+	// (POST /api/v1/identity-blocks/{block_id}/claims:read)
+	ReadIdentityBlockClaims(w http.ResponseWriter, r *http.Request, blockId BlockId, params ReadIdentityBlockClaimsParams)
+	// CloseIdentityBlock End the relationship normally
+	// (POST /api/v1/identity-blocks/{block_id}/close)
+	CloseIdentityBlock(w http.ResponseWriter, r *http.Request, blockId BlockId, params CloseIdentityBlockParams)
+	// ReinstateIdentityBlock End a block's suspension
+	// (POST /api/v1/identity-blocks/{block_id}/reinstate)
+	ReinstateIdentityBlock(w http.ResponseWriter, r *http.Request, blockId BlockId, params ReinstateIdentityBlockParams)
+	// RevokeIdentityBlock Mark the identity invalid
+	// (POST /api/v1/identity-blocks/{block_id}/revoke)
+	RevokeIdentityBlock(w http.ResponseWriter, r *http.Request, blockId BlockId, params RevokeIdentityBlockParams)
+	// SuspendIdentityBlock Suspend a block and what depends on it
+	// (POST /api/v1/identity-blocks/{block_id}/suspend)
+	SuspendIdentityBlock(w http.ResponseWriter, r *http.Request, blockId BlockId, params SuspendIdentityBlockParams)
+	// GetOvd Document record metadata; claim names and masked number only
+	// (GET /api/v1/ovds/{ovd_id})
+	GetOvd(w http.ResponseWriter, r *http.Request, ovdId OvdId)
+	// ReadOvdClaims Decrypted document claims for a reviewer, under CDD_REVIEW; audited
+	// (POST /api/v1/ovds/{ovd_id}/claims:read)
+	ReadOvdClaims(w http.ResponseWriter, r *http.Request, ovdId OvdId, params ReadOvdClaimsParams)
+	// CreateVerificationSession Open an onboarding session (INITIAL, or CDD_REFRESH of an owned block)
+	// (POST /api/v1/verification-sessions)
+	CreateVerificationSession(w http.ResponseWriter, r *http.Request, params CreateVerificationSessionParams)
+	// GetVerificationSession A session's state, stage and decision summary; never evidence signals
+	// (GET /api/v1/verification-sessions/{session_id})
+	GetVerificationSession(w http.ResponseWriter, r *http.Request, sessionId SessionId)
+	// CancelVerificationSession Cancel a session before its decision
+	// (POST /api/v1/verification-sessions/{session_id}/cancel)
+	CancelVerificationSession(w http.ResponseWriter, r *http.Request, sessionId SessionId, params CancelVerificationSessionParams)
+	// SubmitCapture Submit the liveness capture for a session waiting for one
+	// (POST /api/v1/verification-sessions/{session_id}/captures)
+	SubmitCapture(w http.ResponseWriter, r *http.Request, sessionId SessionId, params SubmitCaptureParams)
+	// ListSessionChecks The session's checks, with attempt, state, result class and reason codes
+	// (GET /api/v1/verification-sessions/{session_id}/checks)
+	ListSessionChecks(w http.ResponseWriter, r *http.Request, sessionId SessionId)
+	// RecordSessionConsent Record an onboarding consent collected in the institution's channel
+	// (POST /api/v1/verification-sessions/{session_id}/consents)
+	RecordSessionConsent(w http.ResponseWriter, r *http.Request, sessionId SessionId, params RecordSessionConsentParams)
+	// ResolveManualReview Resolve a session in manual review, request a re-check, or request a re-score
+	// (POST /api/v1/verification-sessions/{session_id}/manual-review-resolutions)
+	ResolveManualReview(w http.ResponseWriter, r *http.Request, sessionId SessionId, params ResolveManualReviewParams)
+	// PullSourceDocument Pull a signed document from a source; uses the session's SOURCE_DOCUMENT_FETCH consent
+	// (POST /api/v1/verification-sessions/{session_id}/ovd-sources)
+	PullSourceDocument(w http.ResponseWriter, r *http.Request, sessionId SessionId, params PullSourceDocumentParams)
 	// GetHealthz Health check endpoint
 	// (GET /healthz)
 	GetHealthz(w http.ResponseWriter, r *http.Request)
@@ -818,6 +1468,863 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// GetLatestAuditCheckpoint operation middleware
+func (siw *ServerInterfaceWrapper) GetLatestAuditCheckpoint(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetLatestAuditCheckpoint(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AcknowledgeAuditCheckpoint operation middleware
+func (siw *ServerInterfaceWrapper) AcknowledgeAuditCheckpoint(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "checkpoint_seq" -------------
+	var checkpointSeq int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "checkpoint_seq", r.PathValue("checkpoint_seq"), &checkpointSeq, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "checkpoint_seq", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AcknowledgeAuditCheckpointParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AcknowledgeAuditCheckpoint(w, r, checkpointSeq, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAuditRecords operation middleware
+func (siw *ServerInterfaceWrapper) ListAuditRecords(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAuditRecordsParams
+
+	// ------------- Optional query parameter "after_seq" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "after_seq", r.URL.Query(), &params.AfterSeq, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "after_seq"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "after_seq", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAuditRecords(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetIdentityBlock operation middleware
+func (siw *ServerInterfaceWrapper) GetIdentityBlock(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "block_id" -------------
+	var blockId BlockId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "block_id", r.PathValue("block_id"), &blockId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "block_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetIdentityBlock(w, r, blockId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReadIdentityBlockClaims operation middleware
+func (siw *ServerInterfaceWrapper) ReadIdentityBlockClaims(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "block_id" -------------
+	var blockId BlockId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "block_id", r.PathValue("block_id"), &blockId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "block_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReadIdentityBlockClaimsParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReadIdentityBlockClaims(w, r, blockId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CloseIdentityBlock operation middleware
+func (siw *ServerInterfaceWrapper) CloseIdentityBlock(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "block_id" -------------
+	var blockId BlockId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "block_id", r.PathValue("block_id"), &blockId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "block_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CloseIdentityBlockParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CloseIdentityBlock(w, r, blockId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReinstateIdentityBlock operation middleware
+func (siw *ServerInterfaceWrapper) ReinstateIdentityBlock(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "block_id" -------------
+	var blockId BlockId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "block_id", r.PathValue("block_id"), &blockId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "block_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReinstateIdentityBlockParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReinstateIdentityBlock(w, r, blockId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokeIdentityBlock operation middleware
+func (siw *ServerInterfaceWrapper) RevokeIdentityBlock(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "block_id" -------------
+	var blockId BlockId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "block_id", r.PathValue("block_id"), &blockId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "block_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RevokeIdentityBlockParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokeIdentityBlock(w, r, blockId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SuspendIdentityBlock operation middleware
+func (siw *ServerInterfaceWrapper) SuspendIdentityBlock(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "block_id" -------------
+	var blockId BlockId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "block_id", r.PathValue("block_id"), &blockId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "block_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SuspendIdentityBlockParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SuspendIdentityBlock(w, r, blockId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOvd operation middleware
+func (siw *ServerInterfaceWrapper) GetOvd(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ovd_id" -------------
+	var ovdId OvdId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ovd_id", r.PathValue("ovd_id"), &ovdId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ovd_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOvd(w, r, ovdId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReadOvdClaims operation middleware
+func (siw *ServerInterfaceWrapper) ReadOvdClaims(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ovd_id" -------------
+	var ovdId OvdId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ovd_id", r.PathValue("ovd_id"), &ovdId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ovd_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReadOvdClaimsParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReadOvdClaims(w, r, ovdId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateVerificationSession operation middleware
+func (siw *ServerInterfaceWrapper) CreateVerificationSession(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateVerificationSessionParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateVerificationSession(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetVerificationSession operation middleware
+func (siw *ServerInterfaceWrapper) GetVerificationSession(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "session_id" -------------
+	var sessionId SessionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "session_id", r.PathValue("session_id"), &sessionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "session_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetVerificationSession(w, r, sessionId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelVerificationSession operation middleware
+func (siw *ServerInterfaceWrapper) CancelVerificationSession(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "session_id" -------------
+	var sessionId SessionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "session_id", r.PathValue("session_id"), &sessionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "session_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CancelVerificationSessionParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelVerificationSession(w, r, sessionId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SubmitCapture operation middleware
+func (siw *ServerInterfaceWrapper) SubmitCapture(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "session_id" -------------
+	var sessionId SessionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "session_id", r.PathValue("session_id"), &sessionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "session_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SubmitCaptureParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SubmitCapture(w, r, sessionId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListSessionChecks operation middleware
+func (siw *ServerInterfaceWrapper) ListSessionChecks(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "session_id" -------------
+	var sessionId SessionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "session_id", r.PathValue("session_id"), &sessionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "session_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSessionChecks(w, r, sessionId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RecordSessionConsent operation middleware
+func (siw *ServerInterfaceWrapper) RecordSessionConsent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "session_id" -------------
+	var sessionId SessionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "session_id", r.PathValue("session_id"), &sessionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "session_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RecordSessionConsentParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RecordSessionConsent(w, r, sessionId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResolveManualReview operation middleware
+func (siw *ServerInterfaceWrapper) ResolveManualReview(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "session_id" -------------
+	var sessionId SessionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "session_id", r.PathValue("session_id"), &sessionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "session_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ResolveManualReviewParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResolveManualReview(w, r, sessionId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PullSourceDocument operation middleware
+func (siw *ServerInterfaceWrapper) PullSourceDocument(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "session_id" -------------
+	var sessionId SessionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "session_id", r.PathValue("session_id"), &sessionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "session_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PullSourceDocumentParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PullSourceDocument(w, r, sessionId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // GetHealthz operation middleware
 func (siw *ServerInterfaceWrapper) GetHealthz(w http.ResponseWriter, r *http.Request) {
@@ -954,8 +2461,795 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	}
 
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/healthz", wrapper.GetHealthz)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/verification-sessions", wrapper.CreateVerificationSession)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}", wrapper.GetVerificationSession)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/consents", wrapper.RecordSessionConsent)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/ovd-sources", wrapper.PullSourceDocument)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/captures", wrapper.SubmitCapture)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/checks", wrapper.ListSessionChecks)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/manual-review-resolutions", wrapper.ResolveManualReview)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/cancel", wrapper.CancelVerificationSession)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/ovds/{ovd_id}", wrapper.GetOvd)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/ovds/{ovd_id}/claims:read", wrapper.ReadOvdClaims)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/identity-blocks/{block_id}", wrapper.GetIdentityBlock)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/identity-blocks/{block_id}/claims:read", wrapper.ReadIdentityBlockClaims)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/identity-blocks/{block_id}/suspend", wrapper.SuspendIdentityBlock)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/identity-blocks/{block_id}/reinstate", wrapper.ReinstateIdentityBlock)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/identity-blocks/{block_id}/close", wrapper.CloseIdentityBlock)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/identity-blocks/{block_id}/revoke", wrapper.RevokeIdentityBlock)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/audit/checkpoints/latest", wrapper.GetLatestAuditCheckpoint)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge", wrapper.AcknowledgeAuditCheckpoint)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/audit/records", wrapper.ListAuditRecords)
 
 	return m
+}
+
+type ErrorJSONResponse ErrorResponse
+
+type IdentityBlockJSONResponse IdentityBlockView
+
+type GetLatestAuditCheckpointRequestObject struct {
+}
+
+type GetLatestAuditCheckpointResponseObject interface {
+	VisitGetLatestAuditCheckpointResponse(w http.ResponseWriter) error
+}
+
+type GetLatestAuditCheckpoint200JSONResponse AuditCheckpointView
+
+func (response GetLatestAuditCheckpoint200JSONResponse) VisitGetLatestAuditCheckpointResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetLatestAuditCheckpointdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetLatestAuditCheckpointdefaultJSONResponse) VisitGetLatestAuditCheckpointResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeAuditCheckpointRequestObject struct {
+	CheckpointSeq int64 `json:"checkpoint_seq"`
+	Params        AcknowledgeAuditCheckpointParams
+	Body          *AcknowledgeAuditCheckpointJSONRequestBody
+}
+
+type AcknowledgeAuditCheckpointResponseObject interface {
+	VisitAcknowledgeAuditCheckpointResponse(w http.ResponseWriter) error
+}
+
+type AcknowledgeAuditCheckpoint200JSONResponse AuditCheckpointView
+
+func (response AcknowledgeAuditCheckpoint200JSONResponse) VisitAcknowledgeAuditCheckpointResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeAuditCheckpointdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response AcknowledgeAuditCheckpointdefaultJSONResponse) VisitAcknowledgeAuditCheckpointResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAuditRecordsRequestObject struct {
+	Params ListAuditRecordsParams
+}
+
+type ListAuditRecordsResponseObject interface {
+	VisitListAuditRecordsResponse(w http.ResponseWriter) error
+}
+
+type ListAuditRecords200JSONResponse AuditRecordPage
+
+func (response ListAuditRecords200JSONResponse) VisitListAuditRecordsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAuditRecordsdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListAuditRecordsdefaultJSONResponse) VisitListAuditRecordsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetIdentityBlockRequestObject struct {
+	BlockId BlockId `json:"block_id"`
+}
+
+type GetIdentityBlockResponseObject interface {
+	VisitGetIdentityBlockResponse(w http.ResponseWriter) error
+}
+
+type GetIdentityBlock200JSONResponse IdentityBlockView
+
+func (response GetIdentityBlock200JSONResponse) VisitGetIdentityBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetIdentityBlockdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetIdentityBlockdefaultJSONResponse) VisitGetIdentityBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReadIdentityBlockClaimsRequestObject struct {
+	BlockId BlockId `json:"block_id"`
+	Params  ReadIdentityBlockClaimsParams
+	Body    *ReadIdentityBlockClaimsJSONRequestBody
+}
+
+type ReadIdentityBlockClaimsResponseObject interface {
+	VisitReadIdentityBlockClaimsResponse(w http.ResponseWriter) error
+}
+
+type ReadIdentityBlockClaims200JSONResponse IdentityBlockClaimsView
+
+func (response ReadIdentityBlockClaims200JSONResponse) VisitReadIdentityBlockClaimsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReadIdentityBlockClaimsdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ReadIdentityBlockClaimsdefaultJSONResponse) VisitReadIdentityBlockClaimsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CloseIdentityBlockRequestObject struct {
+	BlockId BlockId `json:"block_id"`
+	Params  CloseIdentityBlockParams
+	Body    *CloseIdentityBlockJSONRequestBody
+}
+
+type CloseIdentityBlockResponseObject interface {
+	VisitCloseIdentityBlockResponse(w http.ResponseWriter) error
+}
+
+type CloseIdentityBlock200JSONResponse struct{ IdentityBlockJSONResponse }
+
+func (response CloseIdentityBlock200JSONResponse) VisitCloseIdentityBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CloseIdentityBlockdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response CloseIdentityBlockdefaultJSONResponse) VisitCloseIdentityBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReinstateIdentityBlockRequestObject struct {
+	BlockId BlockId `json:"block_id"`
+	Params  ReinstateIdentityBlockParams
+	Body    *ReinstateIdentityBlockJSONRequestBody
+}
+
+type ReinstateIdentityBlockResponseObject interface {
+	VisitReinstateIdentityBlockResponse(w http.ResponseWriter) error
+}
+
+type ReinstateIdentityBlock200JSONResponse struct{ IdentityBlockJSONResponse }
+
+func (response ReinstateIdentityBlock200JSONResponse) VisitReinstateIdentityBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReinstateIdentityBlockdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ReinstateIdentityBlockdefaultJSONResponse) VisitReinstateIdentityBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeIdentityBlockRequestObject struct {
+	BlockId BlockId `json:"block_id"`
+	Params  RevokeIdentityBlockParams
+	Body    *RevokeIdentityBlockJSONRequestBody
+}
+
+type RevokeIdentityBlockResponseObject interface {
+	VisitRevokeIdentityBlockResponse(w http.ResponseWriter) error
+}
+
+type RevokeIdentityBlock200JSONResponse struct{ IdentityBlockJSONResponse }
+
+func (response RevokeIdentityBlock200JSONResponse) VisitRevokeIdentityBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeIdentityBlockdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RevokeIdentityBlockdefaultJSONResponse) VisitRevokeIdentityBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuspendIdentityBlockRequestObject struct {
+	BlockId BlockId `json:"block_id"`
+	Params  SuspendIdentityBlockParams
+	Body    *SuspendIdentityBlockJSONRequestBody
+}
+
+type SuspendIdentityBlockResponseObject interface {
+	VisitSuspendIdentityBlockResponse(w http.ResponseWriter) error
+}
+
+type SuspendIdentityBlock200JSONResponse struct{ IdentityBlockJSONResponse }
+
+func (response SuspendIdentityBlock200JSONResponse) VisitSuspendIdentityBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuspendIdentityBlockdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response SuspendIdentityBlockdefaultJSONResponse) VisitSuspendIdentityBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOvdRequestObject struct {
+	OvdId OvdId `json:"ovd_id"`
+}
+
+type GetOvdResponseObject interface {
+	VisitGetOvdResponse(w http.ResponseWriter) error
+}
+
+type GetOvd200JSONResponse OvdView
+
+func (response GetOvd200JSONResponse) VisitGetOvdResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOvddefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetOvddefaultJSONResponse) VisitGetOvdResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReadOvdClaimsRequestObject struct {
+	OvdId  OvdId `json:"ovd_id"`
+	Params ReadOvdClaimsParams
+	Body   *ReadOvdClaimsJSONRequestBody
+}
+
+type ReadOvdClaimsResponseObject interface {
+	VisitReadOvdClaimsResponse(w http.ResponseWriter) error
+}
+
+type ReadOvdClaims200JSONResponse OvdClaimsView
+
+func (response ReadOvdClaims200JSONResponse) VisitReadOvdClaimsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReadOvdClaimsdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ReadOvdClaimsdefaultJSONResponse) VisitReadOvdClaimsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateVerificationSessionRequestObject struct {
+	Params CreateVerificationSessionParams
+	Body   *CreateVerificationSessionJSONRequestBody
+}
+
+type CreateVerificationSessionResponseObject interface {
+	VisitCreateVerificationSessionResponse(w http.ResponseWriter) error
+}
+
+type CreateVerificationSession201JSONResponse VerificationSessionView
+
+func (response CreateVerificationSession201JSONResponse) VisitCreateVerificationSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateVerificationSessiondefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response CreateVerificationSessiondefaultJSONResponse) VisitCreateVerificationSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVerificationSessionRequestObject struct {
+	SessionId SessionId `json:"session_id"`
+}
+
+type GetVerificationSessionResponseObject interface {
+	VisitGetVerificationSessionResponse(w http.ResponseWriter) error
+}
+
+type GetVerificationSession200JSONResponse VerificationSessionView
+
+func (response GetVerificationSession200JSONResponse) VisitGetVerificationSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetVerificationSessiondefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetVerificationSessiondefaultJSONResponse) VisitGetVerificationSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelVerificationSessionRequestObject struct {
+	SessionId SessionId `json:"session_id"`
+	Params    CancelVerificationSessionParams
+}
+
+type CancelVerificationSessionResponseObject interface {
+	VisitCancelVerificationSessionResponse(w http.ResponseWriter) error
+}
+
+type CancelVerificationSession200JSONResponse VerificationSessionView
+
+func (response CancelVerificationSession200JSONResponse) VisitCancelVerificationSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelVerificationSessiondefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response CancelVerificationSessiondefaultJSONResponse) VisitCancelVerificationSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SubmitCaptureRequestObject struct {
+	SessionId SessionId `json:"session_id"`
+	Params    SubmitCaptureParams
+	Body      *SubmitCaptureJSONRequestBody
+}
+
+type SubmitCaptureResponseObject interface {
+	VisitSubmitCaptureResponse(w http.ResponseWriter) error
+}
+
+type SubmitCapture202JSONResponse VerificationSessionView
+
+func (response SubmitCapture202JSONResponse) VisitSubmitCaptureResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SubmitCapturedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response SubmitCapturedefaultJSONResponse) VisitSubmitCaptureResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListSessionChecksRequestObject struct {
+	SessionId SessionId `json:"session_id"`
+}
+
+type ListSessionChecksResponseObject interface {
+	VisitListSessionChecksResponse(w http.ResponseWriter) error
+}
+
+type ListSessionChecks200JSONResponse CheckList
+
+func (response ListSessionChecks200JSONResponse) VisitListSessionChecksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListSessionChecksdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListSessionChecksdefaultJSONResponse) VisitListSessionChecksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RecordSessionConsentRequestObject struct {
+	SessionId SessionId `json:"session_id"`
+	Params    RecordSessionConsentParams
+	Body      *RecordSessionConsentJSONRequestBody
+}
+
+type RecordSessionConsentResponseObject interface {
+	VisitRecordSessionConsentResponse(w http.ResponseWriter) error
+}
+
+type RecordSessionConsent201JSONResponse ConsentView
+
+func (response RecordSessionConsent201JSONResponse) VisitRecordSessionConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RecordSessionConsentdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RecordSessionConsentdefaultJSONResponse) VisitRecordSessionConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResolveManualReviewRequestObject struct {
+	SessionId SessionId `json:"session_id"`
+	Params    ResolveManualReviewParams
+	Body      *ResolveManualReviewJSONRequestBody
+}
+
+type ResolveManualReviewResponseObject interface {
+	VisitResolveManualReviewResponse(w http.ResponseWriter) error
+}
+
+type ResolveManualReview200JSONResponse VerificationSessionView
+
+func (response ResolveManualReview200JSONResponse) VisitResolveManualReviewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResolveManualReviewdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ResolveManualReviewdefaultJSONResponse) VisitResolveManualReviewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PullSourceDocumentRequestObject struct {
+	SessionId SessionId `json:"session_id"`
+	Params    PullSourceDocumentParams
+	Body      *PullSourceDocumentJSONRequestBody
+}
+
+type PullSourceDocumentResponseObject interface {
+	VisitPullSourceDocumentResponse(w http.ResponseWriter) error
+}
+
+type PullSourceDocument201JSONResponse OvdView
+
+func (response PullSourceDocument201JSONResponse) VisitPullSourceDocumentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PullSourceDocumentdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response PullSourceDocumentdefaultJSONResponse) VisitPullSourceDocumentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type GetHealthzRequestObject struct {
@@ -995,6 +3289,63 @@ func (response GetHealthz503JSONResponse) VisitGetHealthzResponse(w http.Respons
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// GetLatestAuditCheckpoint The tenant's latest signed audit checkpoint
+	// (GET /api/v1/audit/checkpoints/latest)
+	GetLatestAuditCheckpoint(ctx context.Context, request GetLatestAuditCheckpointRequestObject) (GetLatestAuditCheckpointResponseObject, error)
+	// AcknowledgeAuditCheckpoint Acknowledge a checkpoint by echoing its head hash
+	// (POST /api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge)
+	AcknowledgeAuditCheckpoint(ctx context.Context, request AcknowledgeAuditCheckpointRequestObject) (AcknowledgeAuditCheckpointResponseObject, error)
+	// ListAuditRecords The tenant's own audit chain records, in order, for independent verification
+	// (GET /api/v1/audit/records)
+	ListAuditRecords(ctx context.Context, request ListAuditRecordsRequestObject) (ListAuditRecordsResponseObject, error)
+	// GetIdentityBlock Block state, current version and claim names; never claim values
+	// (GET /api/v1/identity-blocks/{block_id})
+	GetIdentityBlock(ctx context.Context, request GetIdentityBlockRequestObject) (GetIdentityBlockResponseObject, error)
+	// ReadIdentityBlockClaims Decrypted block claims for a reviewer, under CDD_REVIEW; audited
+	// (POST /api/v1/identity-blocks/{block_id}/claims:read)
+	ReadIdentityBlockClaims(ctx context.Context, request ReadIdentityBlockClaimsRequestObject) (ReadIdentityBlockClaimsResponseObject, error)
+	// CloseIdentityBlock End the relationship normally
+	// (POST /api/v1/identity-blocks/{block_id}/close)
+	CloseIdentityBlock(ctx context.Context, request CloseIdentityBlockRequestObject) (CloseIdentityBlockResponseObject, error)
+	// ReinstateIdentityBlock End a block's suspension
+	// (POST /api/v1/identity-blocks/{block_id}/reinstate)
+	ReinstateIdentityBlock(ctx context.Context, request ReinstateIdentityBlockRequestObject) (ReinstateIdentityBlockResponseObject, error)
+	// RevokeIdentityBlock Mark the identity invalid
+	// (POST /api/v1/identity-blocks/{block_id}/revoke)
+	RevokeIdentityBlock(ctx context.Context, request RevokeIdentityBlockRequestObject) (RevokeIdentityBlockResponseObject, error)
+	// SuspendIdentityBlock Suspend a block and what depends on it
+	// (POST /api/v1/identity-blocks/{block_id}/suspend)
+	SuspendIdentityBlock(ctx context.Context, request SuspendIdentityBlockRequestObject) (SuspendIdentityBlockResponseObject, error)
+	// GetOvd Document record metadata; claim names and masked number only
+	// (GET /api/v1/ovds/{ovd_id})
+	GetOvd(ctx context.Context, request GetOvdRequestObject) (GetOvdResponseObject, error)
+	// ReadOvdClaims Decrypted document claims for a reviewer, under CDD_REVIEW; audited
+	// (POST /api/v1/ovds/{ovd_id}/claims:read)
+	ReadOvdClaims(ctx context.Context, request ReadOvdClaimsRequestObject) (ReadOvdClaimsResponseObject, error)
+	// CreateVerificationSession Open an onboarding session (INITIAL, or CDD_REFRESH of an owned block)
+	// (POST /api/v1/verification-sessions)
+	CreateVerificationSession(ctx context.Context, request CreateVerificationSessionRequestObject) (CreateVerificationSessionResponseObject, error)
+	// GetVerificationSession A session's state, stage and decision summary; never evidence signals
+	// (GET /api/v1/verification-sessions/{session_id})
+	GetVerificationSession(ctx context.Context, request GetVerificationSessionRequestObject) (GetVerificationSessionResponseObject, error)
+	// CancelVerificationSession Cancel a session before its decision
+	// (POST /api/v1/verification-sessions/{session_id}/cancel)
+	CancelVerificationSession(ctx context.Context, request CancelVerificationSessionRequestObject) (CancelVerificationSessionResponseObject, error)
+	// SubmitCapture Submit the liveness capture for a session waiting for one
+	// (POST /api/v1/verification-sessions/{session_id}/captures)
+	SubmitCapture(ctx context.Context, request SubmitCaptureRequestObject) (SubmitCaptureResponseObject, error)
+	// ListSessionChecks The session's checks, with attempt, state, result class and reason codes
+	// (GET /api/v1/verification-sessions/{session_id}/checks)
+	ListSessionChecks(ctx context.Context, request ListSessionChecksRequestObject) (ListSessionChecksResponseObject, error)
+	// RecordSessionConsent Record an onboarding consent collected in the institution's channel
+	// (POST /api/v1/verification-sessions/{session_id}/consents)
+	RecordSessionConsent(ctx context.Context, request RecordSessionConsentRequestObject) (RecordSessionConsentResponseObject, error)
+	// ResolveManualReview Resolve a session in manual review, request a re-check, or request a re-score
+	// (POST /api/v1/verification-sessions/{session_id}/manual-review-resolutions)
+	ResolveManualReview(ctx context.Context, request ResolveManualReviewRequestObject) (ResolveManualReviewResponseObject, error)
+	// PullSourceDocument Pull a signed document from a source; uses the session's SOURCE_DOCUMENT_FETCH consent
+	// (POST /api/v1/verification-sessions/{session_id}/ovd-sources)
+	PullSourceDocument(ctx context.Context, request PullSourceDocumentRequestObject) (PullSourceDocumentResponseObject, error)
 	// GetHealthz Health check endpoint
 	// (GET /healthz)
 	GetHealthz(ctx context.Context, request GetHealthzRequestObject) (GetHealthzResponseObject, error)
@@ -1037,6 +3388,594 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// GetLatestAuditCheckpoint operation middleware
+func (sh *strictHandler) GetLatestAuditCheckpoint(w http.ResponseWriter, r *http.Request) {
+	var request GetLatestAuditCheckpointRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetLatestAuditCheckpoint(ctx, request.(GetLatestAuditCheckpointRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetLatestAuditCheckpoint")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetLatestAuditCheckpointResponseObject); ok {
+		if err := validResponse.VisitGetLatestAuditCheckpointResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AcknowledgeAuditCheckpoint operation middleware
+func (sh *strictHandler) AcknowledgeAuditCheckpoint(w http.ResponseWriter, r *http.Request, checkpointSeq int64, params AcknowledgeAuditCheckpointParams) {
+	var request AcknowledgeAuditCheckpointRequestObject
+
+	request.CheckpointSeq = checkpointSeq
+	request.Params = params
+
+	var body AcknowledgeAuditCheckpointJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AcknowledgeAuditCheckpoint(ctx, request.(AcknowledgeAuditCheckpointRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AcknowledgeAuditCheckpoint")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AcknowledgeAuditCheckpointResponseObject); ok {
+		if err := validResponse.VisitAcknowledgeAuditCheckpointResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAuditRecords operation middleware
+func (sh *strictHandler) ListAuditRecords(w http.ResponseWriter, r *http.Request, params ListAuditRecordsParams) {
+	var request ListAuditRecordsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListAuditRecords(ctx, request.(ListAuditRecordsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAuditRecords")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAuditRecordsResponseObject); ok {
+		if err := validResponse.VisitListAuditRecordsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetIdentityBlock operation middleware
+func (sh *strictHandler) GetIdentityBlock(w http.ResponseWriter, r *http.Request, blockId BlockId) {
+	var request GetIdentityBlockRequestObject
+
+	request.BlockId = blockId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetIdentityBlock(ctx, request.(GetIdentityBlockRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetIdentityBlock")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetIdentityBlockResponseObject); ok {
+		if err := validResponse.VisitGetIdentityBlockResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReadIdentityBlockClaims operation middleware
+func (sh *strictHandler) ReadIdentityBlockClaims(w http.ResponseWriter, r *http.Request, blockId BlockId, params ReadIdentityBlockClaimsParams) {
+	var request ReadIdentityBlockClaimsRequestObject
+
+	request.BlockId = blockId
+	request.Params = params
+
+	var body ReadIdentityBlockClaimsJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReadIdentityBlockClaims(ctx, request.(ReadIdentityBlockClaimsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReadIdentityBlockClaims")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReadIdentityBlockClaimsResponseObject); ok {
+		if err := validResponse.VisitReadIdentityBlockClaimsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CloseIdentityBlock operation middleware
+func (sh *strictHandler) CloseIdentityBlock(w http.ResponseWriter, r *http.Request, blockId BlockId, params CloseIdentityBlockParams) {
+	var request CloseIdentityBlockRequestObject
+
+	request.BlockId = blockId
+	request.Params = params
+
+	var body CloseIdentityBlockJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CloseIdentityBlock(ctx, request.(CloseIdentityBlockRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CloseIdentityBlock")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CloseIdentityBlockResponseObject); ok {
+		if err := validResponse.VisitCloseIdentityBlockResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReinstateIdentityBlock operation middleware
+func (sh *strictHandler) ReinstateIdentityBlock(w http.ResponseWriter, r *http.Request, blockId BlockId, params ReinstateIdentityBlockParams) {
+	var request ReinstateIdentityBlockRequestObject
+
+	request.BlockId = blockId
+	request.Params = params
+
+	var body ReinstateIdentityBlockJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReinstateIdentityBlock(ctx, request.(ReinstateIdentityBlockRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReinstateIdentityBlock")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReinstateIdentityBlockResponseObject); ok {
+		if err := validResponse.VisitReinstateIdentityBlockResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeIdentityBlock operation middleware
+func (sh *strictHandler) RevokeIdentityBlock(w http.ResponseWriter, r *http.Request, blockId BlockId, params RevokeIdentityBlockParams) {
+	var request RevokeIdentityBlockRequestObject
+
+	request.BlockId = blockId
+	request.Params = params
+
+	var body RevokeIdentityBlockJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RevokeIdentityBlock(ctx, request.(RevokeIdentityBlockRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeIdentityBlock")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RevokeIdentityBlockResponseObject); ok {
+		if err := validResponse.VisitRevokeIdentityBlockResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SuspendIdentityBlock operation middleware
+func (sh *strictHandler) SuspendIdentityBlock(w http.ResponseWriter, r *http.Request, blockId BlockId, params SuspendIdentityBlockParams) {
+	var request SuspendIdentityBlockRequestObject
+
+	request.BlockId = blockId
+	request.Params = params
+
+	var body SuspendIdentityBlockJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SuspendIdentityBlock(ctx, request.(SuspendIdentityBlockRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SuspendIdentityBlock")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SuspendIdentityBlockResponseObject); ok {
+		if err := validResponse.VisitSuspendIdentityBlockResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetOvd operation middleware
+func (sh *strictHandler) GetOvd(w http.ResponseWriter, r *http.Request, ovdId OvdId) {
+	var request GetOvdRequestObject
+
+	request.OvdId = ovdId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetOvd(ctx, request.(GetOvdRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetOvd")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetOvdResponseObject); ok {
+		if err := validResponse.VisitGetOvdResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReadOvdClaims operation middleware
+func (sh *strictHandler) ReadOvdClaims(w http.ResponseWriter, r *http.Request, ovdId OvdId, params ReadOvdClaimsParams) {
+	var request ReadOvdClaimsRequestObject
+
+	request.OvdId = ovdId
+	request.Params = params
+
+	var body ReadOvdClaimsJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReadOvdClaims(ctx, request.(ReadOvdClaimsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReadOvdClaims")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReadOvdClaimsResponseObject); ok {
+		if err := validResponse.VisitReadOvdClaimsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateVerificationSession operation middleware
+func (sh *strictHandler) CreateVerificationSession(w http.ResponseWriter, r *http.Request, params CreateVerificationSessionParams) {
+	var request CreateVerificationSessionRequestObject
+
+	request.Params = params
+
+	var body CreateVerificationSessionJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateVerificationSession(ctx, request.(CreateVerificationSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateVerificationSession")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateVerificationSessionResponseObject); ok {
+		if err := validResponse.VisitCreateVerificationSessionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetVerificationSession operation middleware
+func (sh *strictHandler) GetVerificationSession(w http.ResponseWriter, r *http.Request, sessionId SessionId) {
+	var request GetVerificationSessionRequestObject
+
+	request.SessionId = sessionId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetVerificationSession(ctx, request.(GetVerificationSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetVerificationSession")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetVerificationSessionResponseObject); ok {
+		if err := validResponse.VisitGetVerificationSessionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelVerificationSession operation middleware
+func (sh *strictHandler) CancelVerificationSession(w http.ResponseWriter, r *http.Request, sessionId SessionId, params CancelVerificationSessionParams) {
+	var request CancelVerificationSessionRequestObject
+
+	request.SessionId = sessionId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CancelVerificationSession(ctx, request.(CancelVerificationSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelVerificationSession")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelVerificationSessionResponseObject); ok {
+		if err := validResponse.VisitCancelVerificationSessionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SubmitCapture operation middleware
+func (sh *strictHandler) SubmitCapture(w http.ResponseWriter, r *http.Request, sessionId SessionId, params SubmitCaptureParams) {
+	var request SubmitCaptureRequestObject
+
+	request.SessionId = sessionId
+	request.Params = params
+
+	var body SubmitCaptureJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SubmitCapture(ctx, request.(SubmitCaptureRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SubmitCapture")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SubmitCaptureResponseObject); ok {
+		if err := validResponse.VisitSubmitCaptureResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListSessionChecks operation middleware
+func (sh *strictHandler) ListSessionChecks(w http.ResponseWriter, r *http.Request, sessionId SessionId) {
+	var request ListSessionChecksRequestObject
+
+	request.SessionId = sessionId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListSessionChecks(ctx, request.(ListSessionChecksRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListSessionChecks")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListSessionChecksResponseObject); ok {
+		if err := validResponse.VisitListSessionChecksResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RecordSessionConsent operation middleware
+func (sh *strictHandler) RecordSessionConsent(w http.ResponseWriter, r *http.Request, sessionId SessionId, params RecordSessionConsentParams) {
+	var request RecordSessionConsentRequestObject
+
+	request.SessionId = sessionId
+	request.Params = params
+
+	var body RecordSessionConsentJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RecordSessionConsent(ctx, request.(RecordSessionConsentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RecordSessionConsent")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RecordSessionConsentResponseObject); ok {
+		if err := validResponse.VisitRecordSessionConsentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResolveManualReview operation middleware
+func (sh *strictHandler) ResolveManualReview(w http.ResponseWriter, r *http.Request, sessionId SessionId, params ResolveManualReviewParams) {
+	var request ResolveManualReviewRequestObject
+
+	request.SessionId = sessionId
+	request.Params = params
+
+	var body ResolveManualReviewJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ResolveManualReview(ctx, request.(ResolveManualReviewRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResolveManualReview")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResolveManualReviewResponseObject); ok {
+		if err := validResponse.VisitResolveManualReviewResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PullSourceDocument operation middleware
+func (sh *strictHandler) PullSourceDocument(w http.ResponseWriter, r *http.Request, sessionId SessionId, params PullSourceDocumentParams) {
+	var request PullSourceDocumentRequestObject
+
+	request.SessionId = sessionId
+	request.Params = params
+
+	var body PullSourceDocumentJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PullSourceDocument(ctx, request.(PullSourceDocumentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PullSourceDocument")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PullSourceDocumentResponseObject); ok {
+		if err := validResponse.VisitPullSourceDocumentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // GetHealthz operation middleware

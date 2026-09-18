@@ -20,6 +20,15 @@ export PATH="$HOME/go/bin:$PATH"
 
 step() { printf '\n==> %s\n' "$1"; }
 
+# Finder and iCloud leave copies named "file 2.md" beside a file being edited,
+# and "git add -A" after this script would commit them. Three did get
+# committed once, stale copies of files that had since changed.
+step "no stray file copies"
+strays="$(git -C "$root" ls-files --cached --others --exclude-standard | grep -E ' [0-9]+(\.[A-Za-z0-9]+)?$' || true)"
+if [ -n "$strays" ]; then
+  echo "stray copies (delete them, or rename if they are meant to exist):"; echo "$strays"; exit 1
+fi
+
 cd "$svc"
 
 step "gofmt"
@@ -56,10 +65,14 @@ grep -cE '^ok' "$out" | xargs printf '%s packages passed\n'
 rm -f "$out"
 
 step "tests under the dev build tag (stand-in providers, end to end)"
-go test -race -count=1 -tags dev ./internal/providers/... ./internal/e2e/...
+go test -race -count=1 -tags dev ./internal/providers/... ./internal/e2e/... ./internal/devwiring/...
 
 step "PII lint"
 cd "$root"
 python3 scripts/lint-pii.py
+
+step "secret scan"
+python3 scripts/scan-secrets.py --self-test
+python3 scripts/scan-secrets.py
 
 printf '\nverify: all checks passed\n'

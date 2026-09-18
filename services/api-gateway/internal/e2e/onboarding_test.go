@@ -37,7 +37,7 @@ import (
 	"ukyc/services/api-gateway/internal/providers/standin"
 )
 
-const standinIssuerID = "standin-document-issuer"
+const standinIssuerID = standin.DocumentIssuerID
 
 const policyYAML = `policy_version: policy-v1.0.0
 institution_id: %s
@@ -344,10 +344,8 @@ func TestE2E01InitialKYCEndsWithAnActiveEncryptedIdentityBlock(t *testing.T) {
 		if n := e.count(t, `SELECT count(*) FROM domain_events WHERE tenant_id = $1 AND payload::text LIKE '%' || $2 || '%'`, e.tenantID, secret); n != 0 {
 			t.Fatalf("%d domain events carry %q", n, secret)
 		}
-		if strings.Contains(e.logs.String(), secret) {
-			t.Fatalf("a log line carries %q", secret)
-		}
 	}
+	requireCleanLogs(t, e.logs.String(), 1)
 }
 
 // Identical inputs, identical decisions: the determinism the gate asks for,
@@ -418,6 +416,12 @@ func TestTheFixtureCatalogueEndToEnd(t *testing.T) {
 		})
 	}
 
+	// T-FR-04: low quality is retried up to the cap before it is rejected.
+	low := e.onboard(t, "fx-lowquality-007")
+	if n := e.count(t, `SELECT count(*) FROM verification_checks WHERE session_id = $1 AND check_type = 'LIVENESS'`, low.created.SessionID); n != 3 {
+		t.Fatalf("%d liveness attempts for a low-quality capture, want the cap of 3", n)
+	}
+
 	// T-FR-03: a failed liveness never reaches identity match.
 	spoof := e.onboard(t, "fx-spoof-005")
 	if n := e.count(t, `SELECT count(*) FROM verification_checks WHERE session_id = $1 AND check_type = 'IDENTITY_MATCH'`, spoof.created.SessionID); n != 0 {
@@ -447,6 +451,9 @@ func TestTheFixtureCatalogueEndToEnd(t *testing.T) {
 	if err := audittest.VerifyTenant(t, e.pool, e.tenantID); err != nil {
 		t.Fatalf("audit chain: %v", err)
 	}
+	// Every failure path above logged through the worker; none of it names a
+	// subject or carries a personal-data-shaped value.
+	requireCleanLogs(t, e.logs.String(), 1)
 }
 
 // The fourth stand-in control: stand-in evidence cannot verify anyone outside

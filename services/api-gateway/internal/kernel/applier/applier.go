@@ -673,6 +673,14 @@ type auditInput struct {
 // taken last and released at commit, so it is held for the shortest possible
 // part of the transaction.
 func writeAudit(ctx context.Context, a *Applier, tx pgx.Tx, in auditInput) (uuid.UUID, int64, error) {
+	// A transition's record takes the time of its domain event. A record with
+	// no event behind it takes the database's, in the same transaction; without
+	// this it was written with Go's zero time.
+	if in.occurredAt.IsZero() {
+		if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&in.occurredAt); err != nil {
+			return uuid.Nil, 0, fmt.Errorf("applier: read the database clock: %w", err)
+		}
+	}
 	const claimHead = `
 		INSERT INTO audit_chain_heads (tenant_id, seq, head_hash)
 		VALUES ($1, 0, $2)

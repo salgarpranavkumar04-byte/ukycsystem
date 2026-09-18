@@ -1,0 +1,355 @@
+// Package testenv builds the whole Phase 1A stack against the development
+// database, with scripted providers in place of real ones, for tests that
+// exercise the system from its edges: the HTTP API and the BOLA suite.
+//
+// Test support only. The gateway binary must never depend on it; a lintcheck
+// test asserts that.
+package testenv
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"ukyc/services/api-gateway/internal/api"
+	"ukyc/services/api-gateway/internal/auth"
+	"ukyc/services/api-gateway/internal/blob"
+	"ukyc/services/api-gateway/internal/config"
+	"ukyc/services/api-gateway/internal/crypto/digest"
+	"ukyc/services/api-gateway/internal/crypto/keyprovider"
+	"ukyc/services/api-gateway/internal/crypto/signing"
+	"ukyc/services/api-gateway/internal/domain/consent"
+	"ukyc/services/api-gateway/internal/domain/custody"
+	"ukyc/services/api-gateway/internal/domain/identityblock"
+	"ukyc/services/api-gateway/internal/domain/onboarding"
+	"ukyc/services/api-gateway/internal/domain/ovd"
+	"ukyc/services/api-gateway/internal/domain/policy"
+	"ukyc/services/api-gateway/internal/domain/scoring"
+	"ukyc/services/api-gateway/internal/domain/verification"
+	"ukyc/services/api-gateway/internal/idempotency"
+	"ukyc/services/api-gateway/internal/kernel/applier"
+	"ukyc/services/api-gateway/internal/kernel/checkpoint"
+	"ukyc/services/api-gateway/internal/kernel/outbox"
+	"ukyc/services/api-gateway/internal/server"
+)
+
+// Stack is the assembled system.
+type Stack struct {
+	Pool         *pgxpool.Pool
+	App          *applier.Applier
+	Keys         *keyprovider.LocalKeyringProvider
+	Digests      *digest.Keyring
+	Records      *ovd.Records
+	Materials    *ovd.Materials
+	Checks       *verification.Checks
+	Blocks       *identityblock.Blocks
+	Consents     *consent.Consents
+	Decisions    *policy.Decisions
+	Policies     *onboarding.PolicySet
+	Orchestrator *onboarding.Orchestrator
+	Checkpoints  *checkpoint.Issuer
+	Signer       *signing.LocalSigner
+	Worker       *verification.CheckWorker
+	Script       *Script
+	Source       *Source
+}
+
+// New builds a stack, or skips the test when no database is configured.
+func New(t testing.TB) *Stack {
+	t.Helper()
+	dsn := os.Getenv("APP_DSN")
+	if dsn == "" {
+		t.Skip("Skipping: set APP_DSN")
+	}
+	pool, err := pgxpool.New(context.Background(), dsn)
+	must(t, err)
+	t.Cleanup(pool.Close)
+	if err := pool.Ping(context.Background()); err != nil {
+		t.Skipf("Skipping: %v", err)
+	}
+
+	s := &Stack{Pool: pool, Script: &Script{answers: map[string]Answer{}}}
+	k := func(p string) []byte { return []byte("testenv-" + p + "-key-0123456789abcdefghijklmnopqr") }
+	s.Digests, err = digest.NewKeyring(1, map[string][]byte{
+		digest.PurposeEvent: k("event"), digest.PurposeAudit: k("audit"), digest.PurposeIndex: k("index"), digest.PurposeScoring: k("scoring"),
+	})
+	must(t, err)
+	s.App, err = applier.New(pool, s.Digests, applier.WithOutbox(outbox.Enqueuer{}))
+	must(t, err)
+	sink, err := custody.NewUnwrapAudit(s.App)
+	must(t, err)
+	s.Keys, err = keyprovider.NewLocalKeyring(t.TempDir(), "dev", sink)
+	must(t, err)
+	blobs, err := blob.NewFS(t.TempDir())
+	must(t, err)
+	s.Materials, err = ovd.NewMaterials(s.App, pool, s.Keys, s.Digests, blobs, "svc_ovd")
+	must(t, err)
+	s.Records, err = ovd.NewRecords(s.App, pool, s.Keys, s.Digests, s.Materials, "svc_ovd")
+	must(t, err)
+	s.Checks, err = verification.NewChecks(s.App, pool, s.Digests, "svc_orchestrator")
+	must(t, err)
+	hour := time.Hour
+	s.Blocks, err = identityblock.NewBlocks(s.App, pool, s.Keys, s.Digests, "svc_orchestrator", identityblock.Options{
+		CDDInterval: map[identityblock.RiskCategory]time.Duration{identityblock.RiskLow: hour, identityblock.RiskMedium: hour, identityblock.RiskHigh: hour},
+	})
+	must(t, err)
+	s.Consents, err = consent.NewConsents(s.App, pool, "svc_orchestrator")
+	must(t, err)
+	s.Decisions, err = policy.NewDecisions(s.App)
+	must(t, err)
+	registry, err := scoring.NewRegistry(scoring.StubV0{})
+	must(t, err)
+	scorer, err := scoring.NewScorer(s.App, registry, s.Digests, "svc_orchestrator", time.Second)
+	must(t, err)
+	s.Policies, err = onboarding.NewPolicySet()
+	must(t, err)
+
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	s.Signer, err = signing.NewLocalSigner("platform/registry_ops/v1", signing.PurposeRegistryOps, private)
+	must(t, err)
+	s.Checkpoints, err = checkpoint.NewIssuer(s.App, pool, s.Signer, "svc_audit", checkpoint.DefaultPolicy)
+	must(t, err)
+
+	_, issuer, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	issuerSigner, err := signing.NewLocalSigner("testenv-document-issuer", signing.PurposeDocumentIssuer, issuer)
+	must(t, err)
+	s.Source = &Source{signer: issuerSigner}
+
+	duplicate, err := onboarding.NewDuplicateProvider(pool, s.Records, s.Blocks, "svc_checks")
+	must(t, err)
+	routes := map[verification.EvidenceType]string{verification.EvidenceDuplicateCheck: onboarding.DuplicateProviderID}
+	providers := []verification.Provider{duplicate}
+	for _, typ := range []verification.EvidenceType{
+		verification.EvidenceDocumentSourceSignature, verification.EvidenceDocumentIntegrity, verification.EvidenceDocumentExpiry,
+		verification.EvidenceLiveness, verification.EvidenceIdentityMatch, verification.EvidenceSanctionsScreening,
+	} {
+		f := &provider{id: "testenv-" + strings.ToLower(string(typ)), typ: typ, script: s.Script}
+		providers = append(providers, f)
+		routes[typ] = f.id
+	}
+	set, err := verification.NewProviderSet(providers...)
+	must(t, err)
+	s.Worker, err = verification.NewCheckWorker(s.Checks, set, s.App, pool, verification.WorkerConfig{
+		Name: "testenv-" + uuid.NewString()[:8], Timeout: 10 * time.Second, Lease: time.Minute,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	must(t, err)
+	s.Orchestrator, err = onboarding.New(onboarding.Deps{
+		App: s.App, DB: pool, Checks: s.Checks, Records: s.Records, Materials: s.Materials,
+		Scorer: scorer, Decisions: s.Decisions, Blocks: s.Blocks, Policies: s.Policies,
+	}, onboarding.Config{Env: "dev", ActorID: "svc_orchestrator", Routes: routes})
+	must(t, err)
+	return s
+}
+
+// Tenant is an institution tenant with its keys and policy loaded.
+type Tenant struct {
+	ID            uuid.UUID
+	InstitutionID uuid.UUID
+}
+
+const policyTemplate = `policy_version: policy-v1.0.0
+institution_id: %s
+environment: dev
+onboarding:
+  initial: &context
+    gates: [HG-DOC-SIG, HG-DOC-INT, HG-DOC-EXP, HG-LIVE-INIT, HG-IDMATCH, HG-CAPTURE, HG-PROV, HG-FRESH]
+    required_checks: [DOCUMENT_SOURCE_SIGNATURE, DOCUMENT_INTEGRITY, DOCUMENT_EXPIRY, LIVENESS, IDENTITY_MATCH]
+    optional_checks: [DUPLICATE_CHECK, SANCTIONS_SCREENING]
+    attempt_caps: { default: 3 }
+    insufficient_evidence: { default: MANUAL_REVIEW, LOW_QUALITY: REJECTED }
+    rules: { duplicate_block_found: MANUAL_REVIEW, sanctions_hit: MANUAL_REVIEW }
+    scoring: { model_version: score-stub-v0, use_score: false }
+    manual_review: { sla_hours: 72, four_eyes: true }
+  cdd_refresh: *context
+`
+
+// Tenant creates an institution tenant: rows, key-encryption keys and policy.
+func (s *Stack) Tenant(t testing.TB) Tenant {
+	t.Helper()
+	ctx := context.Background()
+	tn := Tenant{ID: uuid.Must(uuid.NewV7()), InstitutionID: uuid.Must(uuid.NewV7())}
+	_, err := s.Pool.Exec(ctx, `INSERT INTO tenants (tenant_id, kind, status, display_name) VALUES ($1,'INSTITUTION','ACTIVE','testenv bank')`, tn.ID)
+	must(t, err)
+	_, err = s.Pool.Exec(ctx, `INSERT INTO institutions (institution_id, tenant_id, legal_entity_ref, display_name, state, environment)
+		VALUES ($1,$2,$3,'Testenv Bank','ACTIVE','dev')`, tn.InstitutionID, tn.ID, "LEI-"+tn.InstitutionID.String())
+	must(t, err)
+	for _, p := range keyprovider.KEKPurposes() {
+		_, err := s.Keys.GenerateKEK(tn.InstitutionID.String(), p)
+		must(t, err)
+	}
+	pol, err := policy.Parse([]byte(fmt.Sprintf(policyTemplate, tn.InstitutionID)), "dev")
+	must(t, err)
+	must(t, s.Policies.Add(pol))
+	return tn
+}
+
+// Key creates an API principal for a tenant and returns its plaintext key.
+func (s *Stack) Key(t testing.TB, tn Tenant, roles ...auth.Role) string {
+	t.Helper()
+	key, err := auth.GenerateKey("dev")
+	must(t, err)
+	names := make([]string, len(roles))
+	for i, r := range roles {
+		names[i] = string(r)
+	}
+	_, err = s.Pool.Exec(context.Background(), `
+		INSERT INTO api_principals (principal_id, tenant_id, label, key_prefix, key_hash, roles, status)
+		VALUES ($1,$2,'testenv key',$3,$4,$5,'ACTIVE')`, uuid.Must(uuid.NewV7()), tn.ID, key.Prefix, key.Hash, names)
+	must(t, err)
+	return key.Plaintext
+}
+
+// Server serves the stack's API.
+func (s *Stack) Server(t testing.TB) *httptest.Server {
+	t.Helper()
+	store, err := auth.NewStore(s.Pool)
+	must(t, err)
+	idem, err := idempotency.New(s.Pool, 24*time.Hour)
+	must(t, err)
+	handlers := api.New(api.Deps{
+		DB: s.Pool, Orchestrator: s.Orchestrator, Consents: s.Consents, Records: s.Records,
+		Blocks: s.Blocks, Checkpoints: s.Checkpoints, Source: s.Source,
+	})
+	srv := server.NewServer(&config.Config{Port: "0"}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil,
+		server.Options{API: handlers, Authenticator: store, Idempotency: idem})
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+// Drive runs a session's outstanding checks and advances it until it waits
+// for something other than checks.
+func (s *Stack) Drive(t testing.TB, tn Tenant, sessionID uuid.UUID) onboarding.Step {
+	t.Helper()
+	ctx := context.Background()
+	for range 50 {
+		outstanding, err := verification.OutstandingChecks(ctx, s.Pool, tn.ID, sessionID)
+		must(t, err)
+		for _, ref := range outstanding {
+			must(t, s.Worker.Run(ctx, ref))
+		}
+		step, err := s.Orchestrator.Advance(ctx, tn.ID, sessionID)
+		must(t, err)
+		if !step.Moved() && step.Waiting != onboarding.WaitingForChecks && step.Waiting != onboarding.WaitingRaced {
+			return step
+		}
+	}
+	t.Fatal("the session did not settle")
+	return onboarding.Step{}
+}
+
+// Answer is what a scripted provider returns.
+type Answer struct {
+	Result  verification.Result
+	Reasons []string
+}
+
+// Script decides provider answers per check type and subject ("*" for any).
+type Script struct {
+	mu      sync.Mutex
+	answers map[string]Answer
+}
+
+// Set scripts an answer.
+func (s *Script) Set(t verification.EvidenceType, subject string, r verification.Result, reasons ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.answers[string(t)+"|"+subject] = Answer{Result: r, Reasons: reasons}
+}
+
+func (s *Script) get(t verification.EvidenceType, subject string) Answer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if a, ok := s.answers[string(t)+"|"+subject]; ok {
+		return a
+	}
+	if a, ok := s.answers[string(t)+"|*"]; ok {
+		return a
+	}
+	return Answer{Result: verification.ResultPass}
+}
+
+type provider struct {
+	id     string
+	typ    verification.EvidenceType
+	script *Script
+}
+
+func (p *provider) ID() string { return p.id }
+
+func (p *provider) Provenance() verification.Provenance {
+	prov := verification.Provenance{ProviderID: p.id, ProviderVersion: "1", ProviderClass: verification.ClassStandIn, ThresholdsVersion: "t-v0"}
+	if p.typ == verification.EvidenceLiveness || p.typ == verification.EvidenceIdentityMatch {
+		prov.ModelID, prov.ModelVersion, prov.WeightsDigest = "testenv-model", "1", "sha256:testenv"
+	}
+	return prov
+}
+
+func (p *provider) Evaluate(_ context.Context, req verification.ProviderRequest) (verification.Finding, error) {
+	a := p.script.get(p.typ, req.SubjectRef)
+	input := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%d", req.SubjectRef, req.CheckType, req.AttemptNo)))
+	quality := 900
+	f := verification.Finding{
+		Result: a.Result, ReasonCodes: a.Reasons, Provenance: p.Provenance(), InputDigest: input[:],
+		ObservedAt: time.Now().Add(-time.Second), ValidFor: 24 * time.Hour, Quality: &quality,
+	}
+	if parts := strings.Split(req.SubjectRef, ":"); len(parts) == 3 && parts[1] == "capture" {
+		if id, err := uuid.Parse(parts[2]); err == nil {
+			f.CaptureID = &id
+		}
+	}
+	return f, nil
+}
+
+// Source is a signed-document source. A subject reference is the fixture
+// person; the document number is derived from it, so one person always has
+// the same document.
+type Source struct {
+	signer *signing.LocalSigner
+}
+
+// Fetch implements api.DocumentSource.
+func (s *Source) Fetch(_ context.Context, consentCode, subjectRef, documentType string) (ovd.SourceDocument, error) {
+	if consentCode == "" {
+		return ovd.SourceDocument{}, fmt.Errorf("testenv: a fetch needs a consent code")
+	}
+	number := sha256.Sum256([]byte(subjectRef + "|" + documentType))
+	claims := ovd.Claims{
+		DocumentType: documentType, SubjectToken: subjectRef, DocumentNumber: fmt.Sprintf("DOC%X", number[:6]),
+		IssuedOn: time.Now().UTC().AddDate(-2, 0, 0).Format("2006-01-02"), ExpiresOn: time.Now().UTC().AddDate(5, 0, 0).Format("2006-01-02"),
+	}
+	sig, err := signing.Sign(s.signer, signing.CtxSourceDocument, signing.Header{Typ: "SourceDocument"}, claims)
+	if err != nil {
+		return ovd.SourceDocument{}, err
+	}
+	return ovd.SourceDocument{DocumentType: documentType, SignedBytes: sig.SignedBytes, Signature: sig.Bytes, KeyID: s.signer.KeyID()}, nil
+}
+
+// IssuerID implements api.DocumentSource.
+func (s *Source) IssuerID() string { return "testenv-issuer" }
+
+// ProviderClass implements api.DocumentSource.
+func (s *Source) ProviderClass() verification.ProviderClass { return verification.ClassStandIn }
+
+func must(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("testenv: %v", err)
+	}
+}

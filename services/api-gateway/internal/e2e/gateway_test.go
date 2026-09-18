@@ -1,0 +1,367 @@
+//go:build dev
+
+package e2e_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"ukyc/services/api-gateway/internal/auth"
+	"ukyc/services/api-gateway/internal/config"
+	"ukyc/services/api-gateway/internal/crypto/keyprovider"
+	"ukyc/services/api-gateway/internal/crypto/signing"
+	"ukyc/services/api-gateway/internal/devwiring"
+	"ukyc/services/api-gateway/internal/kernel/checkpoint"
+	"ukyc/services/api-gateway/internal/providers/standin"
+	"ukyc/services/api-gateway/internal/server"
+	"ukyc/services/api-gateway/internal/service"
+)
+
+// lockedBuffer collects the service's logs while its workers are running.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// noUnwrap is the audit sink for generating keys, which never unwraps.
+type noUnwrap struct{}
+
+func (noUnwrap) RecordUnwrap(context.Context, keyprovider.UnwrapRecord) error {
+	return fmt.Errorf("the key-generation provider must not unwrap")
+}
+
+// gateway is an assembled service: the same wiring cmd/api-gateway-dev runs,
+// with its background work going and its API served over HTTP.
+type gateway struct {
+	pool     *pgxpool.Pool
+	tenantID uuid.UUID
+	instID   uuid.UUID
+	srv      *httptest.Server
+	logs     *lockedBuffer
+}
+
+func newGateway(t *testing.T) *gateway {
+	t.Helper()
+	ctx := context.Background()
+	pool := connect(t, "APP_DSN")
+	migrator := connect(t, "MIGRATE_DSN")
+	g := &gateway{pool: pool, tenantID: uuid.Must(uuid.NewV7()), instID: uuid.Must(uuid.NewV7()), logs: &lockedBuffer{}}
+
+	args, err := devwiring.IssuerArgs()
+	must(t, err)
+	_, err = migrator.Exec(ctx, devwiring.SeedIssuerSQL, args...)
+	must(t, err)
+
+	_, err = pool.Exec(ctx, `INSERT INTO tenants (tenant_id, kind, status, display_name) VALUES ($1,'INSTITUTION','ACTIVE','gateway bank')`, g.tenantID)
+	must(t, err)
+	_, err = pool.Exec(ctx, `INSERT INTO institutions (institution_id, tenant_id, legal_entity_ref, display_name, state, environment)
+		VALUES ($1,$2,$3,'Gateway Bank','ACTIVE','dev')`, g.instID, g.tenantID, "LEI-"+g.instID.String())
+	must(t, err)
+
+	// The trust material a gateway starts with, created exactly as trustctl
+	// creates it.
+	secrets := t.TempDir()
+	keys, err := keyprovider.NewLocalKeyring(secrets, "dev", noUnwrap{})
+	must(t, err)
+	for _, p := range keyprovider.KEKPurposes() {
+		_, err := keys.GenerateKEK(g.instID.String(), p)
+		must(t, err)
+	}
+	_, err = keys.GenerateDigestKeys()
+	must(t, err)
+	_, err = keys.GeneratePlatformSigningKey(signing.PurposeRegistryOps)
+	must(t, err)
+
+	policies := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(policies, "gateway-bank.yaml"), []byte(fmt.Sprintf(policyYAML, g.instID)), 0o600))
+
+	logger := slog.New(slog.NewJSONHandler(g.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	settings := service.Settings{
+		Env: "dev", SecretsPath: secrets, BlobPath: t.TempDir(), PolicyPath: policies,
+		Name: "gateway-test-" + uuid.NewString()[:8],
+		// Scoped to this test's tenant: the development database is shared, and
+		// background work that swept every tenant would move another test's
+		// records underneath it.
+		Tenants:     []uuid.UUID{g.tenantID},
+		JobInterval: 100 * time.Millisecond,
+		Checkpoint:  checkpoint.Policy{Every: 5, Interval: time.Second},
+		Logger:      logger,
+	}
+	must(t, devwiring.Extend(ctx, pool, &settings))
+	svc, err := service.Build(ctx, pool, settings)
+	must(t, err)
+
+	runCtx, stop := context.WithCancel(context.Background())
+	ran := make(chan struct{})
+	go func() {
+		defer close(ran)
+		svc.Run(runCtx)
+	}()
+	t.Cleanup(func() {
+		stop()
+		select {
+		case <-ran:
+		case <-time.After(30 * time.Second):
+			t.Error("the service did not stop when its context was cancelled")
+		}
+	})
+
+	srv := server.NewServer(&config.Config{Port: "0"}, logger, nil, nil,
+		server.Options{API: svc.API, Authenticator: svc.Authenticator, Idempotency: svc.Idempotency})
+	g.srv = httptest.NewServer(srv.Handler())
+	t.Cleanup(g.srv.Close)
+	return g
+}
+
+// key mints an API key for the gateway's tenant.
+func (g *gateway) key(t *testing.T, roles ...auth.Role) string {
+	t.Helper()
+	key, err := auth.GenerateKey("dev")
+	must(t, err)
+	names := make([]string, len(roles))
+	for i, r := range roles {
+		names[i] = string(r)
+	}
+	_, err = g.pool.Exec(context.Background(), `
+		INSERT INTO api_principals (principal_id, tenant_id, label, key_prefix, key_hash, roles, status)
+		VALUES ($1,$2,'gateway test key',$3,$4,$5,'ACTIVE')`, uuid.Must(uuid.NewV7()), g.tenantID, key.Prefix, key.Hash, names)
+	must(t, err)
+	return key.Plaintext
+}
+
+type call struct {
+	status int
+	body   map[string]any
+	raw    []byte
+}
+
+func (c call) str(field string) string {
+	s, _ := c.body[field].(string)
+	return s
+}
+
+func (g *gateway) do(t *testing.T, key, method, path string, body any) call {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		must(t, err)
+		reader = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, g.srv.URL+path, reader)
+	must(t, err)
+	req.Header.Set("Authorization", "Bearer "+key)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "gw-"+uuid.NewString())
+	}
+	res, err := g.srv.Client().Do(req)
+	must(t, err)
+	defer func() { _ = res.Body.Close() }()
+	raw, _ := io.ReadAll(res.Body)
+	out := call{status: res.StatusCode, raw: raw}
+	_ = json.Unmarshal(raw, &out.body)
+	return out
+}
+
+func (g *gateway) expect(t *testing.T, key, method, path string, body any, status int) call {
+	t.Helper()
+	got := g.do(t, key, method, path, body)
+	if got.status != status {
+		t.Fatalf("%s %s: status %d, want %d: %s", method, path, got.status, status, got.raw)
+	}
+	return got
+}
+
+// until polls an endpoint until check passes, and fails with what it last saw.
+func (g *gateway) until(t *testing.T, key, path string, what string, check func(call) bool) call {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	var last call
+	for time.Now().Before(deadline) {
+		last = g.do(t, key, http.MethodGet, path, nil)
+		if last.status == http.StatusOK && check(last) {
+			return last
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("waited for %s at %s; last response %d %s", what, path, last.status, last.raw)
+	return last
+}
+
+// The gateway carries a session from a document pull to a verified identity
+// block with no test driving the domain: the API accepts the request, the
+// outbox relay runs the checks, and the sweeps advance what is left
+// (Gate 1A, known issue 4).
+func TestTheGatewayRunsOnboardingWithoutBeingDriven(t *testing.T) {
+	g := newGateway(t)
+	onboarding := g.key(t, auth.RoleOnboarding)
+	reviewer := g.key(t, auth.RoleReviewer)
+	auditor := g.key(t, auth.RoleAuditReader)
+
+	created := g.expect(t, onboarding, http.MethodPost, "/api/v1/verification-sessions",
+		map[string]any{"subtype": "INITIAL"}, http.StatusCreated)
+	session := created.str("session_id")
+	sessionPath := "/api/v1/verification-sessions/" + session
+
+	g.expect(t, onboarding, http.MethodPost, sessionPath+"/consents", map[string]any{
+		"consent_type": "SOURCE_DOCUMENT_FETCH", "text_version": "fetch-v1", "valid_until": "2099-01-01T00:00:00Z",
+	}, http.StatusCreated)
+	g.expect(t, onboarding, http.MethodPost, sessionPath+"/ovd-sources", map[string]any{
+		"subject_ref": "fx-pass-001", "document_type": "DRIVING_LICENCE",
+	}, http.StatusCreated)
+
+	// Nothing else is called: the document checks run because the gateway's own
+	// worker claimed them from the outbox.
+	g.until(t, onboarding, sessionPath, "the document stage to finish",
+		func(c call) bool { return c.str("waiting_for") == "CAPTURE" })
+
+	g.expect(t, onboarding, http.MethodPost, sessionPath+"/captures", map[string]any{
+		"capture_ref": standin.CaptureSubject("fx-pass-001", uuid.Must(uuid.NewV7())),
+	}, http.StatusAccepted)
+
+	verified := g.until(t, onboarding, sessionPath, "the session to be verified",
+		func(c call) bool { return c.str("state") == "VERIFIED" || c.str("state") == "REJECTED" })
+	if verified.str("state") != "VERIFIED" {
+		t.Fatalf("session %s", verified.raw)
+	}
+	block := g.expect(t, onboarding, http.MethodGet, "/api/v1/identity-blocks/"+verified.str("block_id"), nil, http.StatusOK)
+	if block.str("state") != "ACTIVE" {
+		t.Fatalf("block %s", block.raw)
+	}
+	checks := g.expect(t, reviewer, http.MethodGet, sessionPath+"/checks", nil, http.StatusOK)
+	if list, _ := checks.body["checks"].([]any); len(list) < 6 {
+		t.Fatalf("checks %s", checks.raw)
+	}
+
+	// The checkpoint job signs the chain on its own cadence, and what it signs
+	// verifies against the platform key the gateway loaded from its keyring.
+	cp := g.until(t, auditor, "/api/v1/audit/checkpoints/latest", "a checkpoint to be issued",
+		func(c call) bool { return c.str("signature") != "" })
+	if cp.body["acknowledged"] != false || cp.str("signer_key_id") != "platform/registry_ops/v1" {
+		t.Fatalf("checkpoint %s", cp.raw)
+	}
+	seq, _ := cp.body["checkpoint_seq"].(float64)
+	acked := g.expect(t, auditor, http.MethodPost,
+		fmt.Sprintf("/api/v1/audit/checkpoints/%d/acknowledge", int64(seq)),
+		map[string]any{"head_hash": cp.str("head_hash")}, http.StatusOK)
+	if acked.body["acknowledged"] != true {
+		t.Fatalf("acknowledgement %s", acked.raw)
+	}
+
+}
+
+// onboard takes a fixture subject through the API the way an institution
+// would, and returns the session once it has stopped moving: decided, in
+// review, or waiting for a document that will not come.
+func (g *gateway) onboard(t *testing.T, key, fixture string) call {
+	t.Helper()
+	created := g.expect(t, key, http.MethodPost, "/api/v1/verification-sessions",
+		map[string]any{"subtype": "INITIAL"}, http.StatusCreated)
+	path := "/api/v1/verification-sessions/" + created.str("session_id")
+	g.expect(t, key, http.MethodPost, path+"/consents", map[string]any{
+		"consent_type": "SOURCE_DOCUMENT_FETCH", "text_version": "fetch-v1", "valid_until": "2099-01-01T00:00:00Z",
+	}, http.StatusCreated)
+	g.expect(t, key, http.MethodPost, path+"/ovd-sources", map[string]any{
+		"subject_ref": fixture, "document_type": "DRIVING_LICENCE",
+	}, http.StatusCreated)
+
+	settled := func(c call) bool {
+		switch c.str("state") {
+		case "VERIFIED", "REJECTED", "MANUAL_REVIEW", "EXPIRED", "CANCELLED":
+			return true
+		}
+		return c.str("waiting_for") == "CAPTURE"
+	}
+	got := g.until(t, key, path, fixture+"'s document stage", settled)
+	if got.str("waiting_for") != "CAPTURE" {
+		return got
+	}
+	g.expect(t, key, http.MethodPost, path+"/captures", map[string]any{
+		"capture_ref": standin.CaptureSubject(fixture, uuid.Must(uuid.NewV7())),
+	}, http.StatusAccepted)
+	return g.until(t, key, path, fixture+"'s decision", func(c call) bool {
+		return settled(c) && c.str("waiting_for") != "CAPTURE"
+	})
+}
+
+// What the running service logged — HTTP server, outbox relay, check workers
+// and every sweep, at debug level, across passing and failing subjects — holds
+// no fixture identifier and nothing shaped like personal data (Gate 1A item 4).
+func TestTheGatewayLogsNothingPersonal(t *testing.T) {
+	g := newGateway(t)
+	key := g.key(t, auth.RoleOnboarding)
+
+	for fixture, want := range map[string]string{
+		"fx-pass-001":         "VERIFIED",
+		"fx-docsig-fail-002":  "REJECTED",
+		"fx-lowquality-007":   "REJECTED",
+		"fx-sanctions-010":    "MANUAL_REVIEW",
+		"fx-bioauth-fail-011": "MANUAL_REVIEW",
+	} {
+		if got := g.onboard(t, key, fixture); got.str("state") != want {
+			t.Fatalf("%s ended %s, want %s: %s", fixture, got.str("state"), want, got.raw)
+		}
+	}
+	// A request the API refuses is logged too.
+	g.expect(t, key, http.MethodPost, "/api/v1/verification-sessions/"+uuid.NewString()+"/ovd-sources",
+		map[string]any{"subject_ref": "fx-pass-001", "document_type": "DRIVING_LICENCE"}, http.StatusNotFound)
+
+	requireCleanLogs(t, g.logs.String(), 10)
+}
+
+// A session nobody finishes ends by itself: the expiry sweep closes it once its
+// TTL has passed (§30.4 TIMER).
+func TestTheGatewayExpiresAbandonedSessions(t *testing.T) {
+	g := newGateway(t)
+	onboarding := g.key(t, auth.RoleOnboarding)
+
+	created := g.expect(t, onboarding, http.MethodPost, "/api/v1/verification-sessions",
+		map[string]any{"subtype": "INITIAL"}, http.StatusCreated)
+	session := created.str("session_id")
+
+	// The TTL is hours away; moving the deadline is what a test can do that
+	// waiting cannot.
+	_, err := g.pool.Exec(context.Background(),
+		`UPDATE verification_sessions SET expires_at = now() - interval '1 minute' WHERE session_id = $1 AND tenant_id = $2`,
+		uuid.MustParse(session), g.tenantID)
+	must(t, err)
+
+	g.until(t, onboarding, "/api/v1/verification-sessions/"+session, "the session to expire",
+		func(c call) bool { return c.str("state") == "EXPIRED" })
+
+	// The block provisioned for the session goes with it, rather than being
+	// left provisional forever (§30.9).
+	var blockState string
+	must(t, g.pool.QueryRow(context.Background(),
+		`SELECT state FROM identity_blocks WHERE block_id = $1`, uuid.MustParse(created.str("block_id"))).Scan(&blockState))
+	if blockState != "DISCARDED" {
+		t.Fatalf("the provisional block is %s, want DISCARDED", blockState)
+	}
+}

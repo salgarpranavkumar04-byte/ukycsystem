@@ -59,6 +59,13 @@ jobs:
       - name: PII lint (audit/event surfaces and sensitive-package logging)
         run: python3 scripts/lint-pii.py
 
+      # The self-test runs first: a detector that stopped matching would
+      # otherwise report a clean tree.
+      - name: Secret scan (key material and credentials in the tree)
+        run: |
+          python3 scripts/scan-secrets.py --self-test
+          python3 scripts/scan-secrets.py
+
       - name: Generated code is up to date
         working-directory: services/api-gateway
         run: |
@@ -119,7 +126,7 @@ jobs:
           ENV: dev
         run: |
           go vet -tags dev ./...
-          go test -race -count=1 -tags dev ./internal/providers/... ./internal/e2e/...
+          go test -race -count=1 -tags dev ./internal/providers/... ./internal/e2e/... ./internal/devwiring/...
 
       - name: Docker build sanity check
         run: docker build -f services/api-gateway/Dockerfile -t ukyc-api-gateway:ci .

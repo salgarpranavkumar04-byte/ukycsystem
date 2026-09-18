@@ -7,7 +7,7 @@ import (
 
 func TestLoad_HappyPath(t *testing.T) {
 	t.Setenv("PORT", "8080")
-	t.Setenv("POSTGRES_DSN", "postgres://user:pass@localhost:5432/db")
+	t.Setenv("POSTGRES_DSN", "postgres://user@localhost:5432/db")
 	t.Setenv("VALKEY_ADDR", "localhost:6379")
 	t.Setenv("LOG_LEVEL", "info")
 	t.Setenv("SECRETS_PATH", "/tmp/secrets")
@@ -30,7 +30,7 @@ func TestLoad_HappyPath(t *testing.T) {
 func TestLoad_SecretsPathOptional(t *testing.T) {
 	os.Clearenv()
 	t.Setenv("PORT", "8080")
-	t.Setenv("POSTGRES_DSN", "postgres://user:pass@localhost:5432/db")
+	t.Setenv("POSTGRES_DSN", "postgres://user@localhost:5432/db")
 	t.Setenv("VALKEY_ADDR", "localhost:6379")
 	t.Setenv("LOG_LEVEL", "info")
 	// SECRETS_PATH intentionally not set

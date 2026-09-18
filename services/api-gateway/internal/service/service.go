@@ -1,0 +1,369 @@
+// Package service assembles the Phase 1A system for a running gateway: the key
+// provider, the domain services, the API handlers, the outbox consumer and the
+// timer jobs. Both the gateway and the development entry point build it; only
+// the development entry point adds stand-in providers.
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"ukyc/services/api-gateway/internal/api"
+	"ukyc/services/api-gateway/internal/auth"
+	"ukyc/services/api-gateway/internal/blob"
+	"ukyc/services/api-gateway/internal/crypto/keyprovider"
+	"ukyc/services/api-gateway/internal/crypto/signing"
+	"ukyc/services/api-gateway/internal/domain/biometricref"
+	"ukyc/services/api-gateway/internal/domain/consent"
+	"ukyc/services/api-gateway/internal/domain/custody"
+	"ukyc/services/api-gateway/internal/domain/identityblock"
+	"ukyc/services/api-gateway/internal/domain/onboarding"
+	"ukyc/services/api-gateway/internal/domain/ovd"
+	"ukyc/services/api-gateway/internal/domain/policy"
+	"ukyc/services/api-gateway/internal/domain/scoring"
+	"ukyc/services/api-gateway/internal/domain/verification"
+	"ukyc/services/api-gateway/internal/idempotency"
+	"ukyc/services/api-gateway/internal/kernel/applier"
+	"ukyc/services/api-gateway/internal/kernel/checkpoint"
+	"ukyc/services/api-gateway/internal/kernel/outbox"
+)
+
+// Settings configure a service.
+type Settings struct {
+	// Env is the deployment environment; gates judge provider classes by it.
+	Env string
+	// SecretsPath is the local keyring root: KEKs, digest keys, the platform key.
+	SecretsPath string
+	// BlobPath holds encrypted raw documents.
+	BlobPath string
+	// PolicyPath is a directory of institution policy files (*.yaml).
+	PolicyPath string
+	// Name identifies this instance on leases and as the outbox consumer.
+	Name string
+
+	// Providers and Routes add verification providers beyond the core document
+	// and duplicate checks. The gateway adds none until real adapters exist;
+	// the development entry point adds the stand-ins.
+	Providers []verification.Provider
+	Routes    map[verification.EvidenceType]string
+	// Source is the signed-document source behind the ovd-sources route.
+	Source api.DocumentSource
+
+	// Tenants restricts every piece of background work — the outbox relay and
+	// the sweeps — to these tenants. Empty means all of them, which is what a
+	// deployment runs; see outbox.Config.Tenants for why it exists.
+	Tenants []uuid.UUID
+
+	// JobInterval scales every timer job; zero means the defaults.
+	JobInterval time.Duration
+	// Checkpoint is the audit checkpoint cadence (§30.20); zero means the
+	// design's default of every 1000 records or five minutes.
+	Checkpoint checkpoint.Policy
+	Logger     *slog.Logger
+}
+
+// Service is an assembled system.
+type Service struct {
+	API           *api.Handlers
+	Authenticator *auth.Store
+	Idempotency   *idempotency.Store
+	Orchestrator  *onboarding.Orchestrator
+	Checkpoints   *checkpoint.Issuer
+
+	pool   *pgxpool.Pool
+	worker *outbox.Worker
+	jobs   []Job
+	logger *slog.Logger
+}
+
+// ErrNotConfigured means the settings name no keyring; the gateway then serves
+// its health check and refuses API routes.
+var ErrNotConfigured = errors.New("service: no SECRETS_PATH; the onboarding API is disabled")
+
+// Build assembles a service. Every missing piece of trust material is a refusal
+// to start, with the command that creates it: a gateway that comes up without
+// its keys would fail every request instead.
+func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error) {
+	if strings.TrimSpace(s.SecretsPath) == "" {
+		return nil, ErrNotConfigured
+	}
+	if s.Env == "" || s.BlobPath == "" || s.PolicyPath == "" {
+		return nil, errors.New("service: ENV, BLOB_PATH and POLICY_PATH are required with SECRETS_PATH")
+	}
+	if s.Name == "" {
+		host, _ := os.Hostname()
+		s.Name = "gateway-" + host
+	}
+	if s.Logger == nil {
+		s.Logger = slog.Default()
+	}
+
+	bootstrap, err := keyprovider.NewLocalKeyring(s.SecretsPath, s.Env, refuse{})
+	if err != nil {
+		return nil, err
+	}
+	digests, err := bootstrap.DigestKeyring()
+	if err != nil {
+		return nil, fmt.Errorf("%w (create them with: trustctl keyring digest)", err)
+	}
+	signer, err := bootstrap.PlatformSigner(signing.PurposeRegistryOps)
+	if err != nil {
+		return nil, fmt.Errorf("%w (create it with: trustctl keyring platform --purpose registry_ops)", err)
+	}
+
+	app, err := applier.New(pool, digests, applier.WithOutbox(outbox.Enqueuer{}))
+	if err != nil {
+		return nil, err
+	}
+	sink, err := custody.NewUnwrapAudit(app)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := keyprovider.NewLocalKeyring(s.SecretsPath, s.Env, sink)
+	if err != nil {
+		return nil, err
+	}
+	blobs, err := blob.NewFS(s.BlobPath)
+	if err != nil {
+		return nil, err
+	}
+	const actor = "svc_gateway"
+
+	materials, err := ovd.NewMaterials(app, pool, keys, digests, blobs, actor)
+	if err != nil {
+		return nil, err
+	}
+	records, err := ovd.NewRecords(app, pool, keys, digests, materials, actor)
+	if err != nil {
+		return nil, err
+	}
+	checks, err := verification.NewChecks(app, pool, digests, actor)
+	if err != nil {
+		return nil, err
+	}
+	references, err := biometricref.NewReferences(app, pool, keys, actor, biometricref.Options{
+		MaxAge: 365 * 24 * time.Hour, MinQualityPPM: 600_000,
+	})
+	if err != nil {
+		return nil, err
+	}
+	year := 365 * 24 * time.Hour
+	blocks, err := identityblock.NewBlocks(app, pool, keys, digests, actor, identityblock.Options{
+		// Institution policy that requires legal review (Phase 6); development defaults.
+		CDDInterval: map[identityblock.RiskCategory]time.Duration{
+			identityblock.RiskLow: 10 * year, identityblock.RiskMedium: 8 * year, identityblock.RiskHigh: 2 * year,
+		},
+		Retention: 5 * year,
+	}, references.BlockDependent())
+	if err != nil {
+		return nil, err
+	}
+	consents, err := consent.NewConsents(app, pool, actor, references.ConsentDependent())
+	if err != nil {
+		return nil, err
+	}
+	decisions, err := policy.NewDecisions(app)
+	if err != nil {
+		return nil, err
+	}
+	registry, err := scoring.NewRegistry(scoring.StubV0{})
+	if err != nil {
+		return nil, err
+	}
+	scorer, err := scoring.NewScorer(app, registry, digests, actor, scoring.DefaultTimeout)
+	if err != nil {
+		return nil, err
+	}
+	policies, err := LoadPolicies(s.PolicyPath, s.Env)
+	if err != nil {
+		return nil, err
+	}
+
+	verifier, err := ovd.NewSourceDocumentVerifier(ovd.NewPGTrustList(pool), s.Env)
+	if err != nil {
+		return nil, err
+	}
+	signature, err := ovd.NewSignatureProvider(pool, materials, verifier, actor)
+	if err != nil {
+		return nil, err
+	}
+	integrity, err := ovd.NewIntegrityProvider(pool, records, actor)
+	if err != nil {
+		return nil, err
+	}
+	expiry, err := ovd.NewExpiryProvider(pool)
+	if err != nil {
+		return nil, err
+	}
+	duplicate, err := onboarding.NewDuplicateProvider(pool, records, blocks, actor)
+	if err != nil {
+		return nil, err
+	}
+	providers := append([]verification.Provider{signature, integrity, expiry, duplicate}, s.Providers...)
+	set, err := verification.NewProviderSet(providers...)
+	if err != nil {
+		return nil, err
+	}
+	routes := map[verification.EvidenceType]string{
+		verification.EvidenceDocumentSourceSignature: ovd.SignatureProviderID,
+		verification.EvidenceDocumentIntegrity:       ovd.IntegrityProviderID,
+		verification.EvidenceDocumentExpiry:          ovd.ExpiryProviderID,
+		verification.EvidenceDuplicateCheck:          onboarding.DuplicateProviderID,
+	}
+	for t, id := range s.Routes {
+		routes[t] = id
+	}
+
+	orch, err := onboarding.New(onboarding.Deps{
+		App: app, DB: pool, Checks: checks, Records: records, Materials: materials,
+		Scorer: scorer, Decisions: decisions, Blocks: blocks, Policies: policies,
+	}, onboarding.Config{Env: s.Env, ActorID: actor, Routes: routes})
+	if err != nil {
+		return nil, err
+	}
+	cadence := s.Checkpoint
+	if cadence.Every <= 0 || cadence.Interval <= 0 {
+		cadence = checkpoint.DefaultPolicy
+	}
+	checkpoints, err := checkpoint.NewIssuer(app, pool, signer, actor, cadence)
+	if err != nil {
+		return nil, err
+	}
+	authn, err := auth.NewStore(pool)
+	if err != nil {
+		return nil, err
+	}
+	idem, err := idempotency.New(pool, 24*time.Hour)
+	if err != nil {
+		return nil, err
+	}
+
+	checkWorker, err := verification.NewCheckWorker(checks, set, app, pool, verification.WorkerConfig{
+		Name: s.Name, Timeout: 30 * time.Second, Lease: 2 * time.Minute, Logger: s.Logger,
+	})
+	if err != nil {
+		return nil, err
+	}
+	worker, err := outbox.NewWorker(pool, outbox.Config{
+		Name: "check-worker", Logger: s.Logger, Tenants: s.Tenants,
+	}, map[string]outbox.Handler{
+		verification.CheckTopic: checkHandler(pool, checkWorker, orch),
+	})
+	if err != nil {
+		return nil, err
+	}
+	sweeper, err := verification.NewLeaseSweeper(checks, set, pool, 100)
+	if err != nil {
+		return nil, err
+	}
+
+	svc := &Service{
+		API: api.New(api.Deps{
+			DB: pool, Orchestrator: orch, Consents: consents, Records: records,
+			Blocks: blocks, Checkpoints: checkpoints, Source: s.Source,
+		}),
+		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
+		pool: pool, worker: worker, logger: s.Logger,
+	}
+	svc.jobs = jobs(s.JobInterval, sweeps{
+		pool: pool, tenants: s.Tenants, orch: orch, consents: consents, references: references, blocks: blocks,
+		materials: materials, checkpoints: checkpoints, idempotency: idem, leases: sweeper,
+	})
+	return svc, nil
+}
+
+// Run consumes the outbox and runs the timer jobs until ctx ends.
+func (s *Service) Run(ctx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := s.worker.Run(ctx); err != nil && ctx.Err() == nil {
+			s.logger.ErrorContext(ctx, "outbox worker stopped", "error_class", errorClass(err))
+		}
+	}()
+	RunJobs(ctx, s.jobs, s.logger)
+	<-done
+}
+
+// LoadPolicies reads every *.yaml policy in a directory. A file that does not
+// validate stops the service: running with a policy half-loaded would judge some
+// institutions and silently refuse others.
+func LoadPolicies(dir, env string) (*onboarding.PolicySet, error) {
+	set, err := onboarding.NewPolicySet()
+	if err != nil {
+		return nil, err
+	}
+	paths, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
+	if err != nil {
+		return nil, fmt.Errorf("service: list policies: %w", err)
+	}
+	for _, path := range paths {
+		raw, err := os.ReadFile(path) //nolint:gosec // an operator-configured directory
+		if err != nil {
+			return nil, fmt.Errorf("service: read policy %s: %w", filepath.Base(path), err)
+		}
+		p, err := policy.Parse(raw, env)
+		if err != nil {
+			return nil, fmt.Errorf("service: policy %s: %w", filepath.Base(path), err)
+		}
+		if err := set.Add(p); err != nil {
+			return nil, err
+		}
+	}
+	return set, nil
+}
+
+// checkHandler runs requested checks and moves the session on when one ends.
+func checkHandler(pool *pgxpool.Pool, worker *verification.CheckWorker, orch *onboarding.Orchestrator) outbox.Handler {
+	return func(ctx context.Context, m outbox.Message) error {
+		var (
+			eventType string
+			checkID   uuid.UUID
+		)
+		if err := pool.QueryRow(ctx, `SELECT event_type, aggregate_id FROM domain_events WHERE event_id = $1 AND tenant_id = $2`,
+			m.EventID, m.TenantID).Scan(&eventType, &checkID); err != nil {
+			return fmt.Errorf("service: read check event: %w", err)
+		}
+		switch eventType {
+		case "VerificationCheckRequested":
+			return worker.Handle(ctx, m.TenantID, m.EventID)
+		case "VerificationCheckCompleted", "VerificationCheckErrored", "VerificationCheckTimedOut":
+			var session uuid.UUID
+			if err := pool.QueryRow(ctx, `SELECT session_id FROM verification_checks WHERE check_id = $1`, checkID).Scan(&session); err != nil {
+				return fmt.Errorf("service: read check session: %w", err)
+			}
+			return advance(ctx, orch, m.TenantID, session)
+		}
+		return nil
+	}
+}
+
+// advance carries a session as far as it goes without new input.
+func advance(ctx context.Context, orch *onboarding.Orchestrator, tenantID, sessionID uuid.UUID) error {
+	for range 12 {
+		step, err := orch.Advance(ctx, tenantID, sessionID)
+		if err != nil {
+			return err
+		}
+		if !step.Moved() {
+			return nil
+		}
+	}
+	return nil
+}
+
+// refuse is the audit sink for reading bootstrap material, which never unwraps.
+type refuse struct{}
+
+func (refuse) RecordUnwrap(context.Context, keyprovider.UnwrapRecord) error {
+	return errors.New("service: the bootstrap keyring must not unwrap")
+}
