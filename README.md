@@ -61,9 +61,10 @@ chmod 700 ~/.ukyc/secrets
 ```
 
 The service reads plain environment variables, so source `.env` before running
-anything locally. Integration tests **skip silently** when `POSTGRES_DSN`,
-`APP_DSN` or `VALKEY_ADDR` is unset, which makes the suite look greener than it
-actually is.
+anything locally. Integration tests skip when `POSTGRES_DSN`, `APP_DSN` or
+`VALKEY_ADDR` is unset, which is convenient on a laptop without services and
+dangerous anywhere else. So `scripts/verify.sh` and CI run the suites through
+`scripts/go-test.sh`, which fails on a skipped test as well as a failed one.
 
 ```bash
 set -a && source .env && set +a

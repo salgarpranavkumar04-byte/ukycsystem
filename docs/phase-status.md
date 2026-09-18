@@ -1,8 +1,9 @@
 # uKYC — Project Phase Status
 
 _Last updated: 2026-09-18 — **Phase 1A: Sprint 1.3 pushed; Gate 1A NOT yet passed.** Gate evaluation in
-`docs/phase-1/gate-1a-record.md` (7 met, 1 partial, 1 open). What remains: CI green on GitHub for
-`feature/phase-1a-sprint-1.3-gate-closure` (the PR is to be opened), then product-owner acceptance.
+`docs/phase-1/gate-1a-record.md` (7 met, 1 partial, 1 open). Sprint 1.3 batches 1–7 and the system-run
+fixes are merged (PR #4, #5). What remains: batch 8 and 9 merged with CI green on GitHub (the product owner
+confirms CI, since the repository is private), then product-owner acceptance.
 Phase 0 gate passed 2026-09-16; ADR-001 accepted. A new Phase 1B requirement, KYC change propagation, is
 designed (`docs/phase-1/18-kyc-change-propagation.md`, ADR-026 proposed)._
 
@@ -174,8 +175,11 @@ retrospective are in `docs/phase-1/sprint-1.2-plan.md`.
   - Release on discard, as a database rule (migration 000016).
   - Four duplicate kinds, routed to review in 1A.
   - System run re-done on a fresh database: 54 of 54 checks.
+- [x] Sprint 1.3 batch 9 (2026-09-18): `verify.sh` and CI fail on a skipped test as well as a failed one
+      (`scripts/go-test.sh`), so the gate's evidence cannot silently skip.
 - [ ] **Gate 1A** — NOT PASSED. 7 of 9 items met.
-  - Item 1: CI green on GitHub. The branch is pushed; the PR is to be opened.
+  - Item 1: CI green on GitHub. Batches 1–7 and the fixes are merged (PR #4, #5); batches 8–9 are in the
+    next PR. CI results are confirmed by the product owner.
   - Item 9: product-owner acceptance.
 - Phase 1B addition, designed and not built: KYC change propagation (epic P1.14,
   `docs/phase-1/18-kyc-change-propagation.md`, ADR-026 proposed, OD-18 to OD-22 open).

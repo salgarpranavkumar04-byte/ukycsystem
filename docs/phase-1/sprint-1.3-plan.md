@@ -21,6 +21,7 @@ This sprint adds no new product capability beyond what the gate checklist requir
 | 5 | — (known issue 4) | ✅ **Runtime wiring.** The gateway starts the outbox relay, check workers and the sweepers (session and review expiry, consent expiry, reference expiry and destruction, block archive and purge). A dev-only entry point wires the stand-ins; the gateway binary never imports them |
 | 6 | 4, 5 | ✅ **CI controls.** A secret scan of the repository, and a scan of the service logs captured during the E2E run for fixture identifiers and PII-shaped values |
 | 8 | 6 | ✅ **Concurrent duplicate onboarding** (added 2026-09-18, from the system run). Subject reservation at the duplicate check, before deciding and before a reviewer's VERIFIED; release on discard; conflicts classified and routed. KYC change propagation designed for Phase 1B ([18](18-kyc-change-propagation.md), ADR-026) |
+| 9 | 1, 4–7 | ✅ **Evidence cannot be skipped.** `scripts/go-test.sh` and `scripts/test-report.py` run the test suites for `verify.sh` and CI, and fail on a skipped test as well as a failed one (one reviewed exception, the scoring helper process). CI installs golangci-lint for the depguard negative test instead of letting it skip |
 | 7 | 1, 9 | **Gate 1A review.** Re-run the checklist; merge the Phase 0 PR and this branch with CI green on GitHub; sprint review and retrospective; request explicit acceptance. *Checklist re-run, review and retrospective done; the push waits on the product owner* |
 
 **Practical note on Batch 1.**
@@ -259,6 +260,19 @@ After the push, the whole system was run the way it would be deployed.
   epic P1.14, OD-18 to OD-22). No code: it depends on credentials, the issuer's signing key, the verifier and
   reliance links.
 
+**Practical note on Batch 9.**
+
+- **Why.** About ten integration test packages skip when their database is unreachable, and the depguard
+  negative test skips when golangci-lint is not on `PATH`. The system run showed the second one skipping in
+  a plain run, and CI likely did the same: its lint action does not leave the binary on `PATH`. A
+  misconfigured CI database would have turned the gate's evidence into skips under a green build.
+- **What changed.** Every run now goes through `go test -json`. The report prints failed tests with their
+  output, build errors with their location, and every skip with its reason. It fails on anything outside a
+  one-entry allowlist that states why the entry is there.
+- **How it was checked.** It fails on an unexpected skip, a failing test, and a real compile error in a
+  temporary package; it passes a clean run. CI pins golangci-lint v2.13.2 for the tests, because its
+  `go.mod` needs Go 1.26, which is what this repository's `go.mod` gives the job.
+
 ## Decisions From the Product Owner (2026-09-17)
 
 | Decision | Answer |
@@ -266,7 +280,7 @@ After the push, the whole system was run the way it would be deployed.
 | Orchestrated holder biometric enrollment | **Moved to Gate 1B** with P1.12, the liveness contract adapter. The current engine path is still to be asked for before P1.12. |
 | `ovd-uploads`, `osv-review` | **Moved to Phase 4 (mock ecosystem)**, where customer-uploaded documents and the institution OSV review path are built with the mock sources. |
 | `capture-challenges` | **Stay in Phase 1B.** Single-use tokens are 1B in the §29 inventory, and the transfer's single-capture holder verification depends on them. |
-| Pushing the Sprint 1.3 branch | **Not yet.** It is pushed when the product owner asks. *Pushed 2026-09-18 at the product owner's request.* |
+| Pushing the Sprint 1.3 branch | **Not yet.** It is pushed when the product owner asks. *Pushed 2026-09-18 at the product owner's request; batches 1–7 merged in PR #4, the system-run fixes in PR #5.* |
 | Concurrent duplicate onboarding (2026-09-18) | **Detect at the earliest authoritative check**, with an atomic reservation and explicit routing (concurrent duplicate, existing identity, suspected KYC change, unknown). A later session never replaces a VERIFIED decision |
 | KYC change propagation (2026-09-18) | **New requirement.** Designed for Phase 1B ([18](18-kyc-change-propagation.md), ADR-026 proposed); built in P1.14 after Gate 1A |
 
