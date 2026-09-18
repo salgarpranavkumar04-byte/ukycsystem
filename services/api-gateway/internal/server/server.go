@@ -37,6 +37,14 @@ type Options struct {
 	Idempotency   *idempotency.Store
 }
 
+// Server timeouts. WriteTimeout runs from the end of the request headers to the
+// end of the response, so every deadline a handler sets on an upstream call
+// must end well inside it, or the handler's error response is never delivered.
+const (
+	ReadTimeout  = 10 * time.Second
+	WriteTimeout = 10 * time.Second
+)
+
 // NewServer creates a new HTTP server.
 func NewServer(cfg *config.Config, logger *slog.Logger, pg HealthPinger, valkey HealthPinger, opts ...Options) *Server {
 	s := &Server{
@@ -56,8 +64,8 @@ func NewServer(cfg *config.Config, logger *slog.Logger, pg HealthPinger, valkey 
 	s.httpServer = &http.Server{
 		Addr:         ":" + cfg.Port,
 		Handler:      s.router(),
-		ReadTimeout:  10 * time.Second,
-		WriteTimeout: 10 * time.Second,
+		ReadTimeout:  ReadTimeout,
+		WriteTimeout: WriteTimeout,
 	}
 
 	return s

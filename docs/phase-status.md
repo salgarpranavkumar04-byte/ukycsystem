@@ -1,9 +1,10 @@
 # uKYC — Project Phase Status
 
-_Last updated: 2026-09-18 — **Phase 1A: Sprint 1.3 complete up to the push; Gate 1A NOT yet passed.**
-Gate evaluation in `docs/phase-1/gate-1a-record.md` (7 met, 1 partial, 1 open). What remains: push
-`feature/phase-1a-sprint-1.3-gate-closure` when the product owner asks, CI green on GitHub, then
-product-owner acceptance. Phase 0 gate passed 2026-09-16; ADR-001 accepted._
+_Last updated: 2026-09-18 — **Phase 1A: Sprint 1.3 pushed; Gate 1A NOT yet passed.** Gate evaluation in
+`docs/phase-1/gate-1a-record.md` (6 met, 2 partial, 1 open). What remains: CI green on GitHub for
+`feature/phase-1a-sprint-1.3-gate-closure`; a fix for concurrent onboardings of one person, found by the
+system run and waiting on a product-owner decision; then product-owner acceptance. Phase 0 gate passed
+2026-09-16; ADR-001 accepted._
 
 **Bring this file into any new planning chat**, along with `identity-gateway-tech-stack.md`,
 `identity-gateway-roadmap.md`, and `cloud-development-production-plan.md`. Together they're
@@ -18,7 +19,7 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 
 ```
 Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-16)
-Phase 1A — Core Onboarding Skeleton            IN PROGRESS — Sprint 1.3 done up to the push; Gate 1A awaiting CI + acceptance
+Phase 1A — Core Onboarding Skeleton            IN PROGRESS — Sprint 1.3 pushed; Gate 1A awaiting CI, one fix, acceptance
 Phase 1B — Reusable Credential Core            NOT STARTED (starts after Gate 1A)
 Phase 2 — Core Hardening                       LOCKED
 Phase 3 — AI/ML Platform                       LOCKED
@@ -165,8 +166,14 @@ retrospective are in `docs/phase-1/sprint-1.2-plan.md`.
   - a secret scan and a captured-log scan, in CI and in `verify.sh`
 
   Review and retrospective are in `docs/phase-1/sprint-1.3-plan.md`.
-- [ ] **Gate 1A** — NOT PASSED. 7 of 9 items met. Open: item 1, this branch merged with CI green on
-      GitHub (the push waits on the product owner); item 9, product-owner acceptance.
+- [x] System run (2026-09-18): a fresh database, the real gateway and `trustctl`, two banks, 69 checks
+      over HTTP, all passing after two fixes (a document-source timeout that dropped the connection, and
+      `LOG_LEVEL` never being applied). Details in `docs/phase-1/sprint-1.3-plan.md`, System Run.
+- [ ] **Gate 1A** — NOT PASSED. 6 of 9 items met.
+  - Item 1: CI green on GitHub. The branch is pushed; the PR is to be opened.
+  - Item 6: concurrent onboardings of one person leave all but one session stuck in `DECISION_MADE`.
+    The fix waits on a product-owner decision.
+  - Item 9: product-owner acceptance.
 - Decided: orchestrated holder biometric enrollment is Gate 1B (with P1.12). Before P1.12, ask for the
   current liveness engine path.
 

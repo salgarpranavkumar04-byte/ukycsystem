@@ -31,13 +31,17 @@ type Extend func(ctx context.Context, pool *pgxpool.Pool, settings *service.Sett
 
 // Main runs the gateway until SIGINT or SIGTERM and returns the exit code.
 func Main(extend Extend) int {
-	logger := logging.NewLogger()
-
 	cfg, err := config.Load()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Configuration error: %v\n", err)
 		return 1
 	}
+	level, err := logging.ParseLevel(cfg.LogLevel)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Configuration error: %v\n", err)
+		return 1
+	}
+	logger := logging.NewLoggerAt(os.Stdout, level)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

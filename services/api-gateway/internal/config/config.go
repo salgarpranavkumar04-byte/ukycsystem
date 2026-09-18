@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"os"
+
+	"ukyc/services/api-gateway/internal/logging"
 )
 
 type Config struct {
@@ -40,6 +42,12 @@ func Load() (*Config, error) {
 		if os.Getenv(v) == "" {
 			return nil, fmt.Errorf("missing required environment variable: %s", v)
 		}
+	}
+
+	// Checked here, so a mistyped level stops the start rather than being
+	// quietly replaced by a default.
+	if _, err := logging.ParseLevel(os.Getenv("LOG_LEVEL")); err != nil {
+		return nil, err
 	}
 
 	return &Config{

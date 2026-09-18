@@ -28,6 +28,14 @@ type DB interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
+// SourceFetchTimeout bounds a pull from a document source inside a request.
+//
+// It must end well inside the HTTP server's write timeout. When the two were
+// equal, a source that never answered produced the right 503 one moment after
+// the server had already closed the connection, and the caller saw a dropped
+// connection instead of a retryable error (found by the Sprint 1.3 system run).
+const SourceFetchTimeout = 5 * time.Second
+
 // DocumentSource is a signed-document source the holder consented to pull
 // from (DigiLocker-like). The development binary wires the stand-in; the
 // gateway itself never imports one.
