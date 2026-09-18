@@ -203,11 +203,14 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         - `signing_keys` projection (migration 000019), rebuilt and re-verified from the log by
           `trust.Project`.
         - `verify.sh` green: 574 + 35 tests. 22 mutations, all caught.
-  - [ ] Batch 5b: key API and agents.
+  - [x] Batch 5b: key API and agents.
         - Nonce, key registration and revocation for institutions; activate, reject and compromise for
-          governance.
-        - Keys served as `GET /api/v1/trust/keys/{key_id}`, not per institution.
-        - Agent: multiple key versions, continuity signing, local key disable, reload.
+          governance; any tenant reads a key.
+        - Keys served as `GET /api/v1/trust/keys/{key_id}`; the per-institution listing is withdrawn.
+        - Agent: multiple key versions, continuity signing, `trustctl agent disable-key`, reload that
+          fails closed, keyring name.
+        - Retirement sweep in the gateway.
+        - `verify.sh` green: 580 + 36 tests. 12 mutations, all caught.
   - [ ] Batch 6: signing-log reconciliation (T-SIG-15) and the §21.4 monitoring rule.
   - [ ] Batch 7: drills, mutation checks, docs as built, sprint review and retrospective.
 

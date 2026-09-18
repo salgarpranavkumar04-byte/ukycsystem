@@ -54,6 +54,8 @@ func run(args []string) error {
 		return pkiDev(args[2:])
 	case "agent keygen":
 		return agentKeygen(args[2:])
+	case "agent disable-key":
+		return agentDisableKey(args[2:])
 	case "root init":
 		return rootInit(args[2:])
 	case "root certify":
@@ -91,9 +93,16 @@ func usage() {
         Write a development CA and mTLS certificates for the core and each
         signing agent.
 
-  trustctl agent keygen --institution <id> [--path <agent keyring>]
+  trustctl agent keygen --name <keyring name> [--purposes <list>] [--path <agent keyring>]
         Create an institution agent's keys (institution_admin, credential_signing,
-        status_signing) in the agent's own keyring, never the core's.
+        status_signing) in the agent's own keyring, never the core's. Run again
+        for a purpose to add its next version, for a rotation.
+
+  trustctl agent disable-key --name <keyring name> --purpose <p> --version <n> [--path <agent keyring>]
+        Withdraw one key version from the agent at once (a suspected
+        compromise); the agent drops it at its next reload (SIGHUP, or within
+        AGENT_RELOAD_INTERVAL). Declaring the compromise in the registry is a
+        separate step.
 
   trustctl root init [--path <offline root dir>]
         Create an offline trust_root key (default $HOME/.ukyc/root, never under

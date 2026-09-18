@@ -324,7 +324,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	svc.jobs = jobs(s.JobInterval, sweeps{
 		pool: pool, tenants: s.Tenants, orch: orch, consents: consents, references: references, blocks: blocks,
 		materials: materials, checkpoints: checkpoints, idempotency: idem, leases: sweeper, registry: trustLog,
-		registryCadence: s.RegistryCheckpoint,
+		registryCadence: s.RegistryCheckpoint, governance: gov,
 	})
 	return svc, nil
 }

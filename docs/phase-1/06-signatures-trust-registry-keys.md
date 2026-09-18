@@ -121,6 +121,29 @@ sequenceDiagram
 - **Equivocation.** It is detected by reconciliation, not refused, because a refusal could wedge the
   registry after a failed commit.
 
+**Phase 1B implementation notes (Sprint 1.4 batch 5b)** (agent keys and rotation).
+
+- **Several keys of a purpose.** An institution agent holds every version its keyring still offers. It
+  signs with the key a request names, and only in contexts that key's purpose allows. Mid-rotation it
+  needs both the ACTIVE key (for the continuity signature) and its successor (for the proof of
+  possession).
+  - Two contexts a key signs about itself, whatever its purpose: the proof of possession must describe
+    exactly that key; the continuity signature must name it as the predecessor of a key of its own
+    purpose.
+  - Admin keys are not rotated this way (§26.2).
+  - A trust agent still holds one key per purpose, because the core finds it by purpose.
+    `agentclient.Signer` refuses an ambiguous purpose; `SignerFor` names a key.
+- **Local disable and reload.**
+  - `trustctl agent disable-key` marks one version disabled in the agent's keyring. The seed stays for
+    investigation.
+  - The agent re-reads its keyring on SIGHUP and every `AGENT_RELOAD_INTERVAL` (30 s by default). A
+    disabled key is gone at the next reload, whatever the registry says (§30.2).
+  - A reload that fails leaves the agent holding no keys, refusing everything.
+- **Keyring name.** An institution generates its admin key before the registry assigns its institution
+  id, so the agent's keyring is kept under a name the institution chooses (`AGENT_KEYRING_NAME`, which
+  defaults to `AGENT_INSTITUTION_ID`). Key ids are `<name>.<purpose>.v<N>`, and the registry enforces
+  their uniqueness.
+
 ### 20.4 Verification Algorithm (Relying Party Verifier)
 
 The verifier lives in the isolated `verifier` module ([01 §5.5](01-overview-scope-principles.md#55-code-module-layout)). Its

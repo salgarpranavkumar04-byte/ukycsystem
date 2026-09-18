@@ -34,6 +34,7 @@ var bodies = map[string]any{
 	"POST /api/v1/identity-blocks/{block_id}/close":               map[string]any{"reason_code": "INTRUDER"},
 	"POST /api/v1/identity-blocks/{block_id}/revoke":              map[string]any{"reason_code": "INTRUDER"},
 	"POST /api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge": map[string]any{"head_hash": "AAAA"},
+	"POST /api/v1/trust/keys/{key_id}/revoke":                     map[string]any{"revocation_reason": "ADMINISTRATIVE", "admin_signature": "AAAA"},
 }
 
 var idPattern = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b\d+\b`)
@@ -63,8 +64,12 @@ func TestEveryObjectRouteHidesAnotherTenantsResources(t *testing.T) {
 			t.Fatalf("Issue: %v", err)
 		}
 	}
-	owned := map[string]string{"session_id": session, "ovd_id": ovd, "block_id": block, "checkpoint_seq": "2"}
-	absent := map[string]string{"session_id": uuid.NewString(), "ovd_id": uuid.NewString(), "block_id": uuid.NewString(), "checkpoint_seq": "999999"}
+	// A signing key belongs to a registry bank, not to the world's tenant; the
+	// intruder is neither.
+	key := registeredKeyOverAPI(t, w)
+	owned := map[string]string{"session_id": session, "ovd_id": ovd, "block_id": block, "checkpoint_seq": "2", "key_id": key}
+	absent := map[string]string{"session_id": uuid.NewString(), "ovd_id": uuid.NewString(), "block_id": uuid.NewString(),
+		"checkpoint_seq": "999999", "key_id": uuid.NewString() + ".credential_signing.v1"}
 
 	// The intruder: another tenant, every role the matrix has.
 	other := w.stack.Tenant(t)

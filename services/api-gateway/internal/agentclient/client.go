@@ -49,8 +49,8 @@ func New(baseURL string, tlsConfig *tls.Config, requestedBy string) (*Client, er
 	}, nil
 }
 
-// Signer returns a signer for the agent's key of a purpose.
-func (c *Client) Signer(ctx context.Context, purpose signing.Purpose) (*Signer, error) {
+// Keys lists the keys the agent holds.
+func (c *Client) Keys(ctx context.Context) ([]agent.PublicKey, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/v1/keys", nil)
 	if err != nil {
 		return nil, err
@@ -69,17 +69,52 @@ func (c *Client) Signer(ctx context.Context, purpose signing.Purpose) (*Signer, 
 	if err := json.NewDecoder(res.Body).Decode(&listed); err != nil {
 		return nil, fmt.Errorf("agentclient: list keys: %w", err)
 	}
-	for _, k := range listed.Keys {
-		if k.Purpose != string(purpose) {
-			continue
-		}
-		pub, err := base64.RawURLEncoding.DecodeString(k.Public)
-		if err != nil || len(pub) != ed25519.PublicKeySize {
-			return nil, fmt.Errorf("agentclient: the agent's %s key is not an Ed25519 public key", purpose)
-		}
-		return &Signer{c: c, keyID: k.KeyID, purpose: purpose, public: pub}, nil
+	return listed.Keys, nil
+}
+
+// Signer returns a signer for the agent's one key of a purpose. An agent
+// holding several — an institution agent mid-rotation — is ambiguous: name the
+// key with SignerFor.
+func (c *Client) Signer(ctx context.Context, purpose signing.Purpose) (*Signer, error) {
+	keys, err := c.Keys(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return nil, fmt.Errorf("agentclient: the agent holds no %s key", purpose)
+	var found []agent.PublicKey
+	for _, k := range keys {
+		if k.Purpose == string(purpose) {
+			found = append(found, k)
+		}
+	}
+	switch len(found) {
+	case 0:
+		return nil, fmt.Errorf("agentclient: the agent holds no %s key", purpose)
+	case 1:
+		return c.signerOf(found[0])
+	}
+	return nil, fmt.Errorf("agentclient: the agent holds %d %s keys; name one", len(found), purpose)
+}
+
+// SignerFor returns a signer for one named key the agent holds.
+func (c *Client) SignerFor(ctx context.Context, keyID string) (*Signer, error) {
+	keys, err := c.Keys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, k := range keys {
+		if k.KeyID == keyID {
+			return c.signerOf(k)
+		}
+	}
+	return nil, fmt.Errorf("agentclient: the agent holds no key %q", keyID)
+}
+
+func (c *Client) signerOf(k agent.PublicKey) (*Signer, error) {
+	pub, err := base64.RawURLEncoding.DecodeString(k.Public)
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("agentclient: the agent's key %s is not an Ed25519 public key", k.KeyID)
+	}
+	return &Signer{c: c, keyID: k.KeyID, purpose: signing.Purpose(k.Purpose), public: pub}, nil
 }
 
 // Signer signs through the agent. It implements signing.Signer.

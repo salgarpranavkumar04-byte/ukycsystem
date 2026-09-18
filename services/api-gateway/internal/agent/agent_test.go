@@ -153,6 +153,9 @@ func TestTheAgentRefusesWhatItMustNotSign(t *testing.T) {
 		{"a co-signature for another institution", instAgent, request(t, signing.CtxInstitutionCosign, adminHdr(institution), cosign("bank-b")), agent.ReasonSchemaInvalid},
 		{"an institution header on a platform signature", trustAgent, request(t, signing.CtxRegistryEntry,
 			signing.Header{Typ: "RegistryEntry", IssuerInstitutionID: institution, KeyID: ops.KeyID(), Alg: signing.Ed25519}, entry(registryID)), agent.ReasonForeignIssuer},
+		{"a co-signature by a credential key", instAgent, request(t, signing.CtxInstitutionCosign,
+			signing.Header{Typ: "InstitutionCosign", IssuerInstitutionID: institution, KeyID: credential.KeyID(), Alg: signing.Ed25519},
+			cosign(institution)), agent.ReasonWrongKey},
 		{"a key the agent does not hold", trustAgent, request(t, signing.CtxRegistryEntry,
 			signing.Header{Typ: "RegistryEntry", KeyID: "platform/registry_ops/v9", Alg: signing.Ed25519}, entry(registryID)), agent.ReasonWrongKey},
 		{"another registry's entry", trustAgent, request(t, signing.CtxRegistryEntry, opsHdr, entry("prod-registry")), agent.ReasonSchemaInvalid},
@@ -233,7 +236,105 @@ func TestAnAgentHoldsOnlyItsModesKeys(t *testing.T) {
 	if _, err := agent.New(cfg, []agent.Key{key(t, "k", signing.PurposeRegistryOps)}, log); err == nil {
 		t.Fatal("an institution agent accepted a registry_ops key")
 	}
-	if _, err := agent.New(cfg, []agent.Key{key(t, "a", signing.PurposeInstitutionAdmin), key(t, "b", signing.PurposeInstitutionAdmin)}, log); err == nil {
-		t.Fatal("an agent accepted two keys for one purpose")
+	if _, err := agent.New(cfg, []agent.Key{key(t, "a", signing.PurposeInstitutionAdmin), key(t, "a", signing.PurposeCredentialSigning)}, log); err == nil {
+		t.Fatal("an agent accepted two keys with one id")
 	}
+	// An institution agent holds a key and its successor during a rotation; a
+	// trust agent, found by purpose, holds one key per purpose.
+	if _, err := agent.New(cfg, []agent.Key{key(t, "c.v1", signing.PurposeCredentialSigning), key(t, "c.v2", signing.PurposeCredentialSigning)}, log); err != nil {
+		t.Fatalf("an institution agent refused a key and its successor: %v", err)
+	}
+	cfg = agent.Config{Mode: agent.ModeTrust, RegistryID: registryID, PerMinute: 1, PerDay: 1}
+	if _, err := agent.New(cfg, []agent.Key{key(t, "o1", signing.PurposeRegistryOps), key(t, "o2", signing.PurposeRegistryOps)}, log); err == nil {
+		t.Fatal("a trust agent accepted two registry_ops keys")
+	}
+}
+
+func refused(t *testing.T, f *fixture, req agent.SignRequest, reason string) {
+	t.Helper()
+	_, err := f.agent.Sign(req)
+	var refusal *agent.Refusal
+	if !errors.As(err, &refusal) || refusal.Reason != reason {
+		t.Fatalf("got %v, want refusal %s", err, reason)
+	}
+}
+
+// §26.1 inside the agent: holding a credential key and its successor, it signs
+// the successor's proof of possession with the successor and the continuity
+// signature with the key being replaced — and nothing else in their names.
+func TestAnInstitutionAgentSignsARotation(t *testing.T) {
+	log, err := agent.OpenSigningLog(filepath.Join(t.TempDir(), "log.jsonl"))
+	must(t, err)
+	v1, v2 := key(t, "bank-a.credential_signing.v1", signing.PurposeCredentialSigning), key(t, "bank-a.credential_signing.v2", signing.PurposeCredentialSigning)
+	status := key(t, "bank-a.status_signing.v1", signing.PurposeStatusSigning)
+	admin := key(t, "bank-a.institution_admin.v1", signing.PurposeInstitutionAdmin)
+	a, err := agent.New(agent.Config{Mode: agent.ModeInstitution, InstitutionID: institution, PerMinute: 100, PerDay: 1000},
+		[]agent.Key{v1, v2, status, admin}, log)
+	must(t, err)
+	f := &fixture{agent: a}
+
+	continuity := func(signer *signing.LocalSigner, predecessor, successor, purpose, inst string) agent.SignRequest {
+		return request(t, signing.CtxKeyContinuity,
+			signing.Header{Typ: signing.HeaderContinuity, IssuerInstitutionID: institution, KeyID: signer.KeyID(), Alg: signing.Ed25519},
+			signing.ContinuityPayload{RegistryID: registryID, InstitutionID: inst, Purpose: purpose,
+				PredecessorKeyID: predecessor, SuccessorKeyID: successor, RecordDigest: digest()})
+	}
+	good := continuity(v1, v1.KeyID(), v2.KeyID(), "credential_signing", institution)
+	resp, err := a.Sign(good)
+	must(t, err)
+	signed, _ := base64.RawURLEncoding.DecodeString(good.SigningObject)
+	sig, _ := base64.RawURLEncoding.DecodeString(resp.Signature)
+	if resp.KeyID != v1.KeyID() || !ed25519.Verify(v1.PublicKey(), signed, sig) {
+		t.Fatalf("the continuity signature is not v1's: %+v", resp)
+	}
+	pop := request(t, signing.CtxKeyRegistrationPoP,
+		signing.Header{Typ: signing.HeaderPoP, IssuerInstitutionID: institution, KeyID: v2.KeyID(), Alg: signing.Ed25519},
+		signing.PoPPayload{RegistryID: registryID, InstitutionID: institution, KeyID: v2.KeyID(), Purpose: "credential_signing",
+			Alg: "Ed25519", PublicKey: base64.RawURLEncoding.EncodeToString(v2.PublicKey()), Environment: "dev",
+			RegistryNonce: base64.RawURLEncoding.EncodeToString(make([]byte, 32))})
+	if resp, err := a.Sign(pop); err != nil || resp.KeyID != v2.KeyID() {
+		t.Fatalf("the successor's proof of possession: %+v, %v", resp, err)
+	}
+
+	refused(t, f, continuity(v2, v1.KeyID(), v2.KeyID(), "credential_signing", institution), agent.ReasonSchemaInvalid)
+	refused(t, f, continuity(status, status.KeyID(), v2.KeyID(), "credential_signing", institution), agent.ReasonSchemaInvalid)
+	refused(t, f, continuity(v1, v1.KeyID(), v1.KeyID(), "credential_signing", institution), agent.ReasonSchemaInvalid)
+	refused(t, f, continuity(v1, v1.KeyID(), v2.KeyID(), "credential_signing", "bank-b"), agent.ReasonSchemaInvalid)
+	refused(t, f, continuity(v1, v1.KeyID(), v2.KeyID(), "institution_admin", institution), agent.ReasonSchemaInvalid)
+	// The admin key is not rotated this way: it cannot vouch for a successor.
+	refused(t, f, continuity(admin, admin.KeyID(), "bank-a.institution_admin.v2", "institution_admin", institution), agent.ReasonSchemaInvalid)
+	// A key of one purpose never signs another purpose's context.
+	refused(t, f, request(t, signing.CtxInstitutionCosign,
+		signing.Header{Typ: signing.HeaderCosign, IssuerInstitutionID: institution, KeyID: v1.KeyID(), Alg: signing.Ed25519},
+		signing.CosignPayload{RegistryID: registryID, InstitutionID: institution, EntryType: "KEY_REGISTERED", BodyDigest: digest()}),
+		agent.ReasonWrongKey)
+}
+
+// A reload drops a key the operator disabled at once, and a reload that finds
+// no usable key leaves the agent refusing everything — never signing on with
+// the keys it had.
+func TestAReloadDisablesKeysAndFailsClosed(t *testing.T) {
+	f := newAgent(t, agent.ModeInstitution, 100, signing.PurposeInstitutionAdmin, signing.PurposeCredentialSigning)
+	admin, credential := f.keys[signing.PurposeInstitutionAdmin], f.keys[signing.PurposeCredentialSigning]
+	proof := func(k *signing.LocalSigner) agent.SignRequest {
+		return request(t, signing.CtxKeyRegistrationPoP,
+			signing.Header{Typ: signing.HeaderPoP, IssuerInstitutionID: institution, KeyID: k.KeyID(), Alg: signing.Ed25519},
+			signing.PoPPayload{RegistryID: registryID, InstitutionID: institution, KeyID: k.KeyID(), Purpose: string(k.Purpose()),
+				Alg: "Ed25519", PublicKey: base64.RawURLEncoding.EncodeToString(k.PublicKey()), Environment: "dev",
+				RegistryNonce: base64.RawURLEncoding.EncodeToString(make([]byte, 32))})
+	}
+	_, err := f.agent.Sign(proof(credential))
+	must(t, err)
+
+	must(t, f.agent.Reload([]agent.Key{admin}))
+	refused(t, f, proof(credential), agent.ReasonWrongKey)
+	if keys := f.agent.PublicKeys(); len(keys) != 1 || keys[0].KeyID != admin.KeyID() {
+		t.Fatalf("after disabling the credential key the agent lists %+v", keys)
+	}
+	must(t, f.agent.Reload(nil))
+	refused(t, f, proof(admin), agent.ReasonWrongKey)
+	if err := f.agent.Reload([]agent.Key{key(t, "x", signing.PurposeRegistryOps)}); err == nil {
+		t.Fatal("an institution agent reloaded a registry_ops key")
+	}
+	refused(t, f, proof(admin), agent.ReasonWrongKey)
 }

@@ -429,6 +429,81 @@ func (e EvidenceStatus) Valid() bool {
 	}
 }
 
+// Defines values for KeyRecordAlg.
+const (
+	Ed25519 KeyRecordAlg = "Ed25519"
+)
+
+// Valid indicates whether the value is a known member of the KeyRecordAlg enum.
+func (e KeyRecordAlg) Valid() bool {
+	switch e {
+	case Ed25519:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeyRecordEnvironment.
+const (
+	KeyRecordEnvironmentDev  KeyRecordEnvironment = "dev"
+	KeyRecordEnvironmentProd KeyRecordEnvironment = "prod"
+	KeyRecordEnvironmentTest KeyRecordEnvironment = "test"
+)
+
+// Valid indicates whether the value is a known member of the KeyRecordEnvironment enum.
+func (e KeyRecordEnvironment) Valid() bool {
+	switch e {
+	case KeyRecordEnvironmentDev:
+		return true
+	case KeyRecordEnvironmentProd:
+		return true
+	case KeyRecordEnvironmentTest:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeyRecordPurpose.
+const (
+	CredentialSigning KeyRecordPurpose = "credential_signing"
+	StatusSigning     KeyRecordPurpose = "status_signing"
+)
+
+// Valid indicates whether the value is a known member of the KeyRecordPurpose enum.
+func (e KeyRecordPurpose) Valid() bool {
+	switch e {
+	case CredentialSigning:
+		return true
+	case StatusSigning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KeyRevocationRequestRevocationReason.
+const (
+	KeyRevocationRequestRevocationReasonADMINISTRATIVE KeyRevocationRequestRevocationReason = "ADMINISTRATIVE"
+	KeyRevocationRequestRevocationReasonCOMPROMISED    KeyRevocationRequestRevocationReason = "COMPROMISED"
+	KeyRevocationRequestRevocationReasonSUPERSEDED     KeyRevocationRequestRevocationReason = "SUPERSEDED"
+)
+
+// Valid indicates whether the value is a known member of the KeyRevocationRequestRevocationReason enum.
+func (e KeyRevocationRequestRevocationReason) Valid() bool {
+	switch e {
+	case KeyRevocationRequestRevocationReasonADMINISTRATIVE:
+		return true
+	case KeyRevocationRequestRevocationReasonCOMPROMISED:
+		return true
+	case KeyRevocationRequestRevocationReasonSUPERSEDED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ManualReviewResolutionRequestResolution.
 const (
 	ManualReviewResolutionRequestResolutionRECHECK  ManualReviewResolutionRequestResolution = "RECHECK"
@@ -500,19 +575,19 @@ func (e RecordConsentRequestConsentType) Valid() bool {
 
 // Defines values for RegisterInstitutionRequestEnvironment.
 const (
-	Dev  RegisterInstitutionRequestEnvironment = "dev"
-	Prod RegisterInstitutionRequestEnvironment = "prod"
-	Test RegisterInstitutionRequestEnvironment = "test"
+	RegisterInstitutionRequestEnvironmentDev  RegisterInstitutionRequestEnvironment = "dev"
+	RegisterInstitutionRequestEnvironmentProd RegisterInstitutionRequestEnvironment = "prod"
+	RegisterInstitutionRequestEnvironmentTest RegisterInstitutionRequestEnvironment = "test"
 )
 
 // Valid indicates whether the value is a known member of the RegisterInstitutionRequestEnvironment enum.
 func (e RegisterInstitutionRequestEnvironment) Valid() bool {
 	switch e {
-	case Dev:
+	case RegisterInstitutionRequestEnvironmentDev:
 		return true
-	case Prod:
+	case RegisterInstitutionRequestEnvironmentProd:
 		return true
-	case Test:
+	case RegisterInstitutionRequestEnvironmentTest:
 		return true
 	default:
 		return false
@@ -1140,6 +1215,75 @@ type InstitutionView struct {
 	State            string             `json:"state"`
 }
 
+// KeyCompromiseRequest defines model for KeyCompromiseRequest.
+type KeyCompromiseRequest struct {
+	CompromisedSinceLogSeq int64 `json:"compromised_since_log_seq"`
+}
+
+// KeyDecisionRequest defines model for KeyDecisionRequest.
+type KeyDecisionRequest struct {
+	ReasonCode *string `json:"reason_code,omitempty"`
+}
+
+// KeyRecord What the institution asks the registry to record. The proof of possession is over these fields; the institution_admin co-signature and the continuity signature are over this record's canonical digest.
+type KeyRecord struct {
+	Alg         KeyRecordAlg         `json:"alg"`
+	Environment KeyRecordEnvironment `json:"environment"`
+
+	// InstitutionId The caller's institution id in lowercase — exactly as signed
+	InstitutionId string `json:"institution_id"`
+	KeyId         string `json:"key_id"`
+
+	// PreviousKeyId The key this one replaces; empty for none
+	PreviousKeyId string `json:"previous_key_id"`
+
+	// PublicKey base64url Ed25519 public key
+	PublicKey     string           `json:"public_key"`
+	Purpose       KeyRecordPurpose `json:"purpose"`
+	RegistryId    string           `json:"registry_id"`
+	RegistryNonce string           `json:"registry_nonce"`
+
+	// ValidUntil RFC 3339; informational; at most twelve months ahead
+	ValidUntil string `json:"valid_until"`
+}
+
+// KeyRecordAlg defines model for KeyRecord.Alg.
+type KeyRecordAlg string
+
+// KeyRecordEnvironment defines model for KeyRecord.Environment.
+type KeyRecordEnvironment string
+
+// KeyRecordPurpose defines model for KeyRecord.Purpose.
+type KeyRecordPurpose string
+
+// KeyRegistrationRequest defines model for KeyRegistrationRequest.
+type KeyRegistrationRequest struct {
+	// AdminSignature base64url signature by the institution_admin key
+	AdminSignature string `json:"admin_signature"`
+
+	// ContinuitySignature base64url signature by previous_key_id; required when that key is ACTIVE
+	ContinuitySignature *string `json:"continuity_signature,omitempty"`
+
+	// PopSignature base64url signature by the new key
+	PopSignature string `json:"pop_signature"`
+
+	// Record What the institution asks the registry to record. The proof of possession is over these fields; the institution_admin co-signature and the continuity signature are over this record's canonical digest.
+	Record KeyRecord `json:"record"`
+}
+
+// KeyRevocationRequest defines model for KeyRevocationRequest.
+type KeyRevocationRequest struct {
+	// AdminSignature base64url co-signature over the revocation record
+	AdminSignature string `json:"admin_signature"`
+
+	// CompromisedSinceLogSeq Required for COMPROMISED
+	CompromisedSinceLogSeq *int64                               `json:"compromised_since_log_seq,omitempty"`
+	RevocationReason       KeyRevocationRequestRevocationReason `json:"revocation_reason"`
+}
+
+// KeyRevocationRequestRevocationReason defines model for KeyRevocationRequest.RevocationReason.
+type KeyRevocationRequestRevocationReason string
+
 // LifecycleRequest defines model for LifecycleRequest.
 type LifecycleRequest struct {
 	ReasonCode string `json:"reason_code"`
@@ -1282,6 +1426,14 @@ type RegistryEntryView struct {
 	SignerKeyId string `json:"signer_key_id"`
 }
 
+// RegistryNonce defines model for RegistryNonce.
+type RegistryNonce struct {
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Nonce Named in the key record and signed by its proof of possession; returned once
+	Nonce string `json:"nonce"`
+}
+
 // ScoreResult Versioned, immutable scoring output. In Phase 1 the engine is
 // score-stub-v0: deterministic and bounded, but not a risk measure
 // (ADR-014). Phase 0's base_score/adjustment live on in score_components.
@@ -1318,6 +1470,31 @@ type ScoreResultDecisionCandidate string
 // ScoreResultStatus NOT_SCORED when a hard gate failed (the engine is never called);
 // ERRORED on contract violation or engine failure.
 type ScoreResultStatus string
+
+// SigningKeyView defines model for SigningKeyView.
+type SigningKeyView struct {
+	ActivatedLogSeq        *int64             `json:"activated_log_seq,omitempty"`
+	Alg                    string             `json:"alg"`
+	CompromisedSinceLogSeq *int64             `json:"compromised_since_log_seq,omitempty"`
+	Environment            string             `json:"environment"`
+	InstitutionId          openapi_types.UUID `json:"institution_id"`
+	KeyId                  string             `json:"key_id"`
+	LastLogSeq             int64              `json:"last_log_seq"`
+	PreviousKeyId          *string            `json:"previous_key_id,omitempty"`
+
+	// PublicKey base64url
+	PublicKey        string    `json:"public_key"`
+	Purpose          string    `json:"purpose"`
+	RegisteredLogSeq int64     `json:"registered_log_seq"`
+	RejectedLogSeq   *int64    `json:"rejected_log_seq,omitempty"`
+	RetiredLogSeq    *int64    `json:"retired_log_seq,omitempty"`
+	RetiringLogSeq   *int64    `json:"retiring_log_seq,omitempty"`
+	RevocationReason *string   `json:"revocation_reason,omitempty"`
+	RevokedLogSeq    *int64    `json:"revoked_log_seq,omitempty"`
+	State            string    `json:"state"`
+	SuccessorKeyId   *string   `json:"successor_key_id,omitempty"`
+	ValidUntil       time.Time `json:"valid_until"`
+}
 
 // SubmitCaptureRequest defines model for SubmitCaptureRequest.
 type SubmitCaptureRequest struct {
@@ -1407,6 +1584,9 @@ type IdempotencyKey = string
 // InstitutionId defines model for InstitutionId.
 type InstitutionId = openapi_types.UUID
 
+// KeyId defines model for KeyId.
+type KeyId = string
+
 // OvdId defines model for OvdId.
 type OvdId = openapi_types.UUID
 
@@ -1423,6 +1603,9 @@ type IdentityBlock = IdentityBlockView
 
 // Institution defines model for Institution.
 type Institution = InstitutionView
+
+// SigningKey defines model for SigningKey.
+type SigningKey = SigningKeyView
 
 // Lifecycle defines model for Lifecycle.
 type Lifecycle = LifecycleRequest
@@ -1459,6 +1642,21 @@ type SuspendInstitutionParams struct {
 
 // SubmitInstitutionAdminProofParams defines parameters for SubmitInstitutionAdminProof.
 type SubmitInstitutionAdminProofParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// ActivateSigningKeyParams defines parameters for ActivateSigningKey.
+type ActivateSigningKeyParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// DeclareSigningKeyCompromiseParams defines parameters for DeclareSigningKeyCompromise.
+type DeclareSigningKeyCompromiseParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// RejectSigningKeyParams defines parameters for RejectSigningKey.
+type RejectSigningKeyParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -1503,10 +1701,25 @@ type ReadOvdClaimsParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// RegisterSigningKeyParams defines parameters for RegisterSigningKey.
+type RegisterSigningKeyParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// RevokeSigningKeyParams defines parameters for RevokeSigningKey.
+type RevokeSigningKeyParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
 // ListRegistryEntriesParams defines parameters for ListRegistryEntries.
 type ListRegistryEntriesParams struct {
 	AfterSeq *int64 `form:"after_seq,omitempty" json:"after_seq,omitempty"`
 	Limit    *int   `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// IssueRegistryNonceParams defines parameters for IssueRegistryNonce.
+type IssueRegistryNonceParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // CreateVerificationSessionParams defines parameters for CreateVerificationSession.
@@ -1560,6 +1773,15 @@ type SuspendInstitutionJSONRequestBody = LifecycleRequest
 // SubmitInstitutionAdminProofJSONRequestBody defines body for SubmitInstitutionAdminProof for application/json ContentType.
 type SubmitInstitutionAdminProofJSONRequestBody = AdminKeyProofRequest
 
+// ActivateSigningKeyJSONRequestBody defines body for ActivateSigningKey for application/json ContentType.
+type ActivateSigningKeyJSONRequestBody = KeyDecisionRequest
+
+// DeclareSigningKeyCompromiseJSONRequestBody defines body for DeclareSigningKeyCompromise for application/json ContentType.
+type DeclareSigningKeyCompromiseJSONRequestBody = KeyCompromiseRequest
+
+// RejectSigningKeyJSONRequestBody defines body for RejectSigningKey for application/json ContentType.
+type RejectSigningKeyJSONRequestBody = LifecycleRequest
+
 // AcknowledgeAuditCheckpointJSONRequestBody defines body for AcknowledgeAuditCheckpoint for application/json ContentType.
 type AcknowledgeAuditCheckpointJSONRequestBody = AcknowledgeCheckpointRequest
 
@@ -1580,6 +1802,12 @@ type SuspendIdentityBlockJSONRequestBody = LifecycleRequest
 
 // ReadOvdClaimsJSONRequestBody defines body for ReadOvdClaims for application/json ContentType.
 type ReadOvdClaimsJSONRequestBody = ClaimsReadRequest
+
+// RegisterSigningKeyJSONRequestBody defines body for RegisterSigningKey for application/json ContentType.
+type RegisterSigningKeyJSONRequestBody = KeyRegistrationRequest
+
+// RevokeSigningKeyJSONRequestBody defines body for RevokeSigningKey for application/json ContentType.
+type RevokeSigningKeyJSONRequestBody = KeyRevocationRequest
 
 // CreateVerificationSessionJSONRequestBody defines body for CreateVerificationSession for application/json ContentType.
 type CreateVerificationSessionJSONRequestBody = CreateVerificationSessionRequest
@@ -1619,6 +1847,15 @@ type ServerInterface interface {
 	// SubmitInstitutionAdminProof Submit the admin key's proof of possession over its registry nonce (governance)
 	// (POST /api/v1/admin/institutions/{institution_id}/verification)
 	SubmitInstitutionAdminProof(w http.ResponseWriter, r *http.Request, institutionId InstitutionId, params SubmitInstitutionAdminProofParams)
+	// ActivateSigningKey Activate a registered key; its same-purpose predecessor starts retiring (governance)
+	// (POST /api/v1/admin/trust/keys/{key_id}/activate)
+	ActivateSigningKey(w http.ResponseWriter, r *http.Request, keyId KeyId, params ActivateSigningKeyParams)
+	// DeclareSigningKeyCompromise Declare a key compromised from a registry position, on the emergency path (governance)
+	// (POST /api/v1/admin/trust/keys/{key_id}/compromise)
+	DeclareSigningKeyCompromise(w http.ResponseWriter, r *http.Request, keyId KeyId, params DeclareSigningKeyCompromiseParams)
+	// RejectSigningKey Refuse a registered key (governance)
+	// (POST /api/v1/admin/trust/keys/{key_id}/reject)
+	RejectSigningKey(w http.ResponseWriter, r *http.Request, keyId KeyId, params RejectSigningKeyParams)
 	// GetLatestAuditCheckpoint The tenant's latest signed audit checkpoint
 	// (GET /api/v1/audit/checkpoints/latest)
 	GetLatestAuditCheckpoint(w http.ResponseWriter, r *http.Request)
@@ -1652,12 +1889,24 @@ type ServerInterface interface {
 	// ReadOvdClaims Decrypted document claims for a reviewer, under CDD_REVIEW; audited
 	// (POST /api/v1/ovds/{ovd_id}/claims:read)
 	ReadOvdClaims(w http.ResponseWriter, r *http.Request, ovdId OvdId, params ReadOvdClaimsParams)
+	// RegisterSigningKey Register one of the caller's own signing keys, with its proof of possession, admin co-signature and continuity signature
+	// (POST /api/v1/trust/key-registrations)
+	RegisterSigningKey(w http.ResponseWriter, r *http.Request, params RegisterSigningKeyParams)
+	// GetSigningKey One institution key and its lifecycle positions (any authenticated tenant)
+	// (GET /api/v1/trust/keys/{key_id})
+	GetSigningKey(w http.ResponseWriter, r *http.Request, keyId KeyId)
+	// RevokeSigningKey Revoke one of the caller's own keys, co-signed by its institution_admin key
+	// (POST /api/v1/trust/keys/{key_id}/revoke)
+	RevokeSigningKey(w http.ResponseWriter, r *http.Request, keyId KeyId, params RevokeSigningKeyParams)
 	// GetLatestRegistryCheckpoint The trust registry's latest signed checkpoint (any authenticated tenant)
 	// (GET /api/v1/trust/registry/checkpoints/latest)
 	GetLatestRegistryCheckpoint(w http.ResponseWriter, r *http.Request)
 	// ListRegistryEntries The trust registry's entries, in order, for independent verification (any authenticated tenant)
 	// (GET /api/v1/trust/registry/entries)
 	ListRegistryEntries(w http.ResponseWriter, r *http.Request, params ListRegistryEntriesParams)
+	// IssueRegistryNonce Issue a single-use registry nonce for a new key's proof of possession (the caller's own institution)
+	// (POST /api/v1/trust/registry/nonces)
+	IssueRegistryNonce(w http.ResponseWriter, r *http.Request, params IssueRegistryNonceParams)
 	// CreateVerificationSession Open an onboarding session (INITIAL, or CDD_REFRESH of an owned block)
 	// (POST /api/v1/verification-sessions)
 	CreateVerificationSession(w http.ResponseWriter, r *http.Request, params CreateVerificationSessionParams)
@@ -2056,6 +2305,168 @@ func (siw *ServerInterfaceWrapper) SubmitInstitutionAdminProof(w http.ResponseWr
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SubmitInstitutionAdminProof(w, r, institutionId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ActivateSigningKey operation middleware
+func (siw *ServerInterfaceWrapper) ActivateSigningKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "key_id" -------------
+	var keyId KeyId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key_id", r.PathValue("key_id"), &keyId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ActivateSigningKeyParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ActivateSigningKey(w, r, keyId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeclareSigningKeyCompromise operation middleware
+func (siw *ServerInterfaceWrapper) DeclareSigningKeyCompromise(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "key_id" -------------
+	var keyId KeyId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key_id", r.PathValue("key_id"), &keyId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeclareSigningKeyCompromiseParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeclareSigningKeyCompromise(w, r, keyId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RejectSigningKey operation middleware
+func (siw *ServerInterfaceWrapper) RejectSigningKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "key_id" -------------
+	var keyId KeyId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key_id", r.PathValue("key_id"), &keyId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RejectSigningKeyParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RejectSigningKey(w, r, keyId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2555,6 +2966,131 @@ func (siw *ServerInterfaceWrapper) ReadOvdClaims(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// RegisterSigningKey operation middleware
+func (siw *ServerInterfaceWrapper) RegisterSigningKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RegisterSigningKeyParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RegisterSigningKey(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetSigningKey operation middleware
+func (siw *ServerInterfaceWrapper) GetSigningKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "key_id" -------------
+	var keyId KeyId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key_id", r.PathValue("key_id"), &keyId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSigningKey(w, r, keyId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokeSigningKey operation middleware
+func (siw *ServerInterfaceWrapper) RevokeSigningKey(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "key_id" -------------
+	var keyId KeyId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "key_id", r.PathValue("key_id"), &keyId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "key_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RevokeSigningKeyParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokeSigningKey(w, r, keyId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetLatestRegistryCheckpoint operation middleware
 func (siw *ServerInterfaceWrapper) GetLatestRegistryCheckpoint(w http.ResponseWriter, r *http.Request) {
 
@@ -2606,6 +3142,51 @@ func (siw *ServerInterfaceWrapper) ListRegistryEntries(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListRegistryEntries(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// IssueRegistryNonce operation middleware
+func (siw *ServerInterfaceWrapper) IssueRegistryNonce(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params IssueRegistryNonceParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.IssueRegistryNonce(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3143,6 +3724,13 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/admin/institutions/{institution_id}/suspend", wrapper.SuspendInstitution)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/admin/institutions/{institution_id}/reinstate", wrapper.ReinstateInstitution)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/admin/institutions/{institution_id}/revoke", wrapper.RevokeInstitution)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/trust/registry/nonces", wrapper.IssueRegistryNonce)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/trust/key-registrations", wrapper.RegisterSigningKey)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/trust/keys/{key_id}", wrapper.GetSigningKey)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/trust/keys/{key_id}/revoke", wrapper.RevokeSigningKey)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/admin/trust/keys/{key_id}/activate", wrapper.ActivateSigningKey)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/admin/trust/keys/{key_id}/reject", wrapper.RejectSigningKey)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/admin/trust/keys/{key_id}/compromise", wrapper.DeclareSigningKeyCompromise)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/trust/registry/entries", wrapper.ListRegistryEntries)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/trust/registry/checkpoints/latest", wrapper.GetLatestRegistryCheckpoint)
 
@@ -3154,6 +3742,8 @@ type ErrorJSONResponse ErrorResponse
 type IdentityBlockJSONResponse IdentityBlockView
 
 type InstitutionJSONResponse InstitutionView
+
+type SigningKeyJSONResponse SigningKeyView
 
 type RegisterInstitutionRequestObject struct {
 	Params RegisterInstitutionParams
@@ -3430,6 +4020,129 @@ type SubmitInstitutionAdminProofdefaultJSONResponse struct {
 }
 
 func (response SubmitInstitutionAdminProofdefaultJSONResponse) VisitSubmitInstitutionAdminProofResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ActivateSigningKeyRequestObject struct {
+	KeyId  KeyId `json:"key_id"`
+	Params ActivateSigningKeyParams
+	Body   *ActivateSigningKeyJSONRequestBody
+}
+
+type ActivateSigningKeyResponseObject interface {
+	VisitActivateSigningKeyResponse(w http.ResponseWriter) error
+}
+
+type ActivateSigningKey200JSONResponse struct{ SigningKeyJSONResponse }
+
+func (response ActivateSigningKey200JSONResponse) VisitActivateSigningKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ActivateSigningKeydefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ActivateSigningKeydefaultJSONResponse) VisitActivateSigningKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeclareSigningKeyCompromiseRequestObject struct {
+	KeyId  KeyId `json:"key_id"`
+	Params DeclareSigningKeyCompromiseParams
+	Body   *DeclareSigningKeyCompromiseJSONRequestBody
+}
+
+type DeclareSigningKeyCompromiseResponseObject interface {
+	VisitDeclareSigningKeyCompromiseResponse(w http.ResponseWriter) error
+}
+
+type DeclareSigningKeyCompromise200JSONResponse struct{ SigningKeyJSONResponse }
+
+func (response DeclareSigningKeyCompromise200JSONResponse) VisitDeclareSigningKeyCompromiseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeclareSigningKeyCompromisedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response DeclareSigningKeyCompromisedefaultJSONResponse) VisitDeclareSigningKeyCompromiseResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSigningKeyRequestObject struct {
+	KeyId  KeyId `json:"key_id"`
+	Params RejectSigningKeyParams
+	Body   *RejectSigningKeyJSONRequestBody
+}
+
+type RejectSigningKeyResponseObject interface {
+	VisitRejectSigningKeyResponse(w http.ResponseWriter) error
+}
+
+type RejectSigningKey200JSONResponse struct{ SigningKeyJSONResponse }
+
+func (response RejectSigningKey200JSONResponse) VisitRejectSigningKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectSigningKeydefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RejectSigningKeydefaultJSONResponse) VisitRejectSigningKeyResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -3883,6 +4596,126 @@ func (response ReadOvdClaimsdefaultJSONResponse) VisitReadOvdClaimsResponse(w ht
 	return err
 }
 
+type RegisterSigningKeyRequestObject struct {
+	Params RegisterSigningKeyParams
+	Body   *RegisterSigningKeyJSONRequestBody
+}
+
+type RegisterSigningKeyResponseObject interface {
+	VisitRegisterSigningKeyResponse(w http.ResponseWriter) error
+}
+
+type RegisterSigningKey201JSONResponse struct{ SigningKeyJSONResponse }
+
+func (response RegisterSigningKey201JSONResponse) VisitRegisterSigningKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterSigningKeydefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RegisterSigningKeydefaultJSONResponse) VisitRegisterSigningKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSigningKeyRequestObject struct {
+	KeyId KeyId `json:"key_id"`
+}
+
+type GetSigningKeyResponseObject interface {
+	VisitGetSigningKeyResponse(w http.ResponseWriter) error
+}
+
+type GetSigningKey200JSONResponse struct{ SigningKeyJSONResponse }
+
+func (response GetSigningKey200JSONResponse) VisitGetSigningKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSigningKeydefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetSigningKeydefaultJSONResponse) VisitGetSigningKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeSigningKeyRequestObject struct {
+	KeyId  KeyId `json:"key_id"`
+	Params RevokeSigningKeyParams
+	Body   *RevokeSigningKeyJSONRequestBody
+}
+
+type RevokeSigningKeyResponseObject interface {
+	VisitRevokeSigningKeyResponse(w http.ResponseWriter) error
+}
+
+type RevokeSigningKey200JSONResponse struct{ SigningKeyJSONResponse }
+
+func (response RevokeSigningKey200JSONResponse) VisitRevokeSigningKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeSigningKeydefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RevokeSigningKeydefaultJSONResponse) VisitRevokeSigningKeyResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetLatestRegistryCheckpointRequestObject struct {
 }
 
@@ -3949,6 +4782,45 @@ type ListRegistryEntriesdefaultJSONResponse struct {
 }
 
 func (response ListRegistryEntriesdefaultJSONResponse) VisitListRegistryEntriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IssueRegistryNonceRequestObject struct {
+	Params IssueRegistryNonceParams
+}
+
+type IssueRegistryNonceResponseObject interface {
+	VisitIssueRegistryNonceResponse(w http.ResponseWriter) error
+}
+
+type IssueRegistryNonce201JSONResponse RegistryNonce
+
+func (response IssueRegistryNonce201JSONResponse) VisitIssueRegistryNonceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IssueRegistryNoncedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response IssueRegistryNoncedefaultJSONResponse) VisitIssueRegistryNonceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -4340,6 +5212,15 @@ type StrictServerInterface interface {
 	// SubmitInstitutionAdminProof Submit the admin key's proof of possession over its registry nonce (governance)
 	// (POST /api/v1/admin/institutions/{institution_id}/verification)
 	SubmitInstitutionAdminProof(ctx context.Context, request SubmitInstitutionAdminProofRequestObject) (SubmitInstitutionAdminProofResponseObject, error)
+	// ActivateSigningKey Activate a registered key; its same-purpose predecessor starts retiring (governance)
+	// (POST /api/v1/admin/trust/keys/{key_id}/activate)
+	ActivateSigningKey(ctx context.Context, request ActivateSigningKeyRequestObject) (ActivateSigningKeyResponseObject, error)
+	// DeclareSigningKeyCompromise Declare a key compromised from a registry position, on the emergency path (governance)
+	// (POST /api/v1/admin/trust/keys/{key_id}/compromise)
+	DeclareSigningKeyCompromise(ctx context.Context, request DeclareSigningKeyCompromiseRequestObject) (DeclareSigningKeyCompromiseResponseObject, error)
+	// RejectSigningKey Refuse a registered key (governance)
+	// (POST /api/v1/admin/trust/keys/{key_id}/reject)
+	RejectSigningKey(ctx context.Context, request RejectSigningKeyRequestObject) (RejectSigningKeyResponseObject, error)
 	// GetLatestAuditCheckpoint The tenant's latest signed audit checkpoint
 	// (GET /api/v1/audit/checkpoints/latest)
 	GetLatestAuditCheckpoint(ctx context.Context, request GetLatestAuditCheckpointRequestObject) (GetLatestAuditCheckpointResponseObject, error)
@@ -4373,12 +5254,24 @@ type StrictServerInterface interface {
 	// ReadOvdClaims Decrypted document claims for a reviewer, under CDD_REVIEW; audited
 	// (POST /api/v1/ovds/{ovd_id}/claims:read)
 	ReadOvdClaims(ctx context.Context, request ReadOvdClaimsRequestObject) (ReadOvdClaimsResponseObject, error)
+	// RegisterSigningKey Register one of the caller's own signing keys, with its proof of possession, admin co-signature and continuity signature
+	// (POST /api/v1/trust/key-registrations)
+	RegisterSigningKey(ctx context.Context, request RegisterSigningKeyRequestObject) (RegisterSigningKeyResponseObject, error)
+	// GetSigningKey One institution key and its lifecycle positions (any authenticated tenant)
+	// (GET /api/v1/trust/keys/{key_id})
+	GetSigningKey(ctx context.Context, request GetSigningKeyRequestObject) (GetSigningKeyResponseObject, error)
+	// RevokeSigningKey Revoke one of the caller's own keys, co-signed by its institution_admin key
+	// (POST /api/v1/trust/keys/{key_id}/revoke)
+	RevokeSigningKey(ctx context.Context, request RevokeSigningKeyRequestObject) (RevokeSigningKeyResponseObject, error)
 	// GetLatestRegistryCheckpoint The trust registry's latest signed checkpoint (any authenticated tenant)
 	// (GET /api/v1/trust/registry/checkpoints/latest)
 	GetLatestRegistryCheckpoint(ctx context.Context, request GetLatestRegistryCheckpointRequestObject) (GetLatestRegistryCheckpointResponseObject, error)
 	// ListRegistryEntries The trust registry's entries, in order, for independent verification (any authenticated tenant)
 	// (GET /api/v1/trust/registry/entries)
 	ListRegistryEntries(ctx context.Context, request ListRegistryEntriesRequestObject) (ListRegistryEntriesResponseObject, error)
+	// IssueRegistryNonce Issue a single-use registry nonce for a new key's proof of possession (the caller's own institution)
+	// (POST /api/v1/trust/registry/nonces)
+	IssueRegistryNonce(ctx context.Context, request IssueRegistryNonceRequestObject) (IssueRegistryNonceResponseObject, error)
 	// CreateVerificationSession Open an onboarding session (INITIAL, or CDD_REFRESH of an owned block)
 	// (POST /api/v1/verification-sessions)
 	CreateVerificationSession(ctx context.Context, request CreateVerificationSessionRequestObject) (CreateVerificationSessionResponseObject, error)
@@ -4677,6 +5570,108 @@ func (sh *strictHandler) SubmitInstitutionAdminProof(w http.ResponseWriter, r *h
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SubmitInstitutionAdminProofResponseObject); ok {
 		if err := validResponse.VisitSubmitInstitutionAdminProofResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ActivateSigningKey operation middleware
+func (sh *strictHandler) ActivateSigningKey(w http.ResponseWriter, r *http.Request, keyId KeyId, params ActivateSigningKeyParams) {
+	var request ActivateSigningKeyRequestObject
+
+	request.KeyId = keyId
+	request.Params = params
+
+	var body ActivateSigningKeyJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ActivateSigningKey(ctx, request.(ActivateSigningKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ActivateSigningKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ActivateSigningKeyResponseObject); ok {
+		if err := validResponse.VisitActivateSigningKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeclareSigningKeyCompromise operation middleware
+func (sh *strictHandler) DeclareSigningKeyCompromise(w http.ResponseWriter, r *http.Request, keyId KeyId, params DeclareSigningKeyCompromiseParams) {
+	var request DeclareSigningKeyCompromiseRequestObject
+
+	request.KeyId = keyId
+	request.Params = params
+
+	var body DeclareSigningKeyCompromiseJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeclareSigningKeyCompromise(ctx, request.(DeclareSigningKeyCompromiseRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeclareSigningKeyCompromise")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeclareSigningKeyCompromiseResponseObject); ok {
+		if err := validResponse.VisitDeclareSigningKeyCompromiseResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RejectSigningKey operation middleware
+func (sh *strictHandler) RejectSigningKey(w http.ResponseWriter, r *http.Request, keyId KeyId, params RejectSigningKeyParams) {
+	var request RejectSigningKeyRequestObject
+
+	request.KeyId = keyId
+	request.Params = params
+
+	var body RejectSigningKeyJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RejectSigningKey(ctx, request.(RejectSigningKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RejectSigningKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RejectSigningKeyResponseObject); ok {
+		if err := validResponse.VisitRejectSigningKeyResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -5024,6 +6019,99 @@ func (sh *strictHandler) ReadOvdClaims(w http.ResponseWriter, r *http.Request, o
 	}
 }
 
+// RegisterSigningKey operation middleware
+func (sh *strictHandler) RegisterSigningKey(w http.ResponseWriter, r *http.Request, params RegisterSigningKeyParams) {
+	var request RegisterSigningKeyRequestObject
+
+	request.Params = params
+
+	var body RegisterSigningKeyJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RegisterSigningKey(ctx, request.(RegisterSigningKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RegisterSigningKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RegisterSigningKeyResponseObject); ok {
+		if err := validResponse.VisitRegisterSigningKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSigningKey operation middleware
+func (sh *strictHandler) GetSigningKey(w http.ResponseWriter, r *http.Request, keyId KeyId) {
+	var request GetSigningKeyRequestObject
+
+	request.KeyId = keyId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetSigningKey(ctx, request.(GetSigningKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSigningKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetSigningKeyResponseObject); ok {
+		if err := validResponse.VisitGetSigningKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeSigningKey operation middleware
+func (sh *strictHandler) RevokeSigningKey(w http.ResponseWriter, r *http.Request, keyId KeyId, params RevokeSigningKeyParams) {
+	var request RevokeSigningKeyRequestObject
+
+	request.KeyId = keyId
+	request.Params = params
+
+	var body RevokeSigningKeyJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RevokeSigningKey(ctx, request.(RevokeSigningKeyRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeSigningKey")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RevokeSigningKeyResponseObject); ok {
+		if err := validResponse.VisitRevokeSigningKeyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetLatestRegistryCheckpoint operation middleware
 func (sh *strictHandler) GetLatestRegistryCheckpoint(w http.ResponseWriter, r *http.Request) {
 	var request GetLatestRegistryCheckpointRequestObject
@@ -5067,6 +6155,32 @@ func (sh *strictHandler) ListRegistryEntries(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListRegistryEntriesResponseObject); ok {
 		if err := validResponse.VisitListRegistryEntriesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// IssueRegistryNonce operation middleware
+func (sh *strictHandler) IssueRegistryNonce(w http.ResponseWriter, r *http.Request, params IssueRegistryNonceParams) {
+	var request IssueRegistryNonceRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.IssueRegistryNonce(ctx, request.(IssueRegistryNonceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "IssueRegistryNonce")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(IssueRegistryNonceResponseObject); ok {
+		if err := validResponse.VisitIssueRegistryNonceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

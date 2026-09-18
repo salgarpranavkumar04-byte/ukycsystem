@@ -32,8 +32,10 @@ var schemas = map[signing.Context]schema{
 	signing.CtxRegistryCheckpoint: {typ: "RegistryCheckpoint", modes: []Mode{ModeTrust}, check: checkRegistryCheckpoint},
 	signing.CtxAuditCheckpoint:    {typ: "AuditCheckpoint", modes: []Mode{ModeTrust}, check: checkAuditCheckpoint},
 	signing.CtxInstitutionCosign:  {typ: signing.HeaderCosign, modes: []Mode{ModeInstitution}, check: checkInstitutionCosign},
-	// A proof of possession is checked against the key it names, in Sign.
+	// A proof of possession and a continuity signature are checked against the
+	// key they name, in Sign.
 	signing.CtxKeyRegistrationPoP: {typ: signing.HeaderPoP, modes: []Mode{ModeInstitution}, check: checkPoP},
+	signing.CtxKeyContinuity:      {typ: signing.HeaderContinuity, modes: []Mode{ModeInstitution}, check: checkContinuity},
 }
 
 // strict decodes a payload into v, refusing unknown fields.
@@ -192,4 +194,31 @@ func checkPoP(cfg Config, payload json.RawMessage) error {
 		return errors.New("agent: registry_nonce is not a base64url nonce of at least 128 bits")
 	}
 	return nil
+}
+
+var keyIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
+// checkContinuity checks the shape of a continuity signature: a key of this
+// institution vouching for a different key of a purpose that rotates. That it
+// names a key this agent holds, as the predecessor, is checked in Sign.
+func checkContinuity(cfg Config, payload json.RawMessage) error {
+	var p signing.ContinuityPayload
+	if err := strict(payload, &p); err != nil {
+		return err
+	}
+	if !registryIDPattern.MatchString(p.RegistryID) {
+		return errors.New("agent: registry_id is not a registry id")
+	}
+	if p.InstitutionID != cfg.InstitutionID {
+		return fmt.Errorf("agent: this agent vouches for keys of institution %s only", cfg.InstitutionID)
+	}
+	switch signing.Purpose(p.Purpose) {
+	case signing.PurposeCredentialSigning, signing.PurposeStatusSigning:
+	default:
+		return fmt.Errorf("agent: %q keys are not rotated with a continuity signature", p.Purpose)
+	}
+	if !keyIDPattern.MatchString(p.SuccessorKeyID) || p.SuccessorKeyID == p.PredecessorKeyID {
+		return errors.New("agent: successor_key_id is not another key id")
+	}
+	return digest32("record_digest", p.RecordDigest)
 }

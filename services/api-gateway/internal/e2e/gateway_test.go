@@ -167,6 +167,12 @@ func newGatewayWith(t *testing.T, trustAgent *service.TrustAgent, configure func
 // key mints an API key for the gateway's tenant.
 func (g *gateway) key(t *testing.T, roles ...auth.Role) string {
 	t.Helper()
+	return g.keyFor(t, g.tenantID, roles...)
+}
+
+// keyFor mints an API key for any tenant.
+func (g *gateway) keyFor(t *testing.T, tenant uuid.UUID, roles ...auth.Role) string {
+	t.Helper()
 	key, err := auth.GenerateKey("dev")
 	must(t, err)
 	names := make([]string, len(roles))
@@ -175,7 +181,7 @@ func (g *gateway) key(t *testing.T, roles ...auth.Role) string {
 	}
 	_, err = g.pool.Exec(context.Background(), `
 		INSERT INTO api_principals (principal_id, tenant_id, label, key_prefix, key_hash, roles, status)
-		VALUES ($1,$2,'gateway test key',$3,$4,$5,'ACTIVE')`, uuid.Must(uuid.NewV7()), g.tenantID, key.Prefix, key.Hash, names)
+		VALUES ($1,$2,'gateway test key',$3,$4,$5,'ACTIVE')`, uuid.Must(uuid.NewV7()), tenant, key.Prefix, key.Hash, names)
 	must(t, err)
 	return key.Plaintext
 }
@@ -204,6 +210,8 @@ func (g *gateway) do(t *testing.T, key, method, path string, body any) call {
 	req.Header.Set("Authorization", "Bearer "+key)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if method != http.MethodGet {
 		req.Header.Set("Idempotency-Key", "gw-"+uuid.NewString())
 	}
 	res, err := g.srv.Client().Do(req)
@@ -596,15 +604,27 @@ func (g *gateway) platformKey(t *testing.T, roles ...auth.Role) string {
 	t.Helper()
 	platform, err := trust.PlatformTenant(context.Background(), g.pool)
 	must(t, err)
-	key, err := auth.GenerateKey("dev")
+	return g.keyFor(t, platform, roles...)
+}
+
+// registryGateway is a gateway serving a bootstrapped trust registry: its
+// registry_ops key in a trust agent, certified by a root it pins.
+func registryGateway(t *testing.T) (*gateway, string, []trust.Root) {
+	t.Helper()
+	registryID := "test-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	ta, held := trustAgent(t, registryID)
+	_, rootKey, err := ed25519.GenerateKey(rand.Reader)
 	must(t, err)
-	names := make([]string, len(roles))
-	for i, r := range roles {
-		names[i] = string(r)
-	}
-	_, err = g.pool.Exec(context.Background(), `
-		INSERT INTO api_principals (principal_id, tenant_id, label, key_prefix, key_hash, roles, status)
-		VALUES ($1,$2,'platform test key',$3,$4,$5,'ACTIVE')`, uuid.Must(uuid.NewV7()), platform, key.Prefix, key.Hash, names)
+	root, err := signing.NewLocalSigner("platform/trust_root/v1", signing.PurposeTrustRoot, rootKey)
 	must(t, err)
-	return key.Plaintext
+	roots := []trust.Root{{KeyID: root.KeyID(), Public: root.PublicKey()}}
+	g := newGatewayWith(t, ta, func(s *service.Settings) { s.RegistryID, s.Roots = registryID, roots })
+	cert, err := trust.SignCertification(root, trust.Certification{
+		RegistryID: registryID, CertifiedKeyID: held.KeyID(), Purpose: "registry_ops", Alg: "Ed25519",
+		PublicKey: base64.RawURLEncoding.EncodeToString(held.PublicKey()), NotBeforeSeq: 1,
+		NotAfter: time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+	})
+	must(t, err)
+	bootstrap(t, g, ta, roots, registryID, cert)
+	return g, registryID, roots
 }

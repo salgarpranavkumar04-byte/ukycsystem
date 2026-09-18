@@ -70,6 +70,13 @@ var Routes = map[string]RouteSpec{
 	"POST /api/v1/admin/institutions/{institution_id}/suspend":      {Action: authz.ActionInstitutionSuspend, Idempotent: true, Platform: true},
 	"POST /api/v1/admin/institutions/{institution_id}/reinstate":    {Action: authz.ActionInstitutionReinstate, Idempotent: true, Platform: true},
 	"POST /api/v1/admin/institutions/{institution_id}/revoke":       {Action: authz.ActionInstitutionRevoke, Idempotent: true, Platform: true},
+	"POST /api/v1/trust/registry/nonces":                            {Action: authz.ActionKeyRegister, Idempotent: true},
+	"POST /api/v1/trust/key-registrations":                          {Action: authz.ActionKeyRegister, Idempotent: true},
+	"GET /api/v1/trust/keys/{key_id}":                               {Action: authz.ActionInstitutionRead, Platform: true},
+	"POST /api/v1/trust/keys/{key_id}/revoke":                       {Action: authz.ActionKeyRevoke, Idempotent: true, Object: true},
+	"POST /api/v1/admin/trust/keys/{key_id}/activate":               {Action: authz.ActionKeyActivate, Idempotent: true, Platform: true},
+	"POST /api/v1/admin/trust/keys/{key_id}/reject":                 {Action: authz.ActionKeyReject, Idempotent: true, Platform: true},
+	"POST /api/v1/admin/trust/keys/{key_id}/compromise":             {Action: authz.ActionKeyCompromise, Idempotent: true, Platform: true},
 	"GET /api/v1/trust/registry/entries":                            {Action: authz.ActionInstitutionRead, Platform: true},
 	"GET /api/v1/trust/registry/checkpoints/latest":                 {Action: authz.ActionInstitutionRead, Platform: true},
 

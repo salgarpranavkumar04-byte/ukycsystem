@@ -194,3 +194,54 @@ func TestTheClientRejectsASignatureThatDoesNotVerify(t *testing.T) {
 		t.Fatalf("an impostor's signature was accepted: %v", err)
 	}
 }
+
+// An institution agent mid-rotation holds two keys of one purpose: asking for
+// "the" credential key is ambiguous, and each key is reached by its id — the
+// old one to vouch for its successor, the new one to prove itself.
+func TestAnAgentMidRotationIsReachedByKeyID(t *testing.T) {
+	ctx := context.Background()
+	pki := t.TempDir()
+	must(t, agent.DevPKI(pki, []string{"bank-a"}, time.Hour))
+	newKey := func(id string) *signing.LocalSigner {
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		must(t, err)
+		k, err := signing.NewLocalSigner(id, signing.PurposeCredentialSigning, priv)
+		must(t, err)
+		return k
+	}
+	v1, v2 := newKey("bank-a.credential_signing.v1"), newKey("bank-a.credential_signing.v2")
+	log, err := agent.OpenSigningLog(filepath.Join(t.TempDir(), "signing-log.jsonl"))
+	must(t, err)
+	a, err := agent.New(agent.Config{Mode: agent.ModeInstitution, InstitutionID: "bank-a", PerMinute: 100, PerDay: 1000},
+		[]agent.Key{v1, v2}, log)
+	must(t, err)
+	tlsConfig, err := agent.ServerTLS(filepath.Join(pki, "agent-bank-a.pem"), filepath.Join(pki, "agent-bank-a.key"), filepath.Join(pki, "ca.pem"))
+	must(t, err)
+	srv := httptest.NewUnstartedServer(a.Handler())
+	srv.TLS = tlsConfig
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	cfg, err := agent.ClientTLS(filepath.Join(pki, "ca.pem"), filepath.Join(pki, "core.pem"), filepath.Join(pki, "core.key"), agent.ServerName("bank-a"))
+	must(t, err)
+	c, err := agentclient.New(srv.URL, cfg, "prin_bank-admin")
+	must(t, err)
+
+	if _, err := c.Signer(ctx, signing.PurposeCredentialSigning); err == nil || !strings.Contains(err.Error(), "name one") {
+		t.Fatalf("an ambiguous purpose: %v", err)
+	}
+	old, err := c.SignerFor(ctx, v1.KeyID())
+	must(t, err)
+	signed, err := signing.Build(signing.CtxKeyContinuity,
+		signing.Header{Typ: signing.HeaderContinuity, IssuerInstitutionID: "bank-a", KeyID: v1.KeyID(), Alg: signing.Ed25519},
+		signing.ContinuityPayload{RegistryID: "test-registry", InstitutionID: "bank-a", Purpose: "credential_signing",
+			PredecessorKeyID: v1.KeyID(), SuccessorKeyID: v2.KeyID(), RecordDigest: base64.RawURLEncoding.EncodeToString(make([]byte, 32))})
+	must(t, err)
+	sig, err := old.Sign(signed)
+	must(t, err)
+	if !ed25519.Verify(v1.PublicKey(), signed, sig) {
+		t.Fatal("the continuity signature is not by the key it names")
+	}
+	if _, err := c.SignerFor(ctx, "bank-a.credential_signing.v9"); err == nil {
+		t.Fatal("a signer for a key the agent does not hold")
+	}
+}

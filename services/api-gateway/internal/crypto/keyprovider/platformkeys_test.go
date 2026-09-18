@@ -124,3 +124,38 @@ func TestInstitutionKeyIDsArePathSafe(t *testing.T) {
 		t.Fatal("an institution keyring generated a platform key")
 	}
 }
+
+// An institution's agent loads every version it may still use; a version an
+// operator disabled is left out, and stays out.
+func TestAnAgentKeyringLoadsEveryVersionButDisabledOnes(t *testing.T) {
+	p, err := keyprovider.NewLocalKeyring(t.TempDir(), "dev", refuseUnwrap{})
+	if err != nil {
+		t.Fatalf("NewLocalKeyring: %v", err)
+	}
+	const inst = "bank-a"
+	if got, err := p.InstitutionSigners(inst, signing.PurposeStatusSigning); err != nil || len(got) != 0 {
+		t.Fatalf("before any key: %v %v", got, err)
+	}
+	for range 3 {
+		if _, err := p.GenerateInstitutionSigningKey(inst, signing.PurposeStatusSigning); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := p.DisableInstitutionKey(inst, signing.PurposeStatusSigning, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.DisableInstitutionKey(inst, signing.PurposeStatusSigning, 7); err == nil {
+		t.Fatal("disabled a version that does not exist")
+	}
+	got, err := p.InstitutionSigners(inst, signing.PurposeStatusSigning)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, s := range got {
+		ids = append(ids, s.KeyID())
+	}
+	if len(ids) != 2 || ids[0] != "bank-a.status_signing.v1" || ids[1] != "bank-a.status_signing.v3" {
+		t.Fatalf("loaded %v", ids)
+	}
+}

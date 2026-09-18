@@ -60,6 +60,13 @@ const (
 	ActionInstitutionReinstate Action = "institution.reinstate"
 	ActionInstitutionSuspend   Action = "institution.suspend"
 	ActionInstitutionRevoke    Action = "institution.revoke"
+	// Key registration and revocation run on the caller's own institution;
+	// activation, rejection and a compromise declaration are governance's.
+	ActionKeyRegister   Action = "key.register"
+	ActionKeyRevoke     Action = "key.revoke"
+	ActionKeyActivate   Action = "key.activate"
+	ActionKeyReject     Action = "key.reject"
+	ActionKeyCompromise Action = "key.compromise"
 )
 
 // Capability is a requirement drawn from the institution row rather than the key.
@@ -123,6 +130,12 @@ var rules = map[Action]rule{
 	ActionInstitutionReinstate: {anyRole: []auth.Role{auth.RoleGovernance}, doc: "§30.1 reinstate a suspended institution"},
 	ActionInstitutionSuspend:   {anyRole: []auth.Role{auth.RoleGovernance, auth.RoleIssuerAdmin}, doc: "§24.3 suspend: governance, or the institution itself"},
 	ActionInstitutionRevoke:    {anyRole: []auth.Role{auth.RoleGovernance}, doc: "§24.3 revoke institution"},
+
+	ActionKeyRegister:   {anyRole: []auth.Role{auth.RoleIssuerAdmin}, doc: "§21.4 register own signing key (nonce, PoP, admin co-signature)"},
+	ActionKeyRevoke:     {anyRole: []auth.Role{auth.RoleIssuerAdmin}, doc: "§30.2 revoke own signing key (admin co-signature)"},
+	ActionKeyActivate:   {anyRole: []auth.Role{auth.RoleGovernance}, doc: "§21.4 step 7 activate a registered key"},
+	ActionKeyReject:     {anyRole: []auth.Role{auth.RoleGovernance}, doc: "§30.2 reject a registered key"},
+	ActionKeyCompromise: {anyRole: []auth.Role{auth.RoleGovernance}, doc: "§21.6 emergency compromise declaration"},
 }
 
 // Reason is why a decision went the way it did. It names a rule, never data,

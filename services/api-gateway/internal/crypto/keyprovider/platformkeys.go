@@ -84,6 +84,57 @@ func (p *LocalKeyringProvider) InstitutionSigner(institutionID string, purpose s
 	return latestSigner(dir, institutionID+"."+string(purpose), ".", purpose)
 }
 
+// InstitutionSigners returns a signer for every version of an institution
+// key its agent may still use: all of them, oldest first, except any an
+// operator has disabled. During a rotation the agent needs both the key being
+// replaced and its successor.
+func (p *LocalKeyringProvider) InstitutionSigners(institutionID string, purpose signing.Purpose) ([]*signing.LocalSigner, error) {
+	dir, err := p.institutionDir(institutionID, purpose)
+	if err != nil {
+		return nil, err
+	}
+	versions, err := seedVersions(dir)
+	if errors.Is(err, ErrNoSuchSigningKey) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []*signing.LocalSigner
+	for _, v := range versions {
+		if _, err := os.Stat(filepath.Join(dir, fmt.Sprintf("v%d.disabled", v))); err == nil {
+			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("keyprovider: check whether a key is disabled: %w", err)
+		}
+		s, err := versionSigner(dir, institutionID+"."+string(purpose), ".", purpose, v)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
+
+// DisableInstitutionKey marks one version of an institution key as never to be
+// used again by its agent (§30.2: on a compromise the agent disables the key
+// locally at once, whatever the registry says). The seed stays, so what it
+// signed can still be investigated; the marker cannot be undone by the agent.
+func (p *LocalKeyringProvider) DisableInstitutionKey(institutionID string, purpose signing.Purpose, version int) error {
+	dir, err := p.institutionDir(institutionID, purpose)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(dir, fmt.Sprintf("v%d.key", version))); err != nil {
+		return fmt.Errorf("keyprovider: no version %d of that key: %w", version, err)
+	}
+	f, err := os.OpenFile(filepath.Join(dir, fmt.Sprintf("v%d.disabled", version)), os.O_WRONLY|os.O_CREATE, keyFileMode)
+	if err != nil {
+		return fmt.Errorf("keyprovider: disable key: %w", err)
+	}
+	return f.Close()
+}
+
 func (p *LocalKeyringProvider) institutionDir(institutionID string, purpose signing.Purpose) (string, error) {
 	if !institutionPurposes[purpose] {
 		return "", fmt.Errorf("keyprovider: an institution agent holds no %q keys", purpose)
@@ -143,7 +194,11 @@ func latestSigner(dir, keyIDPrefix, sep string, purpose signing.Purpose) (*signi
 	if len(versions) == 0 {
 		return nil, fmt.Errorf("%w: %s", ErrNoSuchSigningKey, purpose)
 	}
-	version := versions[len(versions)-1]
+	return versionSigner(dir, keyIDPrefix, sep, purpose, versions[len(versions)-1])
+}
+
+// versionSigner loads one version's seed.
+func versionSigner(dir, keyIDPrefix, sep string, purpose signing.Purpose, version int) (*signing.LocalSigner, error) {
 	path := filepath.Join(dir, fmt.Sprintf("v%d.key", version))
 	info, err := os.Stat(path)
 	if err != nil {

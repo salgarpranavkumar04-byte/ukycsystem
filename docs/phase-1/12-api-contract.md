@@ -145,7 +145,7 @@ The baseline's `POST /api/v1/consents` and `POST /api/v1/consents/{id}/revoke` f
 |---|---|---|---|---|
 | GET | `/api/v1/trust/registry/checkpoints/latest` | Any tenant | Latest signed checkpoint | — |
 | GET | `/api/v1/trust/registry/entries?after_seq=&limit=` | Any tenant | Entries for snapshot sync and consistency checks | — |
-| GET | `/api/v1/trust/institutions/{institution_id}/keys` | Any tenant | Public keys with purpose, alg, environment, lifecycle positions | — |
+| ~~GET~~ | ~~`/api/v1/trust/institutions/{institution_id}/keys`~~ | — | Withdrawn (Sprint 1.4): it matches the §34.3 graph-enumeration pattern. Keys are read one at a time, and listed by the registry log | — |
 | GET | `/api/v1/trust/keys/{key_id}` | Any tenant | One key record | — |
 | GET | `/api/v1/trust/status-lists/{issuer_institution_id}/{list_id}` | Any tenant | Full signed status list (never a per-index query) | — |
 | POST | `/api/v1/trust/registry/nonces` | INST | Single-use nonce for proof of possession | IK |
@@ -178,10 +178,20 @@ The baseline's `POST /api/v1/consents` and `POST /api/v1/consents/{id}/revoke` f
     from the API against the root it pins.
 - **No institution read.** There is deliberately no `GET …/institutions/{id}`: it would match the
   graph-enumeration pattern in §34.3. Participants read institutions from the log.
-- **Open for batch 5.** Group H's `GET /api/v1/trust/institutions/{institution_id}/keys` also matches the
-  §34.3 pattern `GET …/institutions/…`. Batch 5 serves keys as `GET /api/v1/trust/keys/{key_id}` plus the
-  registry log, and removes the per-institution key listing from this table, rather than weakening the
-  lint.
+- **Keys (batch 5).**
+  - Built for institutions: `POST /api/v1/trust/registry/nonces`, `POST /api/v1/trust/key-registrations`,
+    `POST /api/v1/trust/keys/{key_id}/revoke`, with `issuer_admin`, on the caller's own institution.
+  - Built for governance (platform only): `POST /api/v1/admin/trust/keys/{key_id}/activate · /reject ·
+    /compromise`.
+  - Any tenant reads a key with `GET /api/v1/trust/keys/{key_id}`.
+  - Key ids are path-safe (`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`).
+  - A registration carries the key record exactly as signed. `institution_id` is a plain string, so the
+    bytes the admin key co-signed pass through unchanged.
+  - Revoking another institution's key answers 404, exactly as for a key that does not exist, and before
+    any signature is checked. The BOLA suite covers it.
+- **Per-institution key listing withdrawn.** `GET /api/v1/trust/institutions/{institution_id}/keys`
+  matches the §34.3 pattern `GET …/institutions/…`, and the lint stays as strict as it is. Participants
+  learn an institution's keys from the registry log, which they verify anyway.
 
 #### J. Audit (Phase 1A)
 

@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -72,15 +73,21 @@ type Key interface {
 // Agent signs.
 type Agent struct {
 	cfg     Config
-	keys    map[signing.Purpose]Key
+	mu      sync.RWMutex
+	keys    map[string]Key // by key id
 	log     *SigningLog
 	limiter *limiter
 }
 
-// New builds an agent. Every key must be one its mode may hold, one per purpose.
+// New builds an agent. Every key must be one its mode may hold.
+//
+// A trust agent holds one key per purpose: the core finds it by purpose. An
+// institution agent may hold several of a purpose — during a rotation it holds
+// the ACTIVE key, which signs the continuity signature, and its successor,
+// which proves possession of itself (§26.1) — and signs with the one a request
+// names.
 func New(cfg Config, keys []Key, log *SigningLog) (*Agent, error) {
-	allowed, ok := modePurposes[cfg.Mode]
-	switch {
+	switch _, ok := modePurposes[cfg.Mode]; {
 	case !ok:
 		return nil, fmt.Errorf("agent: unknown mode %q", cfg.Mode)
 	case cfg.Mode == ModeInstitution && strings.TrimSpace(cfg.InstitutionID) == "":
@@ -95,20 +102,58 @@ func New(cfg Config, keys []Key, log *SigningLog) (*Agent, error) {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	byPurpose := map[signing.Purpose]Key{}
-	for _, k := range keys {
-		if !allowed[k.Purpose()] {
-			return nil, fmt.Errorf("agent: a %s agent does not hold %s keys", cfg.Mode, k.Purpose())
-		}
-		if _, dup := byPurpose[k.Purpose()]; dup {
-			return nil, fmt.Errorf("agent: two %s keys; an agent signs with one key per purpose", k.Purpose())
-		}
-		byPurpose[k.Purpose()] = k
+	a := &Agent{cfg: cfg, log: log, limiter: newLimiter(cfg.PerMinute, cfg.PerDay)}
+	byID, err := a.keySet(keys)
+	if err != nil {
+		return nil, err
 	}
-	if len(byPurpose) == 0 {
+	if len(byID) == 0 {
 		return nil, errors.New("agent: no keys")
 	}
-	return &Agent{cfg: cfg, keys: byPurpose, log: log, limiter: newLimiter(cfg.PerMinute, cfg.PerDay)}, nil
+	a.keys = byID
+	return a, nil
+}
+
+func (a *Agent) keySet(keys []Key) (map[string]Key, error) {
+	allowed := modePurposes[a.cfg.Mode]
+	byID := map[string]Key{}
+	perPurpose := map[signing.Purpose]int{}
+	for _, k := range keys {
+		if !allowed[k.Purpose()] {
+			return nil, fmt.Errorf("agent: a %s agent does not hold %s keys", a.cfg.Mode, k.Purpose())
+		}
+		if _, dup := byID[k.KeyID()]; dup {
+			return nil, fmt.Errorf("agent: two keys named %q", k.KeyID())
+		}
+		byID[k.KeyID()] = k
+		perPurpose[k.Purpose()]++
+		if a.cfg.Mode == ModeTrust && perPurpose[k.Purpose()] > 1 {
+			return nil, fmt.Errorf("agent: two %s keys; a trust agent signs with one key per purpose", k.Purpose())
+		}
+	}
+	return byID, nil
+}
+
+// Reload replaces the keys the agent holds: a new version the keyring has
+// gained, or one an operator has disabled (§30.2: on a compromise the agent
+// disables the key locally at once, whatever the registry says). An empty set
+// is allowed — the agent then refuses everything — so a reload that finds
+// nothing usable fails closed rather than keeping stale keys.
+func (a *Agent) Reload(keys []Key) error {
+	byID, err := a.keySet(keys)
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	a.keys = byID
+	a.mu.Unlock()
+	ids := make([]string, 0, len(byID))
+	for id := range byID {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	a.cfg.Logger.Info("signing keys reloaded", "mode", string(a.cfg.Mode), "key_ids", ids)
+	return nil
 }
 
 // Authorization names who asked for a signature and why (§20.3).
@@ -229,35 +274,42 @@ func (a *Agent) Sign(req SignRequest) (SignResponse, error) {
 	return SignResponse{Signature: base64.RawURLEncoding.EncodeToString(sig), KeyID: key.KeyID(), AgentCounter: rec.Counter}, nil
 }
 
-// keyFor chooses the key a request may be signed with. Every context has one
-// purpose that signs it, except a proof of possession: that is signed by the
-// key it proves, whatever the key's purpose, and must name exactly that key.
+// keyFor chooses the key a request may be signed with: the one its header
+// names, which the agent must hold. Every context has one purpose that signs
+// it, except two a key signs about itself, whatever its purpose: a proof of
+// possession, which must describe exactly that key, and a continuity
+// signature, which must name it as the predecessor of a key of its purpose.
 func (a *Agent) keyFor(obj signing.Object) (Key, *Refusal) {
-	if obj.Ctx == signing.CtxKeyRegistrationPoP {
-		for _, k := range a.keys {
-			if k.KeyID() != obj.Hdr.KeyID || obj.Hdr.Alg != k.Algorithm() {
-				continue
-			}
-			var p signing.PoPPayload
-			if err := json.Unmarshal(obj.Payload, &p); err != nil {
-				return nil, refuse(ReasonSchemaInvalid, "the proof of possession does not parse")
-			}
-			if p.KeyID != k.KeyID() || p.Purpose != string(k.Purpose()) ||
-				p.PublicKey != base64.RawURLEncoding.EncodeToString(k.PublicKey()) {
-				return nil, refuse(ReasonSchemaInvalid, "the proof of possession does not describe key %s", k.KeyID())
-			}
-			return k, nil
+	a.mu.RLock()
+	key, held := a.keys[obj.Hdr.KeyID]
+	a.mu.RUnlock()
+	if !held || obj.Hdr.Alg != key.Algorithm() {
+		return nil, refuse(ReasonWrongKey, "this agent holds no key %q (%s)", obj.Hdr.KeyID, obj.Hdr.Alg)
+	}
+	switch obj.Ctx {
+	case signing.CtxKeyRegistrationPoP:
+		var p signing.PoPPayload
+		if err := json.Unmarshal(obj.Payload, &p); err != nil {
+			return nil, refuse(ReasonSchemaInvalid, "the proof of possession does not parse")
 		}
-		return nil, refuse(ReasonWrongKey, "this agent holds no key %q to prove", obj.Hdr.KeyID)
+		if p.KeyID != key.KeyID() || p.Purpose != string(key.Purpose()) ||
+			p.PublicKey != base64.RawURLEncoding.EncodeToString(key.PublicKey()) {
+			return nil, refuse(ReasonSchemaInvalid, "the proof of possession does not describe key %s", key.KeyID())
+		}
+		return key, nil
+	case signing.CtxKeyContinuity:
+		var p signing.ContinuityPayload
+		if err := json.Unmarshal(obj.Payload, &p); err != nil {
+			return nil, refuse(ReasonSchemaInvalid, "the continuity signature does not parse")
+		}
+		if p.PredecessorKeyID != key.KeyID() || p.Purpose != string(key.Purpose()) {
+			return nil, refuse(ReasonSchemaInvalid, "key %s vouches only for a successor of its own purpose, as itself", key.KeyID())
+		}
+		return key, nil
 	}
 	purpose, ok := signing.PurposeFor(obj.Ctx)
-	key := a.keys[purpose]
-	if !ok || key == nil || !purpose.Allows(obj.Ctx) {
-		return nil, refuse(ReasonWrongKey, "this agent holds no key that may sign %q", obj.Ctx)
-	}
-	if obj.Hdr.KeyID != key.KeyID() || obj.Hdr.Alg != key.Algorithm() {
-		return nil, refuse(ReasonWrongKey, "the header names key %q (%s); this agent's %s key is %q",
-			obj.Hdr.KeyID, obj.Hdr.Alg, purpose, key.KeyID())
+	if !ok || key.Purpose() != purpose || !purpose.Allows(obj.Ctx) {
+		return nil, refuse(ReasonWrongKey, "key %q is a %s key; %q is signed by a %s key", key.KeyID(), key.Purpose(), obj.Ctx, purpose)
 	}
 	return key, nil
 }
@@ -279,18 +331,21 @@ type PublicKey struct {
 	Public    string `json:"public_key"`
 }
 
-// PublicKeys lists the agent's keys.
+// PublicKeys lists the agent's keys, by purpose and then key id.
 func (a *Agent) PublicKeys() []PublicKey {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
 	out := make([]PublicKey, 0, len(a.keys))
-	for _, p := range []signing.Purpose{
-		signing.PurposeRegistryOps, signing.PurposeTrustLog, signing.PurposePresentationBinding,
-		signing.PurposeInstitutionAdmin, signing.PurposeCredentialSigning, signing.PurposeStatusSigning,
-	} {
-		if k, ok := a.keys[p]; ok {
-			out = append(out, PublicKey{KeyID: k.KeyID(), Purpose: string(p), Algorithm: string(k.Algorithm()),
-				Public: base64.RawURLEncoding.EncodeToString(k.PublicKey())})
-		}
+	for _, k := range a.keys {
+		out = append(out, PublicKey{KeyID: k.KeyID(), Purpose: string(k.Purpose()), Algorithm: string(k.Algorithm()),
+			Public: base64.RawURLEncoding.EncodeToString(k.PublicKey())})
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Purpose != out[j].Purpose {
+			return out[i].Purpose < out[j].Purpose
+		}
+		return out[i].KeyID < out[j].KeyID
+	})
 	return out
 }
 

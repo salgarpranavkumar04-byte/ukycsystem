@@ -35,6 +35,8 @@ type sweeps struct {
 	registry    *trust.Log
 	// registryCadence is the registry checkpoint policy; zero means the default.
 	registryCadence trust.CheckpointPolicy
+	// governance retires keys whose grace window has passed.
+	governance *trust.Governance
 }
 
 const (
@@ -77,6 +79,13 @@ func jobs(unit time.Duration, s sweeps) []Job {
 				return 1, err
 			}
 			return 0, err
+		}})
+	}
+	if s.governance != nil {
+		// RETIRING keys become RETIRED once their grace window has passed
+		// (§30.2); each is a registry entry.
+		all = append(all, Job{Name: "registry-key-retirement", Every: 30 * unit, Run: func(ctx context.Context) (int, error) {
+			return s.governance.RetireDue(ctx, trust.DefaultRetireGrace, 100)
 		}})
 	}
 	return all
