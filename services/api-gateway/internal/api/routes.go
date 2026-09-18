@@ -28,6 +28,11 @@ type RouteSpec struct {
 	// Object routes name a tenant-owned resource in their path, and must
 	// answer 404 for another tenant's (the BOLA suite reads this).
 	Object bool
+	// Platform routes name a record the platform owns — the trust registry —
+	// not a tenant's. Every authenticated tenant may read the registry; only
+	// the platform tenant's governance principals change it. The BOLA suite
+	// does not apply; TestPlatformRoutesRefuseOtherTenants does.
+	Platform bool
 }
 
 // Routes is every route the contract defines, keyed by the pattern the router
@@ -57,6 +62,16 @@ var Routes = map[string]RouteSpec{
 	"POST /api/v1/identity-blocks/{block_id}/reinstate":   {Action: authz.ActionBlockSuspend, Idempotent: true, Object: true},
 	"POST /api/v1/identity-blocks/{block_id}/close":       {Action: authz.ActionBlockClose, Idempotent: true, Object: true},
 	"POST /api/v1/identity-blocks/{block_id}/revoke":      {Action: authz.ActionBlockRevoke, Idempotent: true, Object: true},
+
+	"POST /api/v1/admin/institutions":                               {Action: authz.ActionInstitutionRegister, Idempotent: true, Platform: true},
+	"POST /api/v1/admin/institutions/{institution_id}/verification": {Action: authz.ActionInstitutionRegister, Idempotent: true, Platform: true},
+	"POST /api/v1/admin/institutions/{institution_id}/activate":     {Action: authz.ActionInstitutionApprove, Idempotent: true, Platform: true},
+	"POST /api/v1/admin/institutions/{institution_id}/reject":       {Action: authz.ActionInstitutionReject, Idempotent: true, Platform: true},
+	"POST /api/v1/admin/institutions/{institution_id}/suspend":      {Action: authz.ActionInstitutionSuspend, Idempotent: true, Platform: true},
+	"POST /api/v1/admin/institutions/{institution_id}/reinstate":    {Action: authz.ActionInstitutionReinstate, Idempotent: true, Platform: true},
+	"POST /api/v1/admin/institutions/{institution_id}/revoke":       {Action: authz.ActionInstitutionRevoke, Idempotent: true, Platform: true},
+	"GET /api/v1/trust/registry/entries":                            {Action: authz.ActionInstitutionRead, Platform: true},
+	"GET /api/v1/trust/registry/checkpoints/latest":                 {Action: authz.ActionInstitutionRead, Platform: true},
 
 	"GET /api/v1/audit/checkpoints/latest":                        {Action: authz.ActionCheckpointRead},
 	"POST /api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge": {Action: authz.ActionCheckpointAck, Idempotent: true, Object: true},

@@ -14,6 +14,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
+	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/idempotency"
 	"ukyc/services/api-gateway/internal/kernel/checkpoint"
@@ -31,6 +32,9 @@ type sweeps struct {
 	checkpoints *checkpoint.Issuer
 	idempotency *idempotency.Store
 	leases      *verification.LeaseSweeper
+	registry    *trust.Log
+	// registryCadence is the registry checkpoint policy; zero means the default.
+	registryCadence trust.CheckpointPolicy
 }
 
 const (
@@ -46,7 +50,7 @@ func jobs(unit time.Duration, s sweeps) []Job {
 	if unit <= 0 {
 		unit = 5 * time.Second
 	}
-	return []Job{
+	all := []Job{
 		{Name: "session-driver", Every: unit, Run: s.driveSessions},
 		{Name: "check-leases", Every: unit, Run: s.leases.Sweep},
 		{Name: "session-expiry", Every: 2 * unit, Run: s.expireSessions},
@@ -62,6 +66,20 @@ func jobs(unit time.Duration, s sweeps) []Job {
 			return int(n), err
 		}},
 	}
+	if s.registry != nil {
+		all = append(all, Job{Name: "registry-checkpoints", Every: 2 * unit, Run: func(ctx context.Context) (int, error) {
+			cadence := s.registryCadence
+			if cadence.Every <= 0 || cadence.Interval <= 0 {
+				cadence = trust.DefaultCheckpointPolicy
+			}
+			_, did, err := s.registry.IssueCheckpointIfDue(ctx, cadence)
+			if did {
+				return 1, err
+			}
+			return 0, err
+		}})
+	}
+	return all
 }
 
 type item struct{ tenant, id uuid.UUID }

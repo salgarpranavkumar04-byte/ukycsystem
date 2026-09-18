@@ -324,6 +324,123 @@ paths:
               schema: { $ref: '#/components/schemas/AuditRecordPage' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/admin/institutions:
+    post:
+      summary: Register an institution with its institution_admin key (governance, platform tenant)
+      operationId: RegisterInstitution
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterInstitutionRequest' }
+      responses:
+        '201':
+          description: Registered; the nonce is returned once, for the admin key's proof of possession
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InstitutionRegistration' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/admin/institutions/{institution_id}/verification:
+    post:
+      summary: Submit the admin key's proof of possession over its registry nonce (governance)
+      operationId: SubmitInstitutionAdminProof
+      parameters: [{ $ref: '#/components/parameters/InstitutionId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminKeyProofRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/Institution' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/admin/institutions/{institution_id}/activate:
+    post:
+      summary: Activate an institution and grant its capabilities (governance)
+      operationId: ApproveInstitution
+      parameters: [{ $ref: '#/components/parameters/InstitutionId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApproveInstitutionRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/Institution' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/admin/institutions/{institution_id}/reject:
+    post:
+      summary: Refuse a registration (governance)
+      operationId: RejectInstitution
+      parameters: [{ $ref: '#/components/parameters/InstitutionId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { $ref: '#/components/requestBodies/Lifecycle' }
+      responses:
+        '200': { $ref: '#/components/responses/Institution' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/admin/institutions/{institution_id}/suspend:
+    post:
+      summary: Suspend an institution (governance)
+      operationId: SuspendInstitution
+      parameters: [{ $ref: '#/components/parameters/InstitutionId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { $ref: '#/components/requestBodies/Lifecycle' }
+      responses:
+        '200': { $ref: '#/components/responses/Institution' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/admin/institutions/{institution_id}/reinstate:
+    post:
+      summary: Lift an institution's suspension (governance)
+      operationId: ReinstateInstitution
+      parameters: [{ $ref: '#/components/parameters/InstitutionId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { $ref: '#/components/requestBodies/Lifecycle' }
+      responses:
+        '200': { $ref: '#/components/responses/Institution' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/admin/institutions/{institution_id}/revoke:
+    post:
+      summary: Remove an institution from trust permanently (governance)
+      operationId: RevokeInstitution
+      parameters: [{ $ref: '#/components/parameters/InstitutionId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { $ref: '#/components/requestBodies/Lifecycle' }
+      responses:
+        '200': { $ref: '#/components/responses/Institution' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/trust/registry/entries:
+    get:
+      summary: The trust registry's entries, in order, for independent verification (any authenticated tenant)
+      operationId: ListRegistryEntries
+      parameters:
+        - name: after_seq
+          in: query
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 100 }
+      responses:
+        '200':
+          description: Entries
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegistryEntryPage' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/trust/registry/checkpoints/latest:
+    get:
+      summary: The trust registry's latest signed checkpoint (any authenticated tenant)
+      operationId: GetLatestRegistryCheckpoint
+      responses:
+        '200':
+          description: The checkpoint
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegistryCheckpointView' }
+        default: { $ref: '#/components/responses/Error' }
+
 components:
   parameters:
     IdempotencyKey:
@@ -346,6 +463,11 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    InstitutionId:
+      name: institution_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
 
   requestBodies:
     Lifecycle:
@@ -365,8 +487,104 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/IdentityBlockView' }
+    Institution:
+      description: The institution as the registry records it
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/InstitutionView' }
 
   schemas:
+    RegisterInstitutionRequest:
+      type: object
+      additionalProperties: false
+      required: [legal_entity_ref, display_name, environment, admin_key_id, admin_public_key]
+      properties:
+        legal_entity_ref: { type: string, minLength: 1, maxLength: 128 }
+        display_name: { description: The legal entity's name; never a person's, type: string, minLength: 1, maxLength: 256 }
+        environment: { type: string, enum: [dev, test, prod] }
+        admin_key_id: { type: string, minLength: 1, maxLength: 128 }
+        admin_public_key: { description: base64url Ed25519 public key, type: string }
+        can_issue: { description: Requested; granted only at approval, type: boolean, default: false }
+        can_rely: { description: Requested; granted only at approval, type: boolean, default: false }
+
+    InstitutionRegistration:
+      type: object
+      required: [institution_id, tenant_id, state, registered_log_seq, nonce, nonce_expires_at]
+      properties:
+        institution_id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        state: { type: string }
+        registered_log_seq: { type: integer, format: int64 }
+        nonce: { description: The registry nonce the admin key signs; returned once, type: string }
+        nonce_expires_at: { type: string, format: date-time }
+
+    AdminKeyProofRequest:
+      type: object
+      additionalProperties: false
+      required: [nonce, signature]
+      properties:
+        nonce: { type: string }
+        signature: { description: base64url Ed25519 signature over the proof-of-possession signing object, type: string }
+
+    ApproveInstitutionRequest:
+      type: object
+      additionalProperties: false
+      required: [can_issue, can_rely]
+      properties:
+        can_issue: { type: boolean }
+        can_rely: { type: boolean }
+
+    InstitutionView:
+      type: object
+      required: [institution_id, state, environment, display_name, can_issue, can_rely, admin_key_id, admin_public_key, registered_log_seq, last_log_seq]
+      properties:
+        institution_id: { type: string, format: uuid }
+        state: { type: string }
+        environment: { type: string }
+        display_name: { type: string }
+        can_issue: { type: boolean }
+        can_rely: { type: boolean }
+        admin_key_id: { type: string }
+        admin_public_key: { description: base64url, type: string }
+        registered_log_seq: { type: integer, format: int64 }
+        last_log_seq: { type: integer, format: int64 }
+
+    RegistryEntryView:
+      type: object
+      required: [log_seq, entry_type, body, body_digest, prev_entry_hash, entry_hash, signed_bytes, signature, signer_key_id]
+      properties:
+        log_seq: { type: integer, format: int64 }
+        entry_type: { type: string }
+        body: { type: object, additionalProperties: true }
+        body_digest: { description: base64url, type: string }
+        prev_entry_hash: { description: base64url, type: string }
+        entry_hash: { description: base64url, type: string }
+        signed_bytes: { description: base64url of the exact signed object, type: string }
+        signature: { description: base64url, type: string }
+        signer_key_id: { type: string }
+
+    RegistryEntryPage:
+      type: object
+      required: [registry_id, entries]
+      properties:
+        registry_id: { type: string }
+        entries:
+          type: array
+          items: { $ref: '#/components/schemas/RegistryEntryView' }
+
+    RegistryCheckpointView:
+      type: object
+      required: [registry_id, checkpoint_seq, tree_size, head_hash, issued_at, signed_bytes, signature, signer_key_id]
+      properties:
+        registry_id: { type: string }
+        checkpoint_seq: { type: integer, format: int64 }
+        tree_size: { type: integer, format: int64 }
+        head_hash: { description: base64url, type: string }
+        issued_at: { type: string, format: date-time }
+        signed_bytes: { description: base64url of the exact signed object, type: string }
+        signature: { description: base64url, type: string }
+        signer_key_id: { type: string }
+
 
     # ------------------------------------------------------------ Phase 1A API
     CreateVerificationSessionRequest:

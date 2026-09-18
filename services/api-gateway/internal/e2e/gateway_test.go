@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -24,11 +25,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"ukyc/services/api-gateway/internal/agent"
+	"ukyc/services/api-gateway/internal/agentclient"
 	"ukyc/services/api-gateway/internal/auth"
 	"ukyc/services/api-gateway/internal/config"
+	"ukyc/services/api-gateway/internal/crypto/digest"
 	"ukyc/services/api-gateway/internal/crypto/keyprovider"
 	"ukyc/services/api-gateway/internal/crypto/signing"
 	"ukyc/services/api-gateway/internal/devwiring"
+	"ukyc/services/api-gateway/internal/domain/trust"
+	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/checkpoint"
 	"ukyc/services/api-gateway/internal/providers/standin"
 	"ukyc/services/api-gateway/internal/server"
@@ -72,12 +77,13 @@ type gateway struct {
 
 func newGateway(t *testing.T) *gateway {
 	t.Helper()
-	return newGatewayWith(t, nil)
+	return newGatewayWith(t, nil, nil)
 }
 
 // newGatewayWith builds a gateway; with a trust agent, the gateway's keyring
 // holds no platform key and every registry_ops signature goes through the agent.
-func newGatewayWith(t *testing.T, trustAgent *service.TrustAgent) *gateway {
+// configure, when given, adjusts the settings before the service is built.
+func newGatewayWith(t *testing.T, trustAgent *service.TrustAgent, configure func(*service.Settings)) *gateway {
 	t.Helper()
 	ctx := context.Background()
 	pool := connect(t, "APP_DSN")
@@ -128,6 +134,9 @@ func newGatewayWith(t *testing.T, trustAgent *service.TrustAgent) *gateway {
 	}
 	if trustAgent != nil {
 		settings.TrustAgent = *trustAgent
+	}
+	if configure != nil {
+		configure(&settings)
 	}
 	must(t, devwiring.Extend(ctx, pool, &settings))
 	svc, err := service.Build(ctx, pool, settings)
@@ -406,7 +415,7 @@ func TestTheGatewaySignsCheckpointsThroughTheTrustAgent(t *testing.T) {
 	t.Cleanup(agentSrv.Close)
 
 	g := newGatewayWith(t, &service.TrustAgent{URL: agentSrv.URL, CAFile: filepath.Join(pki, "ca.pem"),
-		CertFile: filepath.Join(pki, "core.pem"), KeyFile: filepath.Join(pki, "core.key")})
+		CertFile: filepath.Join(pki, "core.pem"), KeyFile: filepath.Join(pki, "core.key")}, nil)
 	onboarding := g.key(t, auth.RoleOnboarding)
 	auditor := g.key(t, auth.RoleAuditReader)
 	if got := g.onboard(t, onboarding, "fx-pass-001"); got.str("state") != "VERIFIED" {
@@ -431,4 +440,171 @@ func TestTheGatewaySignsCheckpointsThroughTheTrustAgent(t *testing.T) {
 	if !found {
 		t.Fatalf("the agent's signing log has no audit checkpoint signature: %+v", records)
 	}
+}
+
+// trustAgent starts a trust-mode agent over mTLS for a registry, and returns
+// how the gateway reaches it and the key it holds.
+func trustAgent(t *testing.T, registryID string) (*service.TrustAgent, *signing.LocalSigner) {
+	t.Helper()
+	pki := t.TempDir()
+	must(t, agent.DevPKI(pki, []string{"trust"}, time.Hour))
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	held, err := signing.NewLocalSigner("platform/registry_ops/v1", signing.PurposeRegistryOps, priv)
+	must(t, err)
+	signLog, err := agent.OpenSigningLog(filepath.Join(t.TempDir(), "signing-log.jsonl"))
+	must(t, err)
+	a, err := agent.New(agent.Config{Mode: agent.ModeTrust, RegistryID: registryID, PerMinute: 1000, PerDay: 10000},
+		[]agent.Key{held}, signLog)
+	must(t, err)
+	tlsConfig, err := agent.ServerTLS(filepath.Join(pki, "agent-trust.pem"), filepath.Join(pki, "agent-trust.key"), filepath.Join(pki, "ca.pem"))
+	must(t, err)
+	srv := httptest.NewUnstartedServer(a.Handler())
+	srv.TLS = tlsConfig
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return &service.TrustAgent{URL: srv.URL, CAFile: filepath.Join(pki, "ca.pem"),
+		CertFile: filepath.Join(pki, "core.pem"), KeyFile: filepath.Join(pki, "core.key")}, held
+}
+
+// The assembled gateway serves the trust registry: its registry_ops key is in
+// the trust agent, the registry is bootstrapped by the root the way trustctl
+// does it, governance registers an institution over HTTP, and the gateway
+// checkpoints the registry on its own. Any tenant then verifies it all from
+// the API against the pinned root (Sprint 1.4 batch 4).
+func TestTheGatewayServesTheTrustRegistry(t *testing.T) {
+	ctx := context.Background()
+	registryID := "test-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	ta, held := trustAgent(t, registryID)
+	_, rootKey, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	root, err := signing.NewLocalSigner("platform/trust_root/v1", signing.PurposeTrustRoot, rootKey)
+	must(t, err)
+	roots := []trust.Root{{KeyID: root.KeyID(), Public: root.PublicKey()}}
+
+	g := newGatewayWith(t, ta, func(s *service.Settings) {
+		s.RegistryID, s.Roots = registryID, roots
+		s.RegistryCheckpoint = trust.CheckpointPolicy{Every: 2, Interval: time.Second}
+	})
+	// Bootstrap, as trustctl root certify + registry certify do: the root
+	// certifies the agent's key, and the registry appends that first.
+	cert, err := trust.SignCertification(root, trust.Certification{
+		RegistryID: registryID, CertifiedKeyID: held.KeyID(), Purpose: "registry_ops", Alg: "Ed25519",
+		PublicKey: base64.RawURLEncoding.EncodeToString(held.PublicKey()), NotBeforeSeq: 1,
+		NotAfter: time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+	})
+	must(t, err)
+	governor := g.platformKey(t, auth.RoleGovernance)
+	// Before the bootstrap, the registry refuses to sign: its key is uncertified.
+	if res := g.do(t, governor, http.MethodPost, "/api/v1/admin/institutions", registration()); res.status != http.StatusServiceUnavailable {
+		t.Fatalf("a registration before the root certified the registry key: %d %s", res.status, res.raw)
+	}
+	bootstrap(t, g, ta, roots, registryID, cert)
+
+	reg := g.expect(t, governor, http.MethodPost, "/api/v1/admin/institutions", registration(), http.StatusCreated)
+	if reg.str("state") != "REGISTERED" {
+		t.Fatalf("registration %s", reg.raw)
+	}
+	reader := g.key(t, auth.RoleOnboarding)
+	cp := g.until(t, reader, "/api/v1/trust/registry/checkpoints/latest", "a registry checkpoint",
+		func(c call) bool { return c.str("signature") != "" && c.body["tree_size"] == float64(2) })
+	if cp.str("signer_key_id") != held.KeyID() {
+		t.Fatalf("checkpoint %s", cp.raw)
+	}
+	var entries []trust.Entry
+	page := g.expect(t, reader, http.MethodGet, "/api/v1/trust/registry/entries", nil, http.StatusOK)
+	var decoded struct {
+		Entries []struct {
+			LogSeq      int64           `json:"log_seq"`
+			EntryType   string          `json:"entry_type"`
+			Body        json.RawMessage `json:"body"`
+			BodyDigest  string          `json:"body_digest"`
+			PrevHash    string          `json:"prev_entry_hash"`
+			EntryHash   string          `json:"entry_hash"`
+			SignedBytes string          `json:"signed_bytes"`
+			Signature   string          `json:"signature"`
+			SignerKeyID string          `json:"signer_key_id"`
+		} `json:"entries"`
+	}
+	must(t, json.Unmarshal(page.raw, &decoded))
+	d := func(s string) []byte { b, _ := base64.RawURLEncoding.DecodeString(s); return b }
+	for _, e := range decoded.Entries {
+		entries = append(entries, trust.Entry{RegistryID: registryID, LogSeq: e.LogSeq, Type: trust.EntryType(e.EntryType), Body: e.Body,
+			BodyDigest: d(e.BodyDigest), PrevHash: d(e.PrevHash), EntryHash: d(e.EntryHash), SignedBytes: d(e.SignedBytes),
+			Signature: d(e.Signature), SignerKeyID: e.SignerKeyID})
+	}
+	keys, err := trust.KeysFromLog(registryID, entries, roots)
+	must(t, err)
+	must(t, trust.VerifyEntries(registryID, trust.Genesis(), entries, keys))
+	_ = ctx
+}
+
+// A gateway will not serve a registry with a key it holds itself.
+func TestARegistryRequiresTheTrustAgent(t *testing.T) {
+	ctx := context.Background()
+	pool := connect(t, "APP_DSN")
+	secrets := t.TempDir()
+	keys, err := keyprovider.NewLocalKeyring(secrets, "dev", noUnwrap{})
+	must(t, err)
+	_, err = keys.GenerateDigestKeys()
+	must(t, err)
+	_, err = keys.GeneratePlatformSigningKey(signing.PurposeRegistryOps)
+	must(t, err)
+	_, err = service.Build(ctx, pool, service.Settings{
+		Env: "dev", SecretsPath: secrets, BlobPath: t.TempDir(), PolicyPath: t.TempDir(), Name: "no-agent",
+		RegistryID: "test-no-agent", Roots: []trust.Root{{KeyID: "r", Public: make([]byte, 32)}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "TRUST_AGENT_URL") {
+		t.Fatalf("a gateway served a registry with its own key: %v", err)
+	}
+}
+
+func registration() map[string]any {
+	return map[string]any{
+		"legal_entity_ref": "LEI-GW-" + uuid.NewString()[:8], "display_name": "Gateway Registered Bank", "environment": "dev",
+		"admin_key_id": "gw-bank/institution_admin/v1", "admin_public_key": base64.RawURLEncoding.EncodeToString(make([]byte, 32)),
+	}
+}
+
+// bootstrap appends the root certification through the agent.
+func bootstrap(t *testing.T, g *gateway, ta *service.TrustAgent, roots []trust.Root, registryID string, cert trust.CertificationBody) {
+	t.Helper()
+	ctx := context.Background()
+	tlsConfig, err := agent.ClientTLS(ta.CAFile, ta.CertFile, ta.KeyFile, agent.ServerName("trust"))
+	must(t, err)
+	client, err := agentclient.New(ta.URL, tlsConfig, "svc_trustctl")
+	must(t, err)
+	signer, err := client.Signer(ctx, signing.PurposeRegistryOps)
+	must(t, err)
+	k := func(p string) []byte { return []byte("bootstrap-" + p + "-key-0123456789abcdefghijklmnop") }
+	digests, err := digest.NewKeyring(1, map[string][]byte{
+		digest.PurposeEvent: k("event"), digest.PurposeAudit: k("audit"), digest.PurposeIndex: k("index"), digest.PurposeScoring: k("scoring"),
+	})
+	must(t, err)
+	app, err := applier.New(g.pool, digests)
+	must(t, err)
+	platform, err := trust.PlatformTenant(ctx, g.pool)
+	must(t, err)
+	l, err := trust.NewLog(app, g.pool, signer, roots, registryID, platform, "svc_trustctl")
+	must(t, err)
+	_, err = l.Append(ctx, trust.EntryRootCertification, cert)
+	must(t, err)
+}
+
+// platformKey mints a key in the platform tenant.
+func (g *gateway) platformKey(t *testing.T, roles ...auth.Role) string {
+	t.Helper()
+	platform, err := trust.PlatformTenant(context.Background(), g.pool)
+	must(t, err)
+	key, err := auth.GenerateKey("dev")
+	must(t, err)
+	names := make([]string, len(roles))
+	for i, r := range roles {
+		names[i] = string(r)
+	}
+	_, err = g.pool.Exec(context.Background(), `
+		INSERT INTO api_principals (principal_id, tenant_id, label, key_prefix, key_hash, roles, status)
+		VALUES ($1,$2,'platform test key',$3,$4,$5,'ACTIVE')`, uuid.Must(uuid.NewV7()), platform, key.Prefix, key.Hash, names)
+	must(t, err)
+	return key.Plaintext
 }

@@ -498,6 +498,27 @@ func (e RecordConsentRequestConsentType) Valid() bool {
 	}
 }
 
+// Defines values for RegisterInstitutionRequestEnvironment.
+const (
+	Dev  RegisterInstitutionRequestEnvironment = "dev"
+	Prod RegisterInstitutionRequestEnvironment = "prod"
+	Test RegisterInstitutionRequestEnvironment = "test"
+)
+
+// Valid indicates whether the value is a known member of the RegisterInstitutionRequestEnvironment enum.
+func (e RegisterInstitutionRequestEnvironment) Valid() bool {
+	switch e {
+	case Dev:
+		return true
+	case Prod:
+		return true
+	case Test:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ScoreResultDecisionCandidate.
 const (
 	ScoreResultDecisionCandidateLessThannil  ScoreResultDecisionCandidate = "<nil>"
@@ -757,6 +778,20 @@ func (e VerificationSessionViewSubtype) Valid() bool {
 type AcknowledgeCheckpointRequest struct {
 	// HeadHash base64url head hash as downloaded
 	HeadHash string `json:"head_hash"`
+}
+
+// AdminKeyProofRequest defines model for AdminKeyProofRequest.
+type AdminKeyProofRequest struct {
+	Nonce string `json:"nonce"`
+
+	// Signature base64url Ed25519 signature over the proof-of-possession signing object
+	Signature string `json:"signature"`
+}
+
+// ApproveInstitutionRequest defines model for ApproveInstitutionRequest.
+type ApproveInstitutionRequest struct {
+	CanIssue bool `json:"can_issue"`
+	CanRely  bool `json:"can_rely"`
 }
 
 // AuditCheckpointView defines model for AuditCheckpointView.
@@ -1077,6 +1112,34 @@ type IdentityBlockView struct {
 	SubjectReference string             `json:"subject_reference"`
 }
 
+// InstitutionRegistration defines model for InstitutionRegistration.
+type InstitutionRegistration struct {
+	InstitutionId openapi_types.UUID `json:"institution_id"`
+
+	// Nonce The registry nonce the admin key signs; returned once
+	Nonce            string             `json:"nonce"`
+	NonceExpiresAt   time.Time          `json:"nonce_expires_at"`
+	RegisteredLogSeq int64              `json:"registered_log_seq"`
+	State            string             `json:"state"`
+	TenantId         openapi_types.UUID `json:"tenant_id"`
+}
+
+// InstitutionView defines model for InstitutionView.
+type InstitutionView struct {
+	AdminKeyId string `json:"admin_key_id"`
+
+	// AdminPublicKey base64url
+	AdminPublicKey   string             `json:"admin_public_key"`
+	CanIssue         bool               `json:"can_issue"`
+	CanRely          bool               `json:"can_rely"`
+	DisplayName      string             `json:"display_name"`
+	Environment      string             `json:"environment"`
+	InstitutionId    openapi_types.UUID `json:"institution_id"`
+	LastLogSeq       int64              `json:"last_log_seq"`
+	RegisteredLogSeq int64              `json:"registered_log_seq"`
+	State            string             `json:"state"`
+}
+
 // LifecycleRequest defines model for LifecycleRequest.
 type LifecycleRequest struct {
 	ReasonCode string `json:"reason_code"`
@@ -1149,6 +1212,75 @@ type RecordConsentRequest struct {
 
 // RecordConsentRequestConsentType defines model for RecordConsentRequest.ConsentType.
 type RecordConsentRequestConsentType string
+
+// RegisterInstitutionRequest defines model for RegisterInstitutionRequest.
+type RegisterInstitutionRequest struct {
+	AdminKeyId string `json:"admin_key_id"`
+
+	// AdminPublicKey base64url Ed25519 public key
+	AdminPublicKey string `json:"admin_public_key"`
+
+	// CanIssue Requested; granted only at approval
+	CanIssue *bool `json:"can_issue,omitempty"`
+
+	// CanRely Requested; granted only at approval
+	CanRely *bool `json:"can_rely,omitempty"`
+
+	// DisplayName The legal entity's name; never a person's
+	DisplayName    string                                `json:"display_name"`
+	Environment    RegisterInstitutionRequestEnvironment `json:"environment"`
+	LegalEntityRef string                                `json:"legal_entity_ref"`
+}
+
+// RegisterInstitutionRequestEnvironment defines model for RegisterInstitutionRequest.Environment.
+type RegisterInstitutionRequestEnvironment string
+
+// RegistryCheckpointView defines model for RegistryCheckpointView.
+type RegistryCheckpointView struct {
+	CheckpointSeq int64 `json:"checkpoint_seq"`
+
+	// HeadHash base64url
+	HeadHash   string    `json:"head_hash"`
+	IssuedAt   time.Time `json:"issued_at"`
+	RegistryId string    `json:"registry_id"`
+
+	// Signature base64url
+	Signature string `json:"signature"`
+
+	// SignedBytes base64url of the exact signed object
+	SignedBytes string `json:"signed_bytes"`
+	SignerKeyId string `json:"signer_key_id"`
+	TreeSize    int64  `json:"tree_size"`
+}
+
+// RegistryEntryPage defines model for RegistryEntryPage.
+type RegistryEntryPage struct {
+	Entries    []RegistryEntryView `json:"entries"`
+	RegistryId string              `json:"registry_id"`
+}
+
+// RegistryEntryView defines model for RegistryEntryView.
+type RegistryEntryView struct {
+	Body map[string]interface{} `json:"body"`
+
+	// BodyDigest base64url
+	BodyDigest string `json:"body_digest"`
+
+	// EntryHash base64url
+	EntryHash string `json:"entry_hash"`
+	EntryType string `json:"entry_type"`
+	LogSeq    int64  `json:"log_seq"`
+
+	// PrevEntryHash base64url
+	PrevEntryHash string `json:"prev_entry_hash"`
+
+	// Signature base64url
+	Signature string `json:"signature"`
+
+	// SignedBytes base64url of the exact signed object
+	SignedBytes string `json:"signed_bytes"`
+	SignerKeyId string `json:"signer_key_id"`
+}
 
 // ScoreResult Versioned, immutable scoring output. In Phase 1 the engine is
 // score-stub-v0: deterministic and bounded, but not a risk measure
@@ -1272,6 +1404,9 @@ type BlockId = openapi_types.UUID
 // IdempotencyKey defines model for IdempotencyKey.
 type IdempotencyKey = string
 
+// InstitutionId defines model for InstitutionId.
+type InstitutionId = openapi_types.UUID
+
 // OvdId defines model for OvdId.
 type OvdId = openapi_types.UUID
 
@@ -1286,8 +1421,46 @@ type Error = ErrorResponse
 // IdentityBlock defines model for IdentityBlock.
 type IdentityBlock = IdentityBlockView
 
+// Institution defines model for Institution.
+type Institution = InstitutionView
+
 // Lifecycle defines model for Lifecycle.
 type Lifecycle = LifecycleRequest
+
+// RegisterInstitutionParams defines parameters for RegisterInstitution.
+type RegisterInstitutionParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// ApproveInstitutionParams defines parameters for ApproveInstitution.
+type ApproveInstitutionParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// ReinstateInstitutionParams defines parameters for ReinstateInstitution.
+type ReinstateInstitutionParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// RejectInstitutionParams defines parameters for RejectInstitution.
+type RejectInstitutionParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// RevokeInstitutionParams defines parameters for RevokeInstitution.
+type RevokeInstitutionParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// SuspendInstitutionParams defines parameters for SuspendInstitution.
+type SuspendInstitutionParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// SubmitInstitutionAdminProofParams defines parameters for SubmitInstitutionAdminProof.
+type SubmitInstitutionAdminProofParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
 
 // AcknowledgeAuditCheckpointParams defines parameters for AcknowledgeAuditCheckpoint.
 type AcknowledgeAuditCheckpointParams struct {
@@ -1330,6 +1503,12 @@ type ReadOvdClaimsParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// ListRegistryEntriesParams defines parameters for ListRegistryEntries.
+type ListRegistryEntriesParams struct {
+	AfterSeq *int64 `form:"after_seq,omitempty" json:"after_seq,omitempty"`
+	Limit    *int   `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // CreateVerificationSessionParams defines parameters for CreateVerificationSession.
 type CreateVerificationSessionParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
@@ -1359,6 +1538,27 @@ type ResolveManualReviewParams struct {
 type PullSourceDocumentParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
+
+// RegisterInstitutionJSONRequestBody defines body for RegisterInstitution for application/json ContentType.
+type RegisterInstitutionJSONRequestBody = RegisterInstitutionRequest
+
+// ApproveInstitutionJSONRequestBody defines body for ApproveInstitution for application/json ContentType.
+type ApproveInstitutionJSONRequestBody = ApproveInstitutionRequest
+
+// ReinstateInstitutionJSONRequestBody defines body for ReinstateInstitution for application/json ContentType.
+type ReinstateInstitutionJSONRequestBody = LifecycleRequest
+
+// RejectInstitutionJSONRequestBody defines body for RejectInstitution for application/json ContentType.
+type RejectInstitutionJSONRequestBody = LifecycleRequest
+
+// RevokeInstitutionJSONRequestBody defines body for RevokeInstitution for application/json ContentType.
+type RevokeInstitutionJSONRequestBody = LifecycleRequest
+
+// SuspendInstitutionJSONRequestBody defines body for SuspendInstitution for application/json ContentType.
+type SuspendInstitutionJSONRequestBody = LifecycleRequest
+
+// SubmitInstitutionAdminProofJSONRequestBody defines body for SubmitInstitutionAdminProof for application/json ContentType.
+type SubmitInstitutionAdminProofJSONRequestBody = AdminKeyProofRequest
 
 // AcknowledgeAuditCheckpointJSONRequestBody defines body for AcknowledgeAuditCheckpoint for application/json ContentType.
 type AcknowledgeAuditCheckpointJSONRequestBody = AcknowledgeCheckpointRequest
@@ -1398,6 +1598,27 @@ type PullSourceDocumentJSONRequestBody = PullSourceDocumentRequest
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// RegisterInstitution Register an institution with its institution_admin key (governance, platform tenant)
+	// (POST /api/v1/admin/institutions)
+	RegisterInstitution(w http.ResponseWriter, r *http.Request, params RegisterInstitutionParams)
+	// ApproveInstitution Activate an institution and grant its capabilities (governance)
+	// (POST /api/v1/admin/institutions/{institution_id}/activate)
+	ApproveInstitution(w http.ResponseWriter, r *http.Request, institutionId InstitutionId, params ApproveInstitutionParams)
+	// ReinstateInstitution Lift an institution's suspension (governance)
+	// (POST /api/v1/admin/institutions/{institution_id}/reinstate)
+	ReinstateInstitution(w http.ResponseWriter, r *http.Request, institutionId InstitutionId, params ReinstateInstitutionParams)
+	// RejectInstitution Refuse a registration (governance)
+	// (POST /api/v1/admin/institutions/{institution_id}/reject)
+	RejectInstitution(w http.ResponseWriter, r *http.Request, institutionId InstitutionId, params RejectInstitutionParams)
+	// RevokeInstitution Remove an institution from trust permanently (governance)
+	// (POST /api/v1/admin/institutions/{institution_id}/revoke)
+	RevokeInstitution(w http.ResponseWriter, r *http.Request, institutionId InstitutionId, params RevokeInstitutionParams)
+	// SuspendInstitution Suspend an institution (governance)
+	// (POST /api/v1/admin/institutions/{institution_id}/suspend)
+	SuspendInstitution(w http.ResponseWriter, r *http.Request, institutionId InstitutionId, params SuspendInstitutionParams)
+	// SubmitInstitutionAdminProof Submit the admin key's proof of possession over its registry nonce (governance)
+	// (POST /api/v1/admin/institutions/{institution_id}/verification)
+	SubmitInstitutionAdminProof(w http.ResponseWriter, r *http.Request, institutionId InstitutionId, params SubmitInstitutionAdminProofParams)
 	// GetLatestAuditCheckpoint The tenant's latest signed audit checkpoint
 	// (GET /api/v1/audit/checkpoints/latest)
 	GetLatestAuditCheckpoint(w http.ResponseWriter, r *http.Request)
@@ -1431,6 +1652,12 @@ type ServerInterface interface {
 	// ReadOvdClaims Decrypted document claims for a reviewer, under CDD_REVIEW; audited
 	// (POST /api/v1/ovds/{ovd_id}/claims:read)
 	ReadOvdClaims(w http.ResponseWriter, r *http.Request, ovdId OvdId, params ReadOvdClaimsParams)
+	// GetLatestRegistryCheckpoint The trust registry's latest signed checkpoint (any authenticated tenant)
+	// (GET /api/v1/trust/registry/checkpoints/latest)
+	GetLatestRegistryCheckpoint(w http.ResponseWriter, r *http.Request)
+	// ListRegistryEntries The trust registry's entries, in order, for independent verification (any authenticated tenant)
+	// (GET /api/v1/trust/registry/entries)
+	ListRegistryEntries(w http.ResponseWriter, r *http.Request, params ListRegistryEntriesParams)
 	// CreateVerificationSession Open an onboarding session (INITIAL, or CDD_REFRESH of an owned block)
 	// (POST /api/v1/verification-sessions)
 	CreateVerificationSession(w http.ResponseWriter, r *http.Request, params CreateVerificationSessionParams)
@@ -1468,6 +1695,375 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// RegisterInstitution operation middleware
+func (siw *ServerInterfaceWrapper) RegisterInstitution(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RegisterInstitutionParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RegisterInstitution(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApproveInstitution operation middleware
+func (siw *ServerInterfaceWrapper) ApproveInstitution(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "institution_id" -------------
+	var institutionId InstitutionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "institution_id", r.PathValue("institution_id"), &institutionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "institution_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ApproveInstitutionParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApproveInstitution(w, r, institutionId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReinstateInstitution operation middleware
+func (siw *ServerInterfaceWrapper) ReinstateInstitution(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "institution_id" -------------
+	var institutionId InstitutionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "institution_id", r.PathValue("institution_id"), &institutionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "institution_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReinstateInstitutionParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReinstateInstitution(w, r, institutionId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RejectInstitution operation middleware
+func (siw *ServerInterfaceWrapper) RejectInstitution(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "institution_id" -------------
+	var institutionId InstitutionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "institution_id", r.PathValue("institution_id"), &institutionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "institution_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RejectInstitutionParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RejectInstitution(w, r, institutionId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokeInstitution operation middleware
+func (siw *ServerInterfaceWrapper) RevokeInstitution(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "institution_id" -------------
+	var institutionId InstitutionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "institution_id", r.PathValue("institution_id"), &institutionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "institution_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RevokeInstitutionParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokeInstitution(w, r, institutionId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SuspendInstitution operation middleware
+func (siw *ServerInterfaceWrapper) SuspendInstitution(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "institution_id" -------------
+	var institutionId InstitutionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "institution_id", r.PathValue("institution_id"), &institutionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "institution_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SuspendInstitutionParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SuspendInstitution(w, r, institutionId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SubmitInstitutionAdminProof operation middleware
+func (siw *ServerInterfaceWrapper) SubmitInstitutionAdminProof(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "institution_id" -------------
+	var institutionId InstitutionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "institution_id", r.PathValue("institution_id"), &institutionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "institution_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SubmitInstitutionAdminProofParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SubmitInstitutionAdminProof(w, r, institutionId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // GetLatestAuditCheckpoint operation middleware
 func (siw *ServerInterfaceWrapper) GetLatestAuditCheckpoint(w http.ResponseWriter, r *http.Request) {
@@ -1950,6 +2546,66 @@ func (siw *ServerInterfaceWrapper) ReadOvdClaims(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ReadOvdClaims(w, r, ovdId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetLatestRegistryCheckpoint operation middleware
+func (siw *ServerInterfaceWrapper) GetLatestRegistryCheckpoint(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetLatestRegistryCheckpoint(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListRegistryEntries operation middleware
+func (siw *ServerInterfaceWrapper) ListRegistryEntries(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListRegistryEntriesParams
+
+	// ------------- Optional query parameter "after_seq" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "after_seq", r.URL.Query(), &params.AfterSeq, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "after_seq"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "after_seq", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRegistryEntries(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2480,6 +3136,15 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/audit/checkpoints/latest", wrapper.GetLatestAuditCheckpoint)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge", wrapper.AcknowledgeAuditCheckpoint)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/audit/records", wrapper.ListAuditRecords)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/admin/institutions", wrapper.RegisterInstitution)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/admin/institutions/{institution_id}/verification", wrapper.SubmitInstitutionAdminProof)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/admin/institutions/{institution_id}/activate", wrapper.ApproveInstitution)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/admin/institutions/{institution_id}/reject", wrapper.RejectInstitution)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/admin/institutions/{institution_id}/suspend", wrapper.SuspendInstitution)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/admin/institutions/{institution_id}/reinstate", wrapper.ReinstateInstitution)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/admin/institutions/{institution_id}/revoke", wrapper.RevokeInstitution)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/trust/registry/entries", wrapper.ListRegistryEntries)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/trust/registry/checkpoints/latest", wrapper.GetLatestRegistryCheckpoint)
 
 	return m
 }
@@ -2487,6 +3152,294 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 type ErrorJSONResponse ErrorResponse
 
 type IdentityBlockJSONResponse IdentityBlockView
+
+type InstitutionJSONResponse InstitutionView
+
+type RegisterInstitutionRequestObject struct {
+	Params RegisterInstitutionParams
+	Body   *RegisterInstitutionJSONRequestBody
+}
+
+type RegisterInstitutionResponseObject interface {
+	VisitRegisterInstitutionResponse(w http.ResponseWriter) error
+}
+
+type RegisterInstitution201JSONResponse InstitutionRegistration
+
+func (response RegisterInstitution201JSONResponse) VisitRegisterInstitutionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterInstitutiondefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RegisterInstitutiondefaultJSONResponse) VisitRegisterInstitutionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveInstitutionRequestObject struct {
+	InstitutionId InstitutionId `json:"institution_id"`
+	Params        ApproveInstitutionParams
+	Body          *ApproveInstitutionJSONRequestBody
+}
+
+type ApproveInstitutionResponseObject interface {
+	VisitApproveInstitutionResponse(w http.ResponseWriter) error
+}
+
+type ApproveInstitution200JSONResponse struct{ InstitutionJSONResponse }
+
+func (response ApproveInstitution200JSONResponse) VisitApproveInstitutionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveInstitutiondefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ApproveInstitutiondefaultJSONResponse) VisitApproveInstitutionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReinstateInstitutionRequestObject struct {
+	InstitutionId InstitutionId `json:"institution_id"`
+	Params        ReinstateInstitutionParams
+	Body          *ReinstateInstitutionJSONRequestBody
+}
+
+type ReinstateInstitutionResponseObject interface {
+	VisitReinstateInstitutionResponse(w http.ResponseWriter) error
+}
+
+type ReinstateInstitution200JSONResponse struct{ InstitutionJSONResponse }
+
+func (response ReinstateInstitution200JSONResponse) VisitReinstateInstitutionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReinstateInstitutiondefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ReinstateInstitutiondefaultJSONResponse) VisitReinstateInstitutionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectInstitutionRequestObject struct {
+	InstitutionId InstitutionId `json:"institution_id"`
+	Params        RejectInstitutionParams
+	Body          *RejectInstitutionJSONRequestBody
+}
+
+type RejectInstitutionResponseObject interface {
+	VisitRejectInstitutionResponse(w http.ResponseWriter) error
+}
+
+type RejectInstitution200JSONResponse struct{ InstitutionJSONResponse }
+
+func (response RejectInstitution200JSONResponse) VisitRejectInstitutionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectInstitutiondefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RejectInstitutiondefaultJSONResponse) VisitRejectInstitutionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeInstitutionRequestObject struct {
+	InstitutionId InstitutionId `json:"institution_id"`
+	Params        RevokeInstitutionParams
+	Body          *RevokeInstitutionJSONRequestBody
+}
+
+type RevokeInstitutionResponseObject interface {
+	VisitRevokeInstitutionResponse(w http.ResponseWriter) error
+}
+
+type RevokeInstitution200JSONResponse struct{ InstitutionJSONResponse }
+
+func (response RevokeInstitution200JSONResponse) VisitRevokeInstitutionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeInstitutiondefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RevokeInstitutiondefaultJSONResponse) VisitRevokeInstitutionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuspendInstitutionRequestObject struct {
+	InstitutionId InstitutionId `json:"institution_id"`
+	Params        SuspendInstitutionParams
+	Body          *SuspendInstitutionJSONRequestBody
+}
+
+type SuspendInstitutionResponseObject interface {
+	VisitSuspendInstitutionResponse(w http.ResponseWriter) error
+}
+
+type SuspendInstitution200JSONResponse struct{ InstitutionJSONResponse }
+
+func (response SuspendInstitution200JSONResponse) VisitSuspendInstitutionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuspendInstitutiondefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response SuspendInstitutiondefaultJSONResponse) VisitSuspendInstitutionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SubmitInstitutionAdminProofRequestObject struct {
+	InstitutionId InstitutionId `json:"institution_id"`
+	Params        SubmitInstitutionAdminProofParams
+	Body          *SubmitInstitutionAdminProofJSONRequestBody
+}
+
+type SubmitInstitutionAdminProofResponseObject interface {
+	VisitSubmitInstitutionAdminProofResponse(w http.ResponseWriter) error
+}
+
+type SubmitInstitutionAdminProof200JSONResponse struct{ InstitutionJSONResponse }
+
+func (response SubmitInstitutionAdminProof200JSONResponse) VisitSubmitInstitutionAdminProofResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SubmitInstitutionAdminProofdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response SubmitInstitutionAdminProofdefaultJSONResponse) VisitSubmitInstitutionAdminProofResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type GetLatestAuditCheckpointRequestObject struct {
 }
@@ -2930,6 +3883,83 @@ func (response ReadOvdClaimsdefaultJSONResponse) VisitReadOvdClaimsResponse(w ht
 	return err
 }
 
+type GetLatestRegistryCheckpointRequestObject struct {
+}
+
+type GetLatestRegistryCheckpointResponseObject interface {
+	VisitGetLatestRegistryCheckpointResponse(w http.ResponseWriter) error
+}
+
+type GetLatestRegistryCheckpoint200JSONResponse RegistryCheckpointView
+
+func (response GetLatestRegistryCheckpoint200JSONResponse) VisitGetLatestRegistryCheckpointResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetLatestRegistryCheckpointdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetLatestRegistryCheckpointdefaultJSONResponse) VisitGetLatestRegistryCheckpointResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRegistryEntriesRequestObject struct {
+	Params ListRegistryEntriesParams
+}
+
+type ListRegistryEntriesResponseObject interface {
+	VisitListRegistryEntriesResponse(w http.ResponseWriter) error
+}
+
+type ListRegistryEntries200JSONResponse RegistryEntryPage
+
+func (response ListRegistryEntries200JSONResponse) VisitListRegistryEntriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRegistryEntriesdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListRegistryEntriesdefaultJSONResponse) VisitListRegistryEntriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateVerificationSessionRequestObject struct {
 	Params CreateVerificationSessionParams
 	Body   *CreateVerificationSessionJSONRequestBody
@@ -3289,6 +4319,27 @@ func (response GetHealthz503JSONResponse) VisitGetHealthzResponse(w http.Respons
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// RegisterInstitution Register an institution with its institution_admin key (governance, platform tenant)
+	// (POST /api/v1/admin/institutions)
+	RegisterInstitution(ctx context.Context, request RegisterInstitutionRequestObject) (RegisterInstitutionResponseObject, error)
+	// ApproveInstitution Activate an institution and grant its capabilities (governance)
+	// (POST /api/v1/admin/institutions/{institution_id}/activate)
+	ApproveInstitution(ctx context.Context, request ApproveInstitutionRequestObject) (ApproveInstitutionResponseObject, error)
+	// ReinstateInstitution Lift an institution's suspension (governance)
+	// (POST /api/v1/admin/institutions/{institution_id}/reinstate)
+	ReinstateInstitution(ctx context.Context, request ReinstateInstitutionRequestObject) (ReinstateInstitutionResponseObject, error)
+	// RejectInstitution Refuse a registration (governance)
+	// (POST /api/v1/admin/institutions/{institution_id}/reject)
+	RejectInstitution(ctx context.Context, request RejectInstitutionRequestObject) (RejectInstitutionResponseObject, error)
+	// RevokeInstitution Remove an institution from trust permanently (governance)
+	// (POST /api/v1/admin/institutions/{institution_id}/revoke)
+	RevokeInstitution(ctx context.Context, request RevokeInstitutionRequestObject) (RevokeInstitutionResponseObject, error)
+	// SuspendInstitution Suspend an institution (governance)
+	// (POST /api/v1/admin/institutions/{institution_id}/suspend)
+	SuspendInstitution(ctx context.Context, request SuspendInstitutionRequestObject) (SuspendInstitutionResponseObject, error)
+	// SubmitInstitutionAdminProof Submit the admin key's proof of possession over its registry nonce (governance)
+	// (POST /api/v1/admin/institutions/{institution_id}/verification)
+	SubmitInstitutionAdminProof(ctx context.Context, request SubmitInstitutionAdminProofRequestObject) (SubmitInstitutionAdminProofResponseObject, error)
 	// GetLatestAuditCheckpoint The tenant's latest signed audit checkpoint
 	// (GET /api/v1/audit/checkpoints/latest)
 	GetLatestAuditCheckpoint(ctx context.Context, request GetLatestAuditCheckpointRequestObject) (GetLatestAuditCheckpointResponseObject, error)
@@ -3322,6 +4373,12 @@ type StrictServerInterface interface {
 	// ReadOvdClaims Decrypted document claims for a reviewer, under CDD_REVIEW; audited
 	// (POST /api/v1/ovds/{ovd_id}/claims:read)
 	ReadOvdClaims(ctx context.Context, request ReadOvdClaimsRequestObject) (ReadOvdClaimsResponseObject, error)
+	// GetLatestRegistryCheckpoint The trust registry's latest signed checkpoint (any authenticated tenant)
+	// (GET /api/v1/trust/registry/checkpoints/latest)
+	GetLatestRegistryCheckpoint(ctx context.Context, request GetLatestRegistryCheckpointRequestObject) (GetLatestRegistryCheckpointResponseObject, error)
+	// ListRegistryEntries The trust registry's entries, in order, for independent verification (any authenticated tenant)
+	// (GET /api/v1/trust/registry/entries)
+	ListRegistryEntries(ctx context.Context, request ListRegistryEntriesRequestObject) (ListRegistryEntriesResponseObject, error)
 	// CreateVerificationSession Open an onboarding session (INITIAL, or CDD_REFRESH of an owned block)
 	// (POST /api/v1/verification-sessions)
 	CreateVerificationSession(ctx context.Context, request CreateVerificationSessionRequestObject) (CreateVerificationSessionResponseObject, error)
@@ -3388,6 +4445,243 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// RegisterInstitution operation middleware
+func (sh *strictHandler) RegisterInstitution(w http.ResponseWriter, r *http.Request, params RegisterInstitutionParams) {
+	var request RegisterInstitutionRequestObject
+
+	request.Params = params
+
+	var body RegisterInstitutionJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RegisterInstitution(ctx, request.(RegisterInstitutionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RegisterInstitution")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RegisterInstitutionResponseObject); ok {
+		if err := validResponse.VisitRegisterInstitutionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ApproveInstitution operation middleware
+func (sh *strictHandler) ApproveInstitution(w http.ResponseWriter, r *http.Request, institutionId InstitutionId, params ApproveInstitutionParams) {
+	var request ApproveInstitutionRequestObject
+
+	request.InstitutionId = institutionId
+	request.Params = params
+
+	var body ApproveInstitutionJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ApproveInstitution(ctx, request.(ApproveInstitutionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ApproveInstitution")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ApproveInstitutionResponseObject); ok {
+		if err := validResponse.VisitApproveInstitutionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReinstateInstitution operation middleware
+func (sh *strictHandler) ReinstateInstitution(w http.ResponseWriter, r *http.Request, institutionId InstitutionId, params ReinstateInstitutionParams) {
+	var request ReinstateInstitutionRequestObject
+
+	request.InstitutionId = institutionId
+	request.Params = params
+
+	var body ReinstateInstitutionJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReinstateInstitution(ctx, request.(ReinstateInstitutionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReinstateInstitution")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReinstateInstitutionResponseObject); ok {
+		if err := validResponse.VisitReinstateInstitutionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RejectInstitution operation middleware
+func (sh *strictHandler) RejectInstitution(w http.ResponseWriter, r *http.Request, institutionId InstitutionId, params RejectInstitutionParams) {
+	var request RejectInstitutionRequestObject
+
+	request.InstitutionId = institutionId
+	request.Params = params
+
+	var body RejectInstitutionJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RejectInstitution(ctx, request.(RejectInstitutionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RejectInstitution")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RejectInstitutionResponseObject); ok {
+		if err := validResponse.VisitRejectInstitutionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeInstitution operation middleware
+func (sh *strictHandler) RevokeInstitution(w http.ResponseWriter, r *http.Request, institutionId InstitutionId, params RevokeInstitutionParams) {
+	var request RevokeInstitutionRequestObject
+
+	request.InstitutionId = institutionId
+	request.Params = params
+
+	var body RevokeInstitutionJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RevokeInstitution(ctx, request.(RevokeInstitutionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeInstitution")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RevokeInstitutionResponseObject); ok {
+		if err := validResponse.VisitRevokeInstitutionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SuspendInstitution operation middleware
+func (sh *strictHandler) SuspendInstitution(w http.ResponseWriter, r *http.Request, institutionId InstitutionId, params SuspendInstitutionParams) {
+	var request SuspendInstitutionRequestObject
+
+	request.InstitutionId = institutionId
+	request.Params = params
+
+	var body SuspendInstitutionJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SuspendInstitution(ctx, request.(SuspendInstitutionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SuspendInstitution")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SuspendInstitutionResponseObject); ok {
+		if err := validResponse.VisitSuspendInstitutionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SubmitInstitutionAdminProof operation middleware
+func (sh *strictHandler) SubmitInstitutionAdminProof(w http.ResponseWriter, r *http.Request, institutionId InstitutionId, params SubmitInstitutionAdminProofParams) {
+	var request SubmitInstitutionAdminProofRequestObject
+
+	request.InstitutionId = institutionId
+	request.Params = params
+
+	var body SubmitInstitutionAdminProofJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SubmitInstitutionAdminProof(ctx, request.(SubmitInstitutionAdminProofRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SubmitInstitutionAdminProof")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SubmitInstitutionAdminProofResponseObject); ok {
+		if err := validResponse.VisitSubmitInstitutionAdminProofResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // GetLatestAuditCheckpoint operation middleware
@@ -3723,6 +5017,56 @@ func (sh *strictHandler) ReadOvdClaims(w http.ResponseWriter, r *http.Request, o
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ReadOvdClaimsResponseObject); ok {
 		if err := validResponse.VisitReadOvdClaimsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetLatestRegistryCheckpoint operation middleware
+func (sh *strictHandler) GetLatestRegistryCheckpoint(w http.ResponseWriter, r *http.Request) {
+	var request GetLatestRegistryCheckpointRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetLatestRegistryCheckpoint(ctx, request.(GetLatestRegistryCheckpointRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetLatestRegistryCheckpoint")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetLatestRegistryCheckpointResponseObject); ok {
+		if err := validResponse.VisitGetLatestRegistryCheckpointResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListRegistryEntries operation middleware
+func (sh *strictHandler) ListRegistryEntries(w http.ResponseWriter, r *http.Request, params ListRegistryEntriesParams) {
+	var request ListRegistryEntriesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListRegistryEntries(ctx, request.(ListRegistryEntriesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRegistryEntries")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRegistryEntriesResponseObject); ok {
+		if err := validResponse.VisitListRegistryEntriesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

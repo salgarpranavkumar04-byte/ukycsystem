@@ -32,6 +32,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
 	"ukyc/services/api-gateway/internal/domain/scoring"
+	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/idempotency"
 	"ukyc/services/api-gateway/internal/kernel/applier"
@@ -69,6 +70,16 @@ type Settings struct {
 	// in its own process; the gateway then loads no platform key. Without it the
 	// key comes from SECRETS_PATH, as in Phase 1A.
 	TrustAgent TrustAgent
+
+	// RegistryID and Roots serve the trust registry (Phase 1B): the
+	// deployment's trust domain and the root keys it pins. With a registry the
+	// trust agent is required — a registry signed with a key the gateway holds
+	// would be the platform vouching for itself.
+	RegistryID string
+	Roots      []trust.Root
+	// RegistryCheckpoint is the registry's checkpoint cadence; zero means
+	// §21.3's every 100 entries or 60 seconds.
+	RegistryCheckpoint trust.CheckpointPolicy
 
 	// JobInterval scales every timer job; zero means the defaults.
 	JobInterval time.Duration
@@ -254,6 +265,25 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, err
 	}
+	var (
+		trustLog *trust.Log
+		gov      *trust.Governance
+	)
+	if s.RegistryID != "" {
+		if s.TrustAgent.URL == "" {
+			return nil, errors.New("service: a trust registry signs through the trust agent; set TRUST_AGENT_URL")
+		}
+		platform, err := trust.PlatformTenant(ctx, pool)
+		if err != nil {
+			return nil, err
+		}
+		if trustLog, err = trust.NewLog(app, pool, signer, s.Roots, s.RegistryID, platform, "svc_trust"); err != nil {
+			return nil, err
+		}
+		if gov, err = trust.NewGovernance(trustLog); err != nil {
+			return nil, err
+		}
+	}
 	authn, err := auth.NewStore(pool)
 	if err != nil {
 		return nil, err
@@ -286,13 +316,15 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		API: api.New(api.Deps{
 			DB: pool, Orchestrator: orch, Consents: consents, Records: records,
 			Blocks: blocks, Checkpoints: checkpoints, Source: s.Source,
+			Governance: gov, Registry: trustLog,
 		}),
 		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
 		pool: pool, worker: worker, logger: s.Logger,
 	}
 	svc.jobs = jobs(s.JobInterval, sweeps{
 		pool: pool, tenants: s.Tenants, orch: orch, consents: consents, references: references, blocks: blocks,
-		materials: materials, checkpoints: checkpoints, idempotency: idem, leases: sweeper,
+		materials: materials, checkpoints: checkpoints, idempotency: idem, leases: sweeper, registry: trustLog,
+		registryCadence: s.RegistryCheckpoint,
 	})
 	return svc, nil
 }
@@ -312,7 +344,7 @@ func (s *Service) Run(ctx context.Context) {
 
 // registrySigner is the registry_ops key: through the trust agent when one is
 // configured, from the local keyring otherwise.
-func registrySigner(ctx context.Context, s Settings, keyring *keyprovider.LocalKeyringProvider) (checkpoint.Signer, error) {
+func registrySigner(ctx context.Context, s Settings, keyring *keyprovider.LocalKeyringProvider) (trust.Signer, error) {
 	if s.TrustAgent.URL == "" {
 		signer, err := keyring.PlatformSigner(signing.PurposeRegistryOps)
 		if err != nil {

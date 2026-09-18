@@ -163,6 +163,26 @@ The baseline's `POST /api/v1/consents` and `POST /api/v1/consents/{id}/revoke` f
 | POST | `/api/v1/admin/evidence/{evidence_id}/invalidate` | GOV | Provider or model incident | IK |
 | POST | `/api/v1/admin/reliance-links/{link_id}/suspend` · `/revoke` | GOV | Trust operations on incident | IK |
 
+#### Implementation notes (Sprint 1.4)
+
+- **Group I governance is built** as designed: `POST /api/v1/admin/institutions`, and
+  `/{institution_id}/verification · /activate · /reject · /suspend · /reinstate · /revoke`.
+  - `/verification` carries the `institution_admin` key's proof of possession over a registry nonce.
+  - `/activate` sets the capabilities (`can_issue`, `can_rely`).
+  - Each call is one or more signed registry entries ([06 §21.2](06-signatures-trust-registry-keys.md)).
+  - These routes are platform routes: only principals of the platform tenant with the governance role
+    pass. The same role on an institution tenant's key grants nothing.
+- **Group H reads built so far:** `GET /api/v1/trust/registry/entries` and
+  `GET /api/v1/trust/registry/checkpoints/latest`, for any authenticated tenant.
+  - Entry bodies are returned exactly as they were hashed, so a participant can verify the whole registry
+    from the API against the root it pins.
+- **No institution read.** There is deliberately no `GET …/institutions/{id}`: it would match the
+  graph-enumeration pattern in §34.3. Participants read institutions from the log.
+- **Open for batch 5.** Group H's `GET /api/v1/trust/institutions/{institution_id}/keys` also matches the
+  §34.3 pattern `GET …/institutions/…`. Batch 5 serves keys as `GET /api/v1/trust/keys/{key_id}` plus the
+  registry log, and removes the per-institution key listing from this table, rather than weakening the
+  lint.
+
 #### J. Audit (Phase 1A)
 
 | Method | Path | Actor | Purpose | Idem. |

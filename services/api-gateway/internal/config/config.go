@@ -36,6 +36,11 @@ type Config struct {
 	AgentCAFile   string
 	CoreTLSCert   string
 	CoreTLSKey    string
+
+	// TrustRegistryID and TrustRootPubkeys serve the trust registry: the
+	// deployment's trust domain and its pinned roots (key-id=base64url,...).
+	TrustRegistryID  string
+	TrustRootPubkeys string
 }
 
 // Load reads configuration from environment variables.
@@ -73,5 +78,8 @@ func Load() (*Config, error) {
 		AgentCAFile:   os.Getenv("AGENT_CA"),
 		CoreTLSCert:   os.Getenv("CORE_TLS_CERT"),
 		CoreTLSKey:    os.Getenv("CORE_TLS_KEY"),
+
+		TrustRegistryID:  os.Getenv("TRUST_REGISTRY_ID"),
+		TrustRootPubkeys: os.Getenv("TRUST_ROOT_PUBKEYS"),
 	}, nil
 }

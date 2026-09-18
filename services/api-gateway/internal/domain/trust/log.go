@@ -73,6 +73,12 @@ func NewLog(app *applier.Applier, db DB, signer Signer, roots []Root, registryID
 // RegistryID names the trust domain this log writes.
 func (l *Log) RegistryID() string { return l.registryID }
 
+// PlatformTenant is the tenant that owns the registry.
+func (l *Log) PlatformTenant() uuid.UUID { return l.tenantID }
+
+// DB is what the registry reads with.
+func (l *Log) DB() DB { return l.db }
+
 // Append appends one entry in its own transaction.
 func (l *Log) Append(ctx context.Context, t EntryType, body any) (Entry, error) {
 	var e Entry

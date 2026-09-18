@@ -187,7 +187,19 @@ retrospective are in `docs/phase-1/sprint-1.2-plan.md`.
 Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.4–1.8).
 
 - [ ] Sprint 1.4 — P1.6 trust registry and signing agents (7 batches). Branch
-      `feature/phase-1b-sprint-1.4-trust-registry`.
+      `feature/phase-1b-sprint-1.4-trust-registry`, not yet pushed.
+  - [x] Batch 1: registry log (hash-chained, signed entries) and signed checkpoints.
+  - [x] Batch 2: root of trust (offline `trust_root` certifies the `registry_ops` key, windows by `log_seq`).
+  - [x] Batch 3: signing agent (mTLS, per-context schemas, rate limits, hash-chained signing log).
+  - [x] Batch 4a: institution lifecycle through the registry (nonce-bound PoP; `institutions` projected
+        from the log).
+  - [x] Batch 4b: governance API on the designed `/api/v1/admin/institutions…` paths (platform tenant
+        only); registry entries and checkpoint reads for every tenant. The gateway requires the trust
+        agent when a registry is configured. `verify.sh` green: 560 + 35 tests.
+  - [ ] Batch 5: signing-key lifecycle (register with PoP + co-signature, activate/retire, revoke and
+        compromise; keys served as `GET /api/v1/trust/keys/{key_id}`, not per institution).
+  - [ ] Batch 6: signing-log reconciliation (T-SIG-15) and the §21.4 monitoring rule.
+  - [ ] Batch 7: drills, mutation checks, docs as built, sprint review and retrospective.
 
 ## Decisions Log
 

@@ -62,6 +62,8 @@ func run(args []string) error {
 		return registryCertify(ctx, args[2:])
 	case "registry verify":
 		return registryVerify(ctx, args[2:])
+	case "principal create":
+		return principalCreate(ctx, args[2:])
 	case "audit verify":
 		return auditVerify(ctx, args[2:])
 	default:
@@ -109,6 +111,10 @@ func usage() {
   trustctl registry verify --registry <id> [--pin-root <key-id=b64url,...>] [--dsn <dsn>]
         Recompute the registry from its rows against the pinned roots: every
         certification, digest, hash, signature and checkpoint.
+
+  trustctl principal create (--platform | --tenant <uuid>) --roles <r1,r2> --label <label>
+        Mint an API key (printed once; only its hash is stored). --platform with
+        governance creates the principals that run the trust registry.
 
   trustctl audit verify --tenant <uuid> [--from-seq <n>] [--pin-key <base64url>] [--dsn <dsn>]
         Recompute a tenant's audit hash chain from the stored rows and report

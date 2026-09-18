@@ -54,10 +54,12 @@ const (
 	ActionCheckpointAck   Action = "checkpoint.acknowledge"
 	ActionInstitutionRead Action = "institution.read"
 	// Governance actions run against the platform tenant.
-	ActionInstitutionRegister Action = "institution.register"
-	ActionInstitutionApprove  Action = "institution.approve"
-	ActionInstitutionSuspend  Action = "institution.suspend"
-	ActionInstitutionRevoke   Action = "institution.revoke"
+	ActionInstitutionRegister  Action = "institution.register"
+	ActionInstitutionApprove   Action = "institution.approve"
+	ActionInstitutionReject    Action = "institution.reject"
+	ActionInstitutionReinstate Action = "institution.reinstate"
+	ActionInstitutionSuspend   Action = "institution.suspend"
+	ActionInstitutionRevoke    Action = "institution.revoke"
 )
 
 // Capability is a requirement drawn from the institution row rather than the key.
@@ -115,10 +117,12 @@ var rules = map[Action]rule{
 		doc:     "§24.3 read trust registry snapshot",
 	},
 
-	ActionInstitutionRegister: {anyRole: []auth.Role{auth.RoleGovernance}, doc: "§24.3 register institution"},
-	ActionInstitutionApprove:  {anyRole: []auth.Role{auth.RoleGovernance}, doc: "§24.3 approve institution"},
-	ActionInstitutionSuspend:  {anyRole: []auth.Role{auth.RoleGovernance, auth.RoleIssuerAdmin}, doc: "§24.3 suspend: governance, or the institution itself"},
-	ActionInstitutionRevoke:   {anyRole: []auth.Role{auth.RoleGovernance}, doc: "§24.3 revoke institution"},
+	ActionInstitutionRegister:  {anyRole: []auth.Role{auth.RoleGovernance}, doc: "§24.3 register institution"},
+	ActionInstitutionApprove:   {anyRole: []auth.Role{auth.RoleGovernance}, doc: "§24.3 approve institution"},
+	ActionInstitutionReject:    {anyRole: []auth.Role{auth.RoleGovernance}, doc: "§30.1 reject a registration"},
+	ActionInstitutionReinstate: {anyRole: []auth.Role{auth.RoleGovernance}, doc: "§30.1 reinstate a suspended institution"},
+	ActionInstitutionSuspend:   {anyRole: []auth.Role{auth.RoleGovernance, auth.RoleIssuerAdmin}, doc: "§24.3 suspend: governance, or the institution itself"},
+	ActionInstitutionRevoke:    {anyRole: []auth.Role{auth.RoleGovernance}, doc: "§24.3 revoke institution"},
 }
 
 // Reason is why a decision went the way it did. It names a rule, never data,
