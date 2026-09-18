@@ -344,10 +344,8 @@ func TestE2E01InitialKYCEndsWithAnActiveEncryptedIdentityBlock(t *testing.T) {
 		if n := e.count(t, `SELECT count(*) FROM domain_events WHERE tenant_id = $1 AND payload::text LIKE '%' || $2 || '%'`, e.tenantID, secret); n != 0 {
 			t.Fatalf("%d domain events carry %q", n, secret)
 		}
-		if strings.Contains(e.logs.String(), secret) {
-			t.Fatalf("a log line carries %q", secret)
-		}
 	}
+	requireCleanLogs(t, e.logs.String(), 1)
 }
 
 // Identical inputs, identical decisions: the determinism the gate asks for,
@@ -453,6 +451,9 @@ func TestTheFixtureCatalogueEndToEnd(t *testing.T) {
 	if err := audittest.VerifyTenant(t, e.pool, e.tenantID); err != nil {
 		t.Fatalf("audit chain: %v", err)
 	}
+	// Every failure path above logged through the worker; none of it names a
+	// subject or carries a personal-data-shaped value.
+	requireCleanLogs(t, e.logs.String(), 1)
 }
 
 // The fourth stand-in control: stand-in evidence cannot verify anyone outside

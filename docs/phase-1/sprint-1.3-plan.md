@@ -19,7 +19,7 @@ This sprint adds no new product capability beyond what the gate checklist requir
 | 3 | 7 | **BOLA suite (T-AZ-02).** Every object route, called across tenants, answers 404, and the suite is generated from the route table so a new route cannot skip it ✅ |
 | 4 | 6 | **T-FR-04.** UNKNOWN(LOW_QUALITY) findings are retried as new attempts within the cap before they stand. The document-source-unavailable variant of T-FR-01 produces exhaustion evidence ✅ |
 | 5 | — (known issue 4) | ✅ **Runtime wiring.** The gateway starts the outbox relay, check workers and the sweepers (session and review expiry, consent expiry, reference expiry and destruction, block archive and purge). A dev-only entry point wires the stand-ins; the gateway binary never imports them |
-| 6 | 4, 5 | **CI controls.** A secret scan of the repository, and a scan of the service logs captured during the E2E run for fixture identifiers and PII-shaped values |
+| 6 | 4, 5 | ✅ **CI controls.** A secret scan of the repository, and a scan of the service logs captured during the E2E run for fixture identifiers and PII-shaped values |
 | 7 | 1, 9 | **Gate 1A review.** Re-run the checklist; merge the Phase 0 PR and this branch with CI green on GitHub; sprint review and retrospective; request explicit acceptance |
 
 **Practical note on Batch 1.**
@@ -139,6 +139,33 @@ This sprint adds no new product capability beyond what the gate checklist requir
   restart. The gateway loads one digest key version. An ended block is archived at the next sweep, which
   holds only because Phase 1A has no credentials to outlive it. Compose empties `SECRETS_PATH` for the
   container, because the keyring, blobs and policies are host paths it cannot read.
+
+**Practical note on Batch 6.**
+
+- **Secret scan.** `scripts/scan-secrets.py` runs in CI and in `verify.sh` over every file git tracks or
+  would add, since `verify.sh` runs just before a commit. It checks:
+  - private key blocks and key-file extensions
+  - uKYC API keys, with entropy required in the secret, so a test's placeholder is not a finding
+  - AWS, GitHub, Google, Slack and Stripe tokens, and signed JWTs
+  - connection strings with any password other than the documented local one
+  - high-entropy values that look like encoded bytes rather than words
+- **Keeping the scan honest.** Its self-test runs first, so a detector that stops matching fails the build
+  rather than reporting a clean tree.
+  - A planted OpenSSH key, `.key` file and passworded DSN were each caught.
+  - The first run flagged long identifiers and document anchors. The heuristic was tightened so that only
+    mixed-case runs with a real share of digits count, rather than allowlisting the findings.
+  - One reviewed exception, with its reason in the script: the RFC 8032 test vectors. An exception whose
+    file disappears is itself a finding.
+  - A unit test's placeholder DSN password was removed rather than excused.
+- **Log scan.** `requireCleanLogs` reads a JSON log capture. Every line must be structured. It must not name
+  a fixture subject or document, carry a PII-shaped key, or hold a value shaped like an Aadhaar number, PAN,
+  phone number, email address, passport number or bare date. UUIDs and timestamps are removed first, so
+  structural ids cannot match by accident.
+  - It runs on the fixture catalogue's E2E capture, and on `TestTheGatewayLogsNothingPersonal`. That test
+    puts five fixtures (verified, rejected twice, review twice) and a refused request through the
+    assembled gateway at debug level: server, relay, workers and sweeps.
+  - It has its own test of planted lines.
+  - Reintroducing the Sprint 1.2 defect, the worker logging the raw provider error, failed both captures.
 
 ## Decisions From the Product Owner (2026-09-17)
 

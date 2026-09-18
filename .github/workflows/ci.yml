@@ -59,6 +59,13 @@ jobs:
       - name: PII lint (audit/event surfaces and sensitive-package logging)
         run: python3 scripts/lint-pii.py
 
+      # The self-test runs first: a detector that stopped matching would
+      # otherwise report a clean tree.
+      - name: Secret scan (key material and credentials in the tree)
+        run: |
+          python3 scripts/scan-secrets.py --self-test
+          python3 scripts/scan-secrets.py
+
       - name: Generated code is up to date
         working-directory: services/api-gateway
         run: |

@@ -62,4 +62,8 @@ step "PII lint"
 cd "$root"
 python3 scripts/lint-pii.py
 
+step "secret scan"
+python3 scripts/scan-secrets.py --self-test
+python3 scripts/scan-secrets.py
+
 printf '\nverify: all checks passed\n'

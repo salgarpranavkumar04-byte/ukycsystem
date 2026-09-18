@@ -13,7 +13,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -276,12 +275,65 @@ func TestTheGatewayRunsOnboardingWithoutBeingDriven(t *testing.T) {
 		t.Fatalf("acknowledgement %s", acked.raw)
 	}
 
-	// Nothing the background work logged names a fixture or a subject.
-	for _, secret := range []string{"fx-pass-001", session} {
-		if strings.Contains(g.logs.String(), secret) {
-			t.Fatalf("the service logs quote %q", secret)
+}
+
+// onboard takes a fixture subject through the API the way an institution
+// would, and returns the session once it has stopped moving: decided, in
+// review, or waiting for a document that will not come.
+func (g *gateway) onboard(t *testing.T, key, fixture string) call {
+	t.Helper()
+	created := g.expect(t, key, http.MethodPost, "/api/v1/verification-sessions",
+		map[string]any{"subtype": "INITIAL"}, http.StatusCreated)
+	path := "/api/v1/verification-sessions/" + created.str("session_id")
+	g.expect(t, key, http.MethodPost, path+"/consents", map[string]any{
+		"consent_type": "SOURCE_DOCUMENT_FETCH", "text_version": "fetch-v1", "valid_until": "2099-01-01T00:00:00Z",
+	}, http.StatusCreated)
+	g.expect(t, key, http.MethodPost, path+"/ovd-sources", map[string]any{
+		"subject_ref": fixture, "document_type": "DRIVING_LICENCE",
+	}, http.StatusCreated)
+
+	settled := func(c call) bool {
+		switch c.str("state") {
+		case "VERIFIED", "REJECTED", "MANUAL_REVIEW", "EXPIRED", "CANCELLED":
+			return true
+		}
+		return c.str("waiting_for") == "CAPTURE"
+	}
+	got := g.until(t, key, path, fixture+"'s document stage", settled)
+	if got.str("waiting_for") != "CAPTURE" {
+		return got
+	}
+	g.expect(t, key, http.MethodPost, path+"/captures", map[string]any{
+		"capture_ref": standin.CaptureSubject(fixture, uuid.Must(uuid.NewV7())),
+	}, http.StatusAccepted)
+	return g.until(t, key, path, fixture+"'s decision", func(c call) bool {
+		return settled(c) && c.str("waiting_for") != "CAPTURE"
+	})
+}
+
+// What the running service logged — HTTP server, outbox relay, check workers
+// and every sweep, at debug level, across passing and failing subjects — holds
+// no fixture identifier and nothing shaped like personal data (Gate 1A item 4).
+func TestTheGatewayLogsNothingPersonal(t *testing.T) {
+	g := newGateway(t)
+	key := g.key(t, auth.RoleOnboarding)
+
+	for fixture, want := range map[string]string{
+		"fx-pass-001":         "VERIFIED",
+		"fx-docsig-fail-002":  "REJECTED",
+		"fx-lowquality-007":   "REJECTED",
+		"fx-sanctions-010":    "MANUAL_REVIEW",
+		"fx-bioauth-fail-011": "MANUAL_REVIEW",
+	} {
+		if got := g.onboard(t, key, fixture); got.str("state") != want {
+			t.Fatalf("%s ended %s, want %s: %s", fixture, got.str("state"), want, got.raw)
 		}
 	}
+	// A request the API refuses is logged too.
+	g.expect(t, key, http.MethodPost, "/api/v1/verification-sessions/"+uuid.NewString()+"/ovd-sources",
+		map[string]any{"subject_ref": "fx-pass-001", "document_type": "DRIVING_LICENCE"}, http.StatusNotFound)
+
+	requireCleanLogs(t, g.logs.String(), 10)
 }
 
 // A session nobody finishes ends by itself: the expiry sweep closes it once its
