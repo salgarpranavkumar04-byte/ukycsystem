@@ -1,8 +1,9 @@
 # uKYC — Project Phase Status
 
-_Last updated: 2026-09-17 — **Phase 1A: Sprint 1.2 complete; Gate 1A NOT yet passed.** Gate
-evaluation in `docs/phase-1/gate-1a-record.md` (5 met, 3 partial, 1 open); closure planned in
-`docs/phase-1/sprint-1.3-plan.md`. Phase 0 gate passed 2026-09-16; ADR-001 accepted._
+_Last updated: 2026-09-18 — **Phase 1A: Sprint 1.3 complete up to the push; Gate 1A NOT yet passed.**
+Gate evaluation in `docs/phase-1/gate-1a-record.md` (7 met, 1 partial, 1 open). What remains: push
+`feature/phase-1a-sprint-1.3-gate-closure` when the product owner asks, CI green on GitHub, then
+product-owner acceptance. Phase 0 gate passed 2026-09-16; ADR-001 accepted._
 
 **Bring this file into any new planning chat**, along with `identity-gateway-tech-stack.md`,
 `identity-gateway-roadmap.md`, and `cloud-development-production-plan.md`. Together they're
@@ -17,7 +18,7 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 
 ```
 Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-16)
-Phase 1A — Core Onboarding Skeleton            IN PROGRESS — Sprint 1.2 done, Gate 1A closure (Sprint 1.3) next
+Phase 1A — Core Onboarding Skeleton            IN PROGRESS — Sprint 1.3 done up to the push; Gate 1A awaiting CI + acceptance
 Phase 1B — Reusable Credential Core            NOT STARTED (starts after Gate 1A)
 Phase 2 — Core Hardening                       LOCKED
 Phase 3 — AI/ML Platform                       LOCKED
@@ -154,9 +155,18 @@ Gate 1A.
 **Sprint 1.2 is complete** (twelve batches, `7e79cae` … `5c54417` and batch 12). Review and
 retrospective are in `docs/phase-1/sprint-1.2-plan.md`.
 
-- [ ] **Gate 1A** — NOT PASSED. Open: audit checkpoints (§30.20); tenant-facing Phase 1A API and
-      BOLA suite; T-FR-04 retries; secret scan and captured-log scan; merge to `main` with CI green on
-      GitHub; product-owner acceptance. Plan: `docs/phase-1/sprint-1.3-plan.md`.
+- [x] Sprint 1.3, Gate 1A closure (batches 1–6, and batch 7 up to the push), on
+      `feature/phase-1a-sprint-1.3-gate-closure`, **not pushed**:
+  - signed audit checkpoints (§30.20)
+  - the tenant API for Phase 1A (19 routes from one route table) and the BOLA suite generated from it
+  - T-FR-04 low-quality retries and provider exhaustion
+  - runtime wiring: `internal/service` assembles the system, and the gateway runs the outbox relay, the
+    check workers and eleven sweeps. A dev-only `cmd/api-gateway-dev` wires the stand-ins.
+  - a secret scan and a captured-log scan, in CI and in `verify.sh`
+
+  Review and retrospective are in `docs/phase-1/sprint-1.3-plan.md`.
+- [ ] **Gate 1A** — NOT PASSED. 7 of 9 items met. Open: item 1, this branch merged with CI green on
+      GitHub (the push waits on the product owner); item 9, product-owner acceptance.
 - Decided: orchestrated holder biometric enrollment is Gate 1B (with P1.12). Before P1.12, ask for the
   current liveness engine path.
 
@@ -192,6 +202,10 @@ retrospective are in `docs/phase-1/sprint-1.2-plan.md`.
   - `ovd-uploads` and the institution OSV review path move to Phase 4, the mock ecosystem.
   - `capture-challenges` stay in Phase 1B.
   - The Sprint 1.3 branch is not pushed until the product owner asks.
+- **Runtime configuration (2026-09-18).** Setting `SECRETS_PATH` enables the onboarding API and the
+  gateway's background work. It then requires `ENV` (no default), `BLOB_PATH` and `POLICY_PATH`, and the
+  gateway refuses to start without its keys. Compose empties these for the container, which serves its
+  health check only.
 
 ## Workflow
 

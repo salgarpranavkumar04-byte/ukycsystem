@@ -20,7 +20,7 @@ This sprint adds no new product capability beyond what the gate checklist requir
 | 4 | 6 | **T-FR-04.** UNKNOWN(LOW_QUALITY) findings are retried as new attempts within the cap before they stand. The document-source-unavailable variant of T-FR-01 produces exhaustion evidence ✅ |
 | 5 | — (known issue 4) | ✅ **Runtime wiring.** The gateway starts the outbox relay, check workers and the sweepers (session and review expiry, consent expiry, reference expiry and destruction, block archive and purge). A dev-only entry point wires the stand-ins; the gateway binary never imports them |
 | 6 | 4, 5 | ✅ **CI controls.** A secret scan of the repository, and a scan of the service logs captured during the E2E run for fixture identifiers and PII-shaped values |
-| 7 | 1, 9 | **Gate 1A review.** Re-run the checklist; merge the Phase 0 PR and this branch with CI green on GitHub; sprint review and retrospective; request explicit acceptance |
+| 7 | 1, 9 | **Gate 1A review.** Re-run the checklist; merge the Phase 0 PR and this branch with CI green on GitHub; sprint review and retrospective; request explicit acceptance. *Checklist re-run, review and retrospective done; the push waits on the product owner* |
 
 **Practical note on Batch 1.**
 
@@ -178,10 +178,60 @@ This sprint adds no new product capability beyond what the gate checklist requir
 
 ## Definition of Done (Sprint 1.3)
 
-- [ ] Every Gate 1A item in `gate-1a-record.md` is *met*, with its evidence named
+- [ ] Every Gate 1A item in `gate-1a-record.md` is *met*, with its evidence named (7 of 9; items 1 and 9 wait on the push)
 - [ ] CI green on GitHub for the merged branch
-- [ ] `docs/phase-status.md` updated
+- [x] `docs/phase-status.md` updated
 - [ ] Product-owner acceptance recorded
+
+## Sprint Review
+
+**Delivered (2026-09-18):** batches 1–6, and batch 7 up to the push. Commits `f8b773e`, `487744c`,
+`88cbf79`, `0b0d609`, `b37545e` (docs), `1c7f7e5` (decisions), `9af74d2`, `6036fd8`, and the review commit.
+
+- **Gate 1A.** 7 items met, 1 partial, 1 open. Item 1 needs this branch on GitHub with CI green; item 9 is
+  the product owner's acceptance, asked for once item 1 closes.
+- **Checklist re-run.** Every test and script the gate record cites exists and passes under `verify.sh`,
+  which now mirrors every CI step, including the secret scan.
+- **What the gateway is now.** An institution can onboard a customer over HTTP against a running gateway
+  that does its own work: checks run off the outbox, sessions advance and expire, blocks archive and
+  purge, and each tenant's audit chain is signed on its cadence.
+- **Scale.**
+  - 15 migrations.
+  - 19 API routes, each protected from one route table.
+  - 35 packages in the standard test run, plus the stand-in and end-to-end suites under the dev tag.
+- **Defects found this sprint in code that had already been committed.**
+  - Audit records with no domain event behind them were dated year 0001 (batch 1).
+  - The Docker image's Go version had drifted from `go.mod`; found by CI, now held by a test.
+  - A job that failed during shutdown was logged as work done (batch 5, found as a flaky test).
+  - Three stale file copies had been committed by `git add -A` (batch 7); now refused by `verify.sh`.
+- **Carried forward, recorded rather than hidden.**
+  - Request bodies are not schema-validated at the edge.
+  - Outbox messages for topics without consumers accumulate.
+  - A duplicate found at activation leaves the session in DECISION_MADE.
+  - Policies load at start.
+  - The gateway reads one digest key version.
+
+## Retrospective
+
+- **What went well.**
+  - Testing the assembled gateway, not just its parts, found things the part tests could not: the shutdown
+    logging defect, and that background work sweeping every tenant would move other tests' records. That
+    second finding is why background work can be scoped to tenants.
+  - Mutation checks again caught tests that passed without testing anything, and proved the new scans
+    fire on real output. Reintroducing an old defect is the most convincing mutation there is.
+  - Tightening a noisy scanner rather than allowlisting its noise left one reviewed exception instead of
+    dozens.
+- **What went badly.**
+  - The gate record's status counts drifted once and had to be corrected. Counts are now recomputed from
+    the table when they change.
+  - Stray file copies were committed twice before a check stopped it. A process defect that recurs gets
+    a check, not a reminder.
+  - The Sprint 1.2 retrospective said to run CI on GitHub before the gate review. It has not run for Sprint
+    1.3, because the push was deferred. The branch has been verified locally, but a difference only CI
+    can show (the latest golangci-lint, the Docker build) would now surface at the gate.
+- **Change for the next sprint.**
+  - Push and run CI once mid-sprint, as soon as the product owner allows it.
+  - Keep turning each recurring process defect into a `verify.sh` check.
 
 ## Out of Scope
 
