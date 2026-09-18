@@ -28,6 +28,9 @@
 | [30.18](#3018-scoreresult) | ScoreResult | `score_results` | Scoring engine | Versioned output | Contract only | Contract + stub | 1A |
 | [30.19](#3019-decision) | Decision | `decisions` | Policy engine | Outcome record | Implement | Implement | 1A |
 | [30.20](#3020-audit-record-and-checkpoint) | Audit Record and Checkpoint | `audit_records`, `audit_checkpoints` | Tenant chain | Tamper-evident history | Implement | Implement | 1A |
+| [18 §D](18-kyc-change-propagation.md#d-kyc-change-state-machine) | KYC Change | `kyc_changes` | Owning institution | A customer's change: validation, re-verification, new version, re-issuance | *(absent)* | Design (2026-09-18) | 1B (P1.14) |
+| [18 §E](18-kyc-change-propagation.md#e-change-propagation-state-machine) | Change Propagation | `change_propagations`, `propagation_dependents` | Platform router | Impact analysis and delivery tracking for one credential status event | *(absent)* | Design (2026-09-18) | 1B (P1.14) |
+| [18 §F](18-kyc-change-propagation.md#f-change-notification-state-machine-per-dependent) | Change Notification | `change_notifications`, `dependent_states` | Platform → relier | One dependent's notice, delivery and acknowledgement | *(absent)* | Design (2026-09-18) | 1B (P1.14) |
 | [30.21](#3021-single-use-tokens) | Single-Use Tokens | `request_codes`, `share_codes`, `capture_challenges`, `registry_nonces` | Platform | Codes, challenges, nonces | *(absent)* | Implement | 1B |
 | — | Liveness engine internal pipeline | Engine repo | Engine | ML service lifecycle | Outside core | **Outside core**; never exposed as decisions ([05](05-liveness-engine-integration.md)) | — |
 
@@ -48,7 +51,7 @@
    7. inserts `domain_events`, `audit_records`, `outbox`, all in the same transaction.
 3. **Command idempotency.** Every command carries `command_id` (from the `Idempotency-Key`, the outbox message id, or the timer run id). `domain_events` has a unique `(aggregate_id, command_id)`. A replayed command returns the original outcome without re-applying.
 4. **Cross-aggregate transitions** in one transaction lock rows in a fixed order: `(tenant_id, aggregate_type_rank, id)`. Audit chain heads are locked in ascending `tenant_id` order.
-5. **Terminal states are immutable.** No transition leaves a terminal state. Kinds used below: `initial`, `intermediate`, `terminal`.
+5. **Terminal states are immutable.** No transition leaves a terminal state. **Initial states are entered only by creation**, or by a loop on themselves: a transition that changes the row but not the state, such as a provisional block reserving its subject ([§30.9](#309-identity-block)). Kinds used below: `initial`, `intermediate`, `terminal`.
 6. **Time** comes from PostgreSQL `now()` inside the transaction. Timers (sweepers) select due rows with `FOR UPDATE SKIP LOCKED` in batches.
 7. **Provider calls, signing calls and other I/O never run inside a transaction.** Workers claim outbox rows, mark leases, call out, and apply the result in a new transaction.
 8. **Structured errors:** `{code, message, retryable, request_id}` with codes `ILLEGAL_TRANSITION` (409), `PRECONDITION_FAILED` (422), `CONFLICT` (409, retryable), `FORBIDDEN` / `NOT_FOUND` (404 for non-owned).
@@ -419,6 +422,7 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
   [*] --> PROVISIONAL
+  PROVISIONAL --> PROVISIONAL: subject reserved
   PROVISIONAL --> ACTIVE
   PROVISIONAL --> DISCARDED
   ACTIVE --> ACTIVE: version appended
@@ -436,8 +440,9 @@ stateDiagram-v2
 | From | To | Trigger | Actor | Preconditions | DB effect | Domain event | Audit event | Retry | Idempotency | Failure handling |
 |---|---|---|---|---|---|---|---|---|---|---|
 | — | PROVISIONAL | INITIAL or REUSE/CLAIMS session created | SYS:orchestrator | — | Insert block | IdentityBlockProvisioned | IDENTITY_BLOCK_PROVISIONED | NONE | NAT(created_from_session_id) | — |
-| PROVISIONAL | ACTIVE | Session VERIFIED | SYS:orchestrator | Decision VERIFIED; claims version 1 encrypted; duplicate check resolved | `STD` + insert version 1 + `lookup_index` + `cdd_due_at` | IdentityBlockActivated | IDENTITY_BLOCK_ACTIVATED | NONE | CMD | Unique `lookup_index` conflict → session to MANUAL_REVIEW instead |
-| PROVISIONAL | DISCARDED | Session REJECTED / EXPIRED / CANCELLED | SYS:orchestrator | — | `STD` | IdentityBlockDiscarded | IDENTITY_BLOCK_DISCARDED | NONE | CMD | — |
+| PROVISIONAL | PROVISIONAL | Subject reserved: the session's duplicate check, and again immediately before deciding and before a reviewer's VERIFIED | SYS:checks / SYS:orchestrator | Block holds no other subject | `STD` + `lookup_index` set; the unique index makes the claim atomic | IdentityBlockSubjectReserved | IDENTITY_BLOCK_SUBJECT_RESERVED | NONE | CMD (one per session); a block already holding the subject is a read | Unique conflict → classified ([02 §7.2](02-identity-blocks-and-reliance-graph.md#72-contents), "Subject reservation") and decided as a duplicate |
+| PROVISIONAL | ACTIVE | Session VERIFIED | SYS:orchestrator | Decision VERIFIED; claims version 1 encrypted; subject reserved | `STD` + insert version 1 + `cdd_due_at` | IdentityBlockActivated | IDENTITY_BLOCK_ACTIVATED | NONE | CMD | Cannot meet a duplicate: a VERIFIED decision is recorded only while the subject is reserved. If it ever did, the error is reported by the sweep |
+| PROVISIONAL | DISCARDED | Session REJECTED / EXPIRED / CANCELLED | SYS:orchestrator | — | `STD` + `lookup_index` cleared (reservation released; DB `CHECK`) | IdentityBlockDiscarded | IDENTITY_BLOCK_DISCARDED | NONE | CMD | — |
 | ACTIVE | ACTIVE | CDD refresh session VERIFIED | SYS:orchestrator | Block owned; new version differs | `STD` + insert version N+1 + material-change cascade ([02 §7.4](02-identity-blocks-and-reliance-graph.md#74-lifecycle-and-cascades)) | IdentityBlockVersionAppended | IDENTITY_BLOCK_VERSION_APPENDED | NONE | NAT(block_id, source_session_id) | — |
 | ACTIVE | SUSPENDED | Suspend | INST | Reason code | `STD` + credentials ACTIVE → SUSPENDED; reference → SUSPENDED; relier links → SUSPENDED | IdentityBlockSuspended | IDENTITY_BLOCK_SUSPENDED | CLIENT | IK, VER | — |
 | SUSPENDED | ACTIVE | Reinstate | INST | Reason cleared | `STD` + reverse cascade for items suspended by this block suspension | IdentityBlockReinstated | IDENTITY_BLOCK_REINSTATED | CLIENT | IK, VER | — |

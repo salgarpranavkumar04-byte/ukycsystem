@@ -134,6 +134,16 @@ func TestNewRejectsMalformedDefinitions(t *testing.T) {
 			},
 			expect: "initial state",
 		},
+		// A loop that also enters from elsewhere is still an entry.
+		"targets an initial state from itself and another": {
+			mutate: func(d *Definition[st]) {
+				d.Transitions = append(d.Transitions, Transition[st]{
+					Trigger: "rewind", From: []st{sNew, sOpen}, To: sNew,
+					Actors: []ActorKind{ActorService}, Event: "E", Audit: "A",
+				})
+			},
+			expect: "initial state",
+		},
 		"creation into an intermediate state": {
 			mutate: func(d *Definition[st]) { d.Transitions[0].To = sOpen },
 			expect: "neither an initial nor a terminal state",
@@ -429,5 +439,23 @@ func TestACreationMayLandInATerminalState(t *testing.T) {
 	}
 	if _, err := m.Find(notScored, "supersede"); err == nil {
 		t.Fatal("a record created terminal could still be transitioned")
+	}
+}
+
+// An initial state may loop on itself: the row changes, the state does not, and
+// nothing enters it from anywhere else. A provisional identity block reserving
+// its subject is one.
+func TestAnInitialStateMayLoopOnItself(t *testing.T) {
+	def := valid()
+	def.Transitions = append(def.Transitions, Transition[st]{
+		Trigger: "reserve", From: []st{sNew}, To: sNew,
+		Actors: []ActorKind{ActorService}, Event: "Reserved", Audit: "RESERVED",
+	})
+	m, err := New(def)
+	if err != nil {
+		t.Fatalf("New returned %v", err)
+	}
+	if tr, err := m.Find(sNew, "reserve"); err != nil || tr.To != sNew {
+		t.Fatalf("Find(NEW, reserve) = %v, %v", tr, err)
 	}
 }

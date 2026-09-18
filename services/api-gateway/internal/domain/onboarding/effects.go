@@ -81,9 +81,10 @@ func (o *Orchestrator) verify(ctx context.Context, s session, standing policy.St
 		err = o.Blocks.Activate(ctx, req)
 	}
 	if err != nil {
-		// A duplicate found only now — after the duplicate check passed — stays
-		// in DECISION_MADE for an operator. A VERIFIED decision cannot be sent
-		// back to review, and the block must not be activated beside another.
+		// A VERIFIED decision is recorded only while the session holds its
+		// person (reserveSubject), so activation cannot meet a duplicate. If it
+		// ever did, the block must not be activated beside another, and the
+		// error surfaces in the sweep's log rather than passing as a lost race.
 		return Step{}, err
 	}
 	if err := o.retainMaterials(ctx, s); err != nil {
@@ -266,6 +267,21 @@ func (o *Orchestrator) ResolveReview(ctx context.Context, req ResolveRequest) (S
 		if err != nil {
 			return Step{}, err
 		}
+		// A reviewer can verify a session only while it can hold its person.
+		// Another block holding them — an earlier customer record, or a
+		// concurrent onboarding that has since verified — refuses the
+		// resolution here, where the reviewer can still reject instead,
+		// rather than after a VERIFIED resolution nothing could apply.
+		if decision.Outcome == policy.OutcomeVerified {
+			conflict, err := o.reserveSubject(ctx, s)
+			if err != nil {
+				return Step{}, err
+			}
+			if conflict != nil {
+				return Step{}, fsm.PreconditionFailed(ReasonDuplicateBlock,
+					"another identity block holds this person (%s); the session cannot be verified", conflict.Kind)
+			}
+		}
 		if _, err := o.Decisions.Record(ctx, policy.RecordRequest{
 			TenantID: s.tenantID, InstitutionID: s.institutionID, SessionID: s.id, Decision: decision,
 			Actor:      applier.Actor{Kind: fsm.ActorReviewer, ID: req.ReviewerID},
@@ -438,6 +454,15 @@ func (o *Orchestrator) claims(ctx context.Context, s session) (identityblock.Cla
 	if len(docs) == 0 {
 		return identityblock.Claims{}, identityblock.LookupSubject{}, nil, errors.New("onboarding: no verified document to build the block from")
 	}
+	claims, lookup, ids := sessionClaims(docs)
+	return claims, lookup, ids, nil
+}
+
+// sessionClaims builds the claims a session's block would hold, and the
+// subject its lookup index is computed over, from its verified documents. The
+// duplicate check and activation both use it, so what is reserved is what is
+// activated.
+func sessionClaims(docs []verifiedDocument) (identityblock.Claims, identityblock.LookupSubject, []uuid.UUID) {
 	primary := docs[0]
 	claims := identityblock.Claims{SubjectToken: primary.claims.SubjectToken}
 	var ids []uuid.UUID
@@ -452,7 +477,7 @@ func (o *Orchestrator) claims(ctx context.Context, s session) (identityblock.Cla
 		SubjectToken: primary.claims.SubjectToken, PrimaryDocumentType: primary.docType,
 		PrimaryDocumentNumber: primary.claims.DocumentNumber,
 	}
-	return claims, lookup, ids, nil
+	return claims, lookup, ids
 }
 
 func verifiedDocuments(ctx context.Context, db DB, records *ovd.Records, principal string, tenantID, institutionID, sessionID uuid.UUID) ([]verifiedDocument, error) {

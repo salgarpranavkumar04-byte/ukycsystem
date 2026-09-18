@@ -64,6 +64,34 @@ not a document store, not a biometric store, and never a cross-institution recor
 [Holder Biometric Reference](10-state-machines.md#3010-holder-biometric-reference)), scores, other
 institutions' identifiers, global identifiers, plaintext PII, reliance links.
 
+**Subject reservation (Phase 1A, added 2026-09-18).** One person has one block per institution, and that
+is decided when the person is first claimed, not when a block is activated.
+
+- **Reserve at the earliest authoritative check.** A new customer's duplicate check claims the person for
+  the session's provisional block by giving it the lookup index. The unique index on
+  `(institution_id, lookup_index)` makes the claim atomic: of any number of sessions for one person
+  checked at once, exactly one succeeds.
+- **Reserve again before deciding, and before a reviewer's VERIFIED.** A policy may not run the duplicate
+  check, or may accept it UNKNOWN. A VERIFIED decision is therefore recorded only while the reservation is
+  held, and a conflict found at that point is decided as a duplicate. A later session never replaces a
+  VERIFIED decision; historical decisions stay historical ([10 §30.19](10-state-machines.md#3019-decision)).
+- **Release.** A discarded block (session rejected, cancelled or expired) gives the person back. The
+  database requires it.
+- **Classify the conflict.** The block that holds the person says which case it is, as a reason code on the
+  duplicate finding and the decision:
+
+| Holder | Kind (reason code) | Phase 1A route | Target route |
+|---|---|---|---|
+| A provisional block of another in-flight session | `DUPLICATE_CONCURRENT_ONBOARDING` | Manual review | Manual review |
+| An operational block with the same claims | `DUPLICATE_EXISTING_IDENTITY` | Manual review | Reuse of the existing identity (Phase 1B) |
+| An operational block whose claims differ | `DUPLICATE_KYC_CHANGE_SUSPECTED` | Manual review; the institution runs a CDD refresh of the existing block, which is Phase 1A's change flow ([§7.3](#73-versioning-and-cdd-refresh)) | The KYC change flow ([18 §C](18-kyc-change-propagation.md#c-concurrent-and-conflicting-requests)) |
+| A closed, revoked or archived block (the index is kept until purge) | `DUPLICATE_PRIOR_RELATIONSHIP_ENDED` | Manual review | Manual review; a returning customer is an open decision ([16 §47](16-phase-boundaries-and-roadmap.md#47-open-decisions)) |
+
+A reviewer can verify a held duplicate only once the holder is gone, for example a concurrent session
+that was rejected. Otherwise the resolution is refused with `DUPLICATE_BLOCK_FOUND`, and the reviewer
+rejects. Found by the Sprint 1.3 system run, where five simultaneous onboardings of one person all passed
+a check that only looked.
+
 ### 7.3 Versioning and CDD Refresh
 
 - Each CDD refresh is a new `ONBOARDING_FULL` Verification Session of subtype `CDD_REFRESH` against the

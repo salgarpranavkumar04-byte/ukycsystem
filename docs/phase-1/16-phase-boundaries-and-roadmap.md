@@ -73,6 +73,9 @@ flowchart LR
   P110 --> P111[P1.11 Reuse onboarding + reliance links]
   P13 -.-> P112[P1.12 Liveness contract adapter + conformance]
   P112 --> P110
+  P111 --> P114[P1.14 KYC change propagation]
+  P17 --> P114
+  P114 --> P113
   P111 --> P113[P1.13 Failure suite, E2E, review]
   P113 --> G1B{{Gate 1B}}
 ```
@@ -93,8 +96,9 @@ flowchart LR
 | **P1.10** Transfer, holder verification, delivery | Transfer FSM; single-capture holder verification; presentation receipts; delivery materialisation; RP projection; throttles | P1.8, P1.9, P1.12 | `domain/transfer`, `domain/delivery` | T-TR-01…24, T-AZ-04, T-CA-01…04 | XL | P1.12, P1.18 |
 | **P1.11** Reuse onboarding and graph | `ONBOARDING_REUSE` + intake; reliance links + basis + trigger; router; notices; `LINK_ONLY`; holder link challenge | P1.10 | `domain/reliance` | T-GR-01…09, E2E-02 | L | P1.14 |
 | **P1.12** Liveness contract adapter | Provider Contract v1 spec files; HTTP adapter (`UNVALIDATED_MODEL`); conformance suite; engine change list tracked in the engine repo; template extraction and **orchestrated holder biometric enrollment** (moved from P1.5 by product-owner decision, 2026-09-17) | P1.3 (parallel) | `providers/livenesshttp`, `openapi/internal/liveness-provider-v1.yaml` | T-LV-03, T-LV-05…09 | M | P1.11 |
+| **P1.14** KYC change propagation *(added 2026-09-18)* | KYC Change, Change Propagation and Change Notification state machines; `lineage_seq` in PortableCredential; eligibility; minimal notices; `UPDATE_DELIVERY` consent and retrieval; acknowledgements and dependent state; stale report; duplicate routing to the change flow ([18](18-kyc-change-propagation.md)) | P1.7, P1.8, P1.11 | `domain/kycchange`, `domain/propagation` | T-KC-01…17 | L | — |
 | **P1.13** Failure suite, E2E, review | Remaining T-FR; E2E-03…07; threat-model walk-through against implemented controls; docs updated to as-built; Phase Gate 1B review | P1.11 | Updated `docs/phase-1/*`, gate record | All suites green; G-02 | M | P1.19, P1.20 |
-| **Gate 1B** | Full phase-gate checklist | P1.6–P1.13 | Sprint review, retro, phase review | Explicit acceptance | — | — |
+| **Gate 1B** | Full phase-gate checklist | P1.6–P1.14 | Sprint review, retro, phase review | Explicit acceptance | — | — |
 
 ### 44.1 Gate Checklists
 
@@ -212,6 +216,11 @@ under the rule "if a genuine dependency requires a minimal interface early, buil
 | OD-15 | Whether relying parties may accept `SUSPECT` credentials under manual review | Product + security | Phase 2 | Not allowed in Phase 1 |
 | OD-16 | Tenant ↔ institution cardinality beyond 1:1 | Architecture | Phase 5 | 1:1 |
 | OD-17 | Institution-held issuance approval (protects against a compromised core requesting signatures) | Security | Phase 2 | Detective control (signing-log reconciliation) only |
+| OD-18 | A returning customer whose earlier block is closed, revoked or archived: the lookup index is kept until purge, so the person cannot be onboarded again within retention | Product + legal | P1.14 | Manual review (`DUPLICATE_PRIOR_RELATIONSHIP_ENDED`); the reviewer can only reject |
+| OD-19 | Whether holders are offered a standing `UPDATE_DELIVERY` consent at transfer, and its maximum duration | Product + legal | P1.14 | Offered, off by default, at most the reliance validity |
+| OD-20 | Acknowledgement window for change notifications, and the relier escalation when it lapses | Product | P1.14 | 7 days; stale report |
+| OD-21 | Whether a material claim change revokes the predecessor credential or only supersedes it | Product + compliance | P1.14 | Revoke (`MATERIAL_CHANGE`), as [04 §14.5](04-credential-and-presentation.md#145-immutability-and-re-issuance) |
+| OD-22 | Whether an institution may route a suspected-change duplicate onboarding to the change flow without a reviewer | Product + security | P1.14 | Not allowed: reviewer confirms |
 
 **Baseline open questions (BL §33) — status after this package.**
 

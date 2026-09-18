@@ -114,9 +114,19 @@ jobs:
         working-directory: services/api-gateway
         run: go run ./cmd/migrate up
 
+      # The depguard negative test runs golangci-lint itself. The lint action
+      # does not leave the binary on PATH, and a skipped test fails the run.
+      # Pinned: its go.mod needs Go 1.26, which is what go.mod gives this job.
+      - name: golangci-lint on PATH for the tests
+        run: |
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.13.2
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      # scripts/go-test.sh fails on a skipped test as well as a failed one, so a
+      # misconfigured service container cannot turn the evidence into skips.
       - name: Run tests
         working-directory: services/api-gateway
-        run: go test -race -count=1 ./...
+        run: ../../scripts/go-test.sh -race -count=1 ./...
 
       # Stand-in providers compile only under the dev build tag, so the standard
       # run above cannot see them. Without this step their tests never run in CI.
@@ -126,7 +136,7 @@ jobs:
           ENV: dev
         run: |
           go vet -tags dev ./...
-          go test -race -count=1 -tags dev ./internal/providers/... ./internal/e2e/... ./internal/devwiring/...
+          ../../scripts/go-test.sh -race -count=1 -tags dev ./internal/providers/... ./internal/e2e/... ./internal/devwiring/...
 
       - name: Docker build sanity check
         run: docker build -f services/api-gateway/Dockerfile -t ukyc-api-gateway:ci .

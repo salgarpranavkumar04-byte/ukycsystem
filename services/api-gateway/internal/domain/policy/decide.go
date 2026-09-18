@@ -110,6 +110,12 @@ type Input struct {
 	// Score is the session's current score result. Required whenever no gate
 	// failed, because the session only decides after scoring.
 	Score *ScoreRef
+	// SubjectConflict is set when the session could not reserve its person
+	// immediately before deciding, because another block holds them. It names
+	// the kind of duplicate (identityblock.DuplicateKind). A VERIFIED outcome is
+	// recorded only while the reservation is held, so it can always be applied:
+	// a VERIFIED decision is never superseded (§30.19).
+	SubjectConflict string
 }
 
 // Decision is a decision before it is recorded.
@@ -186,7 +192,20 @@ func (p *Policy) Decide(in Input) (Decision, error) {
 		if ruleFires(name, in.Evidence) {
 			outcome = stricter(outcome, ctx.rules[name])
 			reasons = append(reasons, ruleReasons[name])
+			if name == RuleDuplicateBlockFound {
+				reasons = append(reasons, duplicateKinds(in.Evidence)...)
+			}
 		}
+	}
+	if in.SubjectConflict != "" {
+		// The configured route for a duplicate, and review when there is none:
+		// a person another block holds is never verified by omission.
+		route, ok := ctx.rules[RuleDuplicateBlockFound]
+		if !ok {
+			route = OutcomeManualReview
+		}
+		outcome = stricter(outcome, route)
+		reasons = append(reasons, ReasonDuplicateBlockFound, in.SubjectConflict)
 	}
 	if unhandled(ctx, in.Gates, in.Evidence) {
 		// Evidence that says FAIL and that neither a gate nor a rule speaks for
@@ -290,6 +309,23 @@ func unhandled(ctx *Context, verdict gates.Results, evidence []gates.Evidence) b
 		}
 	}
 	return false
+}
+
+// duplicateKinds carries a failed duplicate check's classification onto the
+// decision, so a reviewer sees which kind of duplicate it is.
+func duplicateKinds(evidence []gates.Evidence) []string {
+	var out []string
+	for _, e := range evidence {
+		if e.Type != verification.EvidenceDuplicateCheck || e.Result != verification.ResultFail {
+			continue
+		}
+		for _, r := range e.ReasonCodes {
+			if r != ReasonDuplicateBlockFound {
+				out = append(out, r)
+			}
+		}
+	}
+	return out
 }
 
 func anyResult(evidence []gates.Evidence, t verification.EvidenceType, r verification.Result) bool {

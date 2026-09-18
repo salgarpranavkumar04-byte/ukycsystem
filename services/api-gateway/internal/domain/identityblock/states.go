@@ -27,6 +27,7 @@ const (
 // Triggers.
 const (
 	TriggerProvision     fsm.Trigger = "provision_block"
+	TriggerReserve       fsm.Trigger = "reserve_subject"
 	TriggerActivate      fsm.Trigger = "activate_block"
 	TriggerDiscard       fsm.Trigger = "discard_block"
 	TriggerAppendVersion fsm.Trigger = "append_block_version"
@@ -57,6 +58,15 @@ var Machine = fsm.MustNew(fsm.Definition[State]{
 			Trigger: TriggerProvision, To: StateProvisional,
 			Actors: []fsm.ActorKind{fsm.ActorService},
 			Event:  "IdentityBlockProvisioned", Audit: "IDENTITY_BLOCK_PROVISIONED",
+		},
+		{
+			// The session's duplicate check claims the person for this block
+			// before anything is decided, so two sessions for one person cannot
+			// both be verified (§7.2, "Subject reservation"). The block stays
+			// PROVISIONAL; what changes is that it now holds the lookup index.
+			Trigger: TriggerReserve, From: []State{StateProvisional}, To: StateProvisional,
+			Actors: []fsm.ActorKind{fsm.ActorService},
+			Event:  "IdentityBlockSubjectReserved", Audit: "IDENTITY_BLOCK_SUBJECT_RESERVED",
 		},
 		{
 			Trigger: TriggerActivate, From: []State{StateProvisional}, To: StateActive,

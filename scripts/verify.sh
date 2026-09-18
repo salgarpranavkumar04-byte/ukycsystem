@@ -54,18 +54,13 @@ golangci-lint run --build-tags dev
 step "migrations are current"
 go run ./cmd/migrate up
 
+# Both runs fail on a skipped test as well as a failed one: a test that skipped
+# for want of a database or a tool proves nothing (scripts/test-report.py).
 step "tests (race detector)"
-out="$(mktemp)"
-if ! go test -race -count=1 ./... >"$out" 2>&1; then
-  grep -vE '\[no test files\]|^ok' "$out" || true
-  rm -f "$out"
-  exit 1
-fi
-grep -cE '^ok' "$out" | xargs printf '%s packages passed\n'
-rm -f "$out"
+"$root/scripts/go-test.sh" -race -count=1 ./...
 
 step "tests under the dev build tag (stand-in providers, end to end)"
-go test -race -count=1 -tags dev ./internal/providers/... ./internal/e2e/... ./internal/devwiring/...
+"$root/scripts/go-test.sh" -race -count=1 -tags dev ./internal/providers/... ./internal/e2e/... ./internal/devwiring/...
 
 step "PII lint"
 cd "$root"

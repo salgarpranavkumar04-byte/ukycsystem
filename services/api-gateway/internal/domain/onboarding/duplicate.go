@@ -24,6 +24,12 @@ const ReasonDuplicateBlock = identityblock.ReasonDuplicateBlock
 // DuplicateProvider answers DUPLICATE_CHECK: does the institution already hold
 // a block for this person? It is a core rule over the institution's own index,
 // run through the worker like any check so it gets the same leases and retries.
+//
+// For a new customer it does more than look: it reserves the person for the
+// session's provisional block (identityblock.Blocks.Reserve), so that of two
+// sessions for one person checked at the same moment, exactly one passes. A
+// check that only looked would let both pass, both be decided VERIFIED, and
+// one then fail to activate — a VERIFIED decision nothing could apply.
 type DuplicateProvider struct {
 	db        DB
 	records   *ovd.Records
@@ -63,19 +69,33 @@ func (p *DuplicateProvider) Evaluate(ctx context.Context, req verification.Provi
 	}
 	primary := docs[0]
 
-	var class string
-	var ownBlock *uuid.UUID
+	var (
+		class    string
+		subtype  string
+		ownBlock *uuid.UUID
+	)
 	if err := p.db.QueryRow(ctx, `
-		SELECT o.source_provider_class, s.block_id
+		SELECT o.source_provider_class, s.subtype, s.block_id
 		  FROM ovd_records o JOIN verification_sessions s ON s.session_id = o.session_id
-		 WHERE o.ovd_id = $1`, primary.id).Scan(&class, &ownBlock); err != nil {
+		 WHERE o.ovd_id = $1`, primary.id).Scan(&class, &subtype, &ownBlock); err != nil {
 		return verification.Finding{}, fmt.Errorf("onboarding: read document class: %w", err)
 	}
 
-	existing, found, err := p.blocks.FindDuplicate(ctx, req.InstitutionID, identityblock.LookupSubject{
-		SubjectToken: primary.claims.SubjectToken, PrimaryDocumentType: primary.docType,
-		PrimaryDocumentNumber: primary.claims.DocumentNumber,
-	})
+	claims, lookup, _ := sessionClaims(docs)
+	reserve := identityblock.ReserveRequest{
+		TenantID: req.TenantID, InstitutionID: req.InstitutionID, Lookup: lookup, Claims: claims,
+		CommandID: reserveCommand(req.SessionID),
+	}
+	if ownBlock != nil {
+		reserve.BlockID = *ownBlock
+	}
+	var conflict *identityblock.Conflict
+	if subtype == "INITIAL" && ownBlock != nil {
+		conflict, err = p.blocks.Reserve(ctx, reserve)
+	} else {
+		// A refresh already holds its own block; a duplicate is a different one.
+		conflict, err = p.blocks.ClassifyExisting(ctx, reserve)
+	}
 	if err != nil {
 		return verification.Finding{}, err
 	}
@@ -87,11 +107,16 @@ func (p *DuplicateProvider) Evaluate(ctx context.Context, req verification.Provi
 		Result: verification.ResultPass, Provenance: prov, InputDigest: input[:],
 		ObservedAt: time.Now().Add(-time.Second), ValidFor: 24 * time.Hour,
 	}
-	// A refresh finds its own block, which is not a duplicate of itself.
-	if found && (ownBlock == nil || existing != *ownBlock) {
-		f.Result, f.ReasonCodes = verification.ResultFail, []string{ReasonDuplicateBlock}
+	if conflict != nil {
+		f.Result, f.ReasonCodes = verification.ResultFail, []string{ReasonDuplicateBlock, string(conflict.Kind)}
 	}
 	return f, nil
+}
+
+// reserveCommand is the one command a session reserves its person under, from
+// whichever step gets there first.
+func reserveCommand(sessionID uuid.UUID) string {
+	return "onboarding:" + sessionID.String() + ":reserve-subject"
 }
 
 func serviceAuthz(principal string, institutionID, sessionID uuid.UUID) keyprovider.DecryptAuthorization {

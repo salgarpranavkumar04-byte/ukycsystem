@@ -2,7 +2,7 @@
 
 > **Status: ACCEPTED — this is the implementation baseline for Phase 1.**
 > - **Phase 0 gate passed and Phase 1 is unlocked** (2026-09-16). See `docs/phase-status.md`.
-> - **All 25 ADRs are accepted**, including [ADR-001](adr/ADR-001-advanced-phase-1-core.md) (Phase 1A then Phase 1B, building the full advanced core).
+> - **ADR-001 to ADR-025 are accepted** (ADR-026, KYC change propagation, is proposed 2026-09-18), including [ADR-001](adr/ADR-001-advanced-phase-1-core.md) (Phase 1A then Phase 1B, building the full advanced core).
 > - `docs/identity-gateway-roadmap.md` and `docs/identity-gateway-tech-stack.md` have been amended to match.
 > - Implementation progress is tracked in `docs/phase-status.md`; epics are in [16 §44](16-phase-boundaries-and-roadmap.md#44-implementation-roadmap).
 > - Last updated: 2026-09-16.
@@ -113,10 +113,11 @@ Prompt*. It:
 | 47 | Open decisions | [16 §47](16-phase-boundaries-and-roadmap.md#47-open-decisions) |
 | 48 | Final architecture diagram | [01 §48](01-overview-scope-principles.md#48-final-architecture-diagram) |
 | 49 | Architecture quality assessment | [17 §49](17-risk-register-and-quality-assessment.md#49-architecture-quality-assessment) |
+| — | KYC change propagation and dependent-system synchronisation (added 2026-09-18, Phase 1B) | [18](18-kyc-change-propagation.md) |
 
 ## 45. ADRs
 
-All ADRs have status **Accepted** (2026-09-16).
+ADR-001 to ADR-025 have status **Accepted** (2026-09-16). ADR-026 is **Proposed** (2026-09-18).
 
 **Required by the Master Prompt:**
 
@@ -152,6 +153,7 @@ All ADRs have status **Accepted** (2026-09-16).
 | [ADR-023](adr/ADR-023-per-claim-salted-commitments.md) | Per-claim salted commitments and keyed audit hashes |
 | [ADR-024](adr/ADR-024-liveness-provider-contract-v1.md) | Liveness Provider Contract v1 |
 | [ADR-025](adr/ADR-025-static-fsm-tables-and-transactional-audit.md) | Static FSM tables with transactional events, audit and outbox |
+| [ADR-026](adr/ADR-026-kyc-change-propagation.md) | KYC change propagation: issuer-owned change, platform-routed, consent-bound delivery (**Proposed**, 2026-09-18; Phase 1B) |
 
 ## Headline Results
 

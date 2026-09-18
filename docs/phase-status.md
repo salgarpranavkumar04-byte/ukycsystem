@@ -1,10 +1,11 @@
 # uKYC — Project Phase Status
 
 _Last updated: 2026-09-18 — **Phase 1A: Sprint 1.3 pushed; Gate 1A NOT yet passed.** Gate evaluation in
-`docs/phase-1/gate-1a-record.md` (6 met, 2 partial, 1 open). What remains: CI green on GitHub for
-`feature/phase-1a-sprint-1.3-gate-closure`; a fix for concurrent onboardings of one person, found by the
-system run and waiting on a product-owner decision; then product-owner acceptance. Phase 0 gate passed
-2026-09-16; ADR-001 accepted._
+`docs/phase-1/gate-1a-record.md` (7 met, 1 partial, 1 open). Sprint 1.3 batches 1–7 and the system-run
+fixes are merged (PR #4, #5). What remains: batch 8 and 9 merged with CI green on GitHub (the product owner
+confirms CI, since the repository is private), then product-owner acceptance.
+Phase 0 gate passed 2026-09-16; ADR-001 accepted. A new Phase 1B requirement, KYC change propagation, is
+designed (`docs/phase-1/18-kyc-change-propagation.md`, ADR-026 proposed)._
 
 **Bring this file into any new planning chat**, along with `identity-gateway-tech-stack.md`,
 `identity-gateway-roadmap.md`, and `cloud-development-production-plan.md`. Together they're
@@ -19,7 +20,7 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 
 ```
 Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-16)
-Phase 1A — Core Onboarding Skeleton            IN PROGRESS — Sprint 1.3 pushed; Gate 1A awaiting CI, one fix, acceptance
+Phase 1A — Core Onboarding Skeleton            IN PROGRESS — Sprint 1.3 pushed; Gate 1A awaiting CI + acceptance
 Phase 1B — Reusable Credential Core            NOT STARTED (starts after Gate 1A)
 Phase 2 — Core Hardening                       LOCKED
 Phase 3 — AI/ML Platform                       LOCKED
@@ -169,11 +170,19 @@ retrospective are in `docs/phase-1/sprint-1.2-plan.md`.
 - [x] System run (2026-09-18): a fresh database, the real gateway and `trustctl`, two banks, 69 checks
       over HTTP, all passing after two fixes (a document-source timeout that dropped the connection, and
       `LOG_LEVEL` never being applied). Details in `docs/phase-1/sprint-1.3-plan.md`, System Run.
-- [ ] **Gate 1A** — NOT PASSED. 6 of 9 items met.
-  - Item 1: CI green on GitHub. The branch is pushed; the PR is to be opened.
-  - Item 6: concurrent onboardings of one person leave all but one session stuck in `DECISION_MADE`.
-    The fix waits on a product-owner decision.
+- [x] Sprint 1.3 batch 8 (2026-09-18): concurrent duplicate onboarding.
+  - Subject reservation at the duplicate check, before deciding and before a reviewer's VERIFIED.
+  - Release on discard, as a database rule (migration 000016).
+  - Four duplicate kinds, routed to review in 1A.
+  - System run re-done on a fresh database: 54 of 54 checks.
+- [x] Sprint 1.3 batch 9 (2026-09-18): `verify.sh` and CI fail on a skipped test as well as a failed one
+      (`scripts/go-test.sh`), so the gate's evidence cannot silently skip.
+- [ ] **Gate 1A** — NOT PASSED. 7 of 9 items met.
+  - Item 1: CI green on GitHub. Batches 1–7 and the fixes are merged (PR #4, #5); batches 8–9 are in the
+    next PR. CI results are confirmed by the product owner.
   - Item 9: product-owner acceptance.
+- Phase 1B addition, designed and not built: KYC change propagation (epic P1.14,
+  `docs/phase-1/18-kyc-change-propagation.md`, ADR-026 proposed, OD-18 to OD-22 open).
 - Decided: orchestrated holder biometric enrollment is Gate 1B (with P1.12). Before P1.12, ask for the
   current liveness engine path.
 
@@ -209,6 +218,15 @@ retrospective are in `docs/phase-1/sprint-1.2-plan.md`.
   - `ovd-uploads` and the institution OSV review path move to Phase 4, the mock ecosystem.
   - `capture-challenges` stay in Phase 1B.
   - The Sprint 1.3 branch is not pushed until the product owner asks.
+- **Concurrent duplicate onboarding (2026-09-18, product owner).** Detect at the earliest authoritative
+  identity check, with an atomic reservation and explicit routing: concurrent duplicate → review; existing
+  identity → reuse (1B); suspected KYC change → change flow (1B); unknown → review. A later session never
+  replaces a VERIFIED decision. Built in Phase 1A with every route going to review until 1B.
+- **KYC change propagation (2026-09-18, product owner).** A new requirement: changes to verified data flow
+  to dependent institutions as new block versions and successor credentials, with per-dependent delivery and
+  acknowledgement tracking and no rewritten history. Assigned to Phase 1B (it needs credentials, signing,
+  the verifier and reliance links) and designed in `docs/phase-1/18-kyc-change-propagation.md`. The issuer
+  stays blind to its dependents; updates reach only institutions with a reliance link and consent.
 - **Runtime configuration (2026-09-18).** Setting `SECRETS_PATH` enables the onboarding API and the
   gateway's background work. It then requires `ENV` (no default), `BLOB_PATH` and `POLICY_PATH`, and the
   gateway refuses to start without its keys. Compose empties these for the container, which serves its
