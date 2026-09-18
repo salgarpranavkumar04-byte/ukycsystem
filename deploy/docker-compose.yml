@@ -36,6 +36,14 @@ services:
       - "8080:8080"
     env_file:
       - ../../.env
+    environment:
+      # The keyring, blob store and policies are host paths in .env, and the
+      # container cannot see them. Emptied here so the container serves its
+      # health check rather than failing to start on keys it cannot read; run
+      # the gateway with "go run ./cmd/api-gateway" for the onboarding API.
+      SECRETS_PATH: ""
+      BLOB_PATH: ""
+      POLICY_PATH: ""
     depends_on:
       postgres:
         condition: service_healthy

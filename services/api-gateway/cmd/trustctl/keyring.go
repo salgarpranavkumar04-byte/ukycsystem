@@ -38,24 +38,12 @@ func keyringInit(args []string) error {
 		return errors.New("--institution is required")
 	}
 
-	root := *path
-	if root == "" {
-		root = os.Getenv("SECRETS_PATH")
-	}
-	if root == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return fmt.Errorf("no --path and no SECRETS_PATH: %w", err)
-		}
-		root = filepath.Join(home, ".ukyc", "secrets")
+	root, err := keyringRoot(*path)
+	if err != nil {
+		return err
 	}
 
-	env := os.Getenv("ENV")
-	if env == "" {
-		env = "dev"
-	}
-
-	provider, err := keyprovider.NewLocalKeyring(root, env, noAudit{})
+	provider, err := keyprovider.NewLocalKeyring(root, keyringEnv(), noAudit{})
 	if err != nil {
 		return err
 	}
@@ -93,22 +81,11 @@ func keyringPlatform(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	root := *path
-	if root == "" {
-		root = os.Getenv("SECRETS_PATH")
+	root, err := keyringRoot(*path)
+	if err != nil {
+		return err
 	}
-	if root == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return fmt.Errorf("no --path and no SECRETS_PATH: %w", err)
-		}
-		root = filepath.Join(home, ".ukyc", "secrets")
-	}
-	env := os.Getenv("ENV")
-	if env == "" {
-		env = "dev"
-	}
-	provider, err := keyprovider.NewLocalKeyring(root, env, noAudit{})
+	provider, err := keyprovider.NewLocalKeyring(root, keyringEnv(), noAudit{})
 	if err != nil {
 		return err
 	}
@@ -123,4 +100,55 @@ func keyringPlatform(args []string) error {
 	fmt.Fprintln(os.Stderr, "\nA development key on the application's own filesystem. Institutions pin the public key\n"+
 		"out of band in Phase 1A; the Phase 1B trust registry certifies it instead.")
 	return nil
+}
+
+// keyringDigest generates a new version of every digest key: the HMAC keys
+// behind event payload digests, check input digests and lookup indexes.
+//
+// The gateway loads the newest version at start. Stored digests name the version
+// that made them, but Phase 1A loads one version only and has no re-indexing:
+// after a rotation, duplicate lookups no longer match blocks indexed under the
+// earlier version. Generate once per development keyring.
+func keyringDigest(args []string) error {
+	fs := flag.NewFlagSet("keyring digest", flag.ContinueOnError)
+	path := fs.String("path", "", "keyring root; defaults to SECRETS_PATH")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	root, err := keyringRoot(*path)
+	if err != nil {
+		return err
+	}
+	provider, err := keyprovider.NewLocalKeyring(root, keyringEnv(), noAudit{})
+	if err != nil {
+		return err
+	}
+	version, err := provider.GenerateDigestKeys()
+	if err != nil {
+		return err
+	}
+	fmt.Printf("wrote %s\n", filepath.Join(root, "digest", fmt.Sprintf("v%d", version)))
+	fmt.Fprintln(os.Stderr, "\nDevelopment digest keys on the application's own filesystem. Phase 2 moves them to OpenBao.")
+	return nil
+}
+
+func keyringRoot(flagPath string) (string, error) {
+	if flagPath != "" {
+		return flagPath, nil
+	}
+	if root := os.Getenv("SECRETS_PATH"); root != "" {
+		return root, nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("no --path and no SECRETS_PATH: %w", err)
+	}
+	return filepath.Join(home, ".ukyc", "secrets"), nil
+}
+
+func keyringEnv() string {
+	if env := os.Getenv("ENV"); env != "" {
+		return env
+	}
+	return "dev"
 }

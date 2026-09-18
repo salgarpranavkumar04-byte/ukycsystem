@@ -55,8 +55,9 @@ Copy the template and create the local keyring directory:
 
 ```bash
 cp .env.example .env          # .env is gitignored
-$EDITOR .env                  # set SECRETS_PATH to a real path you own
-mkdir -p ~/.ukyc/secrets && chmod 700 ~/.ukyc/secrets
+$EDITOR .env                  # set ENV, SECRETS_PATH, BLOB_PATH and POLICY_PATH
+mkdir -p ~/.ukyc/secrets ~/.ukyc/blobs ~/.ukyc/policies
+chmod 700 ~/.ukyc/secrets
 ```
 
 The service reads plain environment variables, so source `.env` before running
@@ -82,11 +83,33 @@ go run ./cmd/migrate steps -n -1
 go run ./cmd/migrate down      # roll everything back; destroys data
 ```
 
+### Trust material
+
+The gateway refuses to start with `SECRETS_PATH` set but the keys missing, so
+create them once. They are development keys on your own filesystem, which is not
+custody: Phase 2 moves them to OpenBao.
+
+```bash
+cd services/api-gateway
+go run ./cmd/trustctl keyring digest                              # HMAC keys
+go run ./cmd/trustctl keyring platform --purpose registry_ops     # signs audit checkpoints
+go run ./cmd/trustctl keyring init --institution <institution_id> # one per institution
+```
+
+Each institution also needs a policy file in `POLICY_PATH` (see
+`internal/domain/policy/testdata/policy-dev.yaml`). Policies are read at start,
+so adding an institution means restarting the gateway.
+
 ### Running the service and tests
 
 ```bash
 cd services/api-gateway
 go run ./cmd/api-gateway
+
+# With the stand-in providers, for local demonstrations (ENV=dev only).
+# Register the stand-in document issuer once, then serve:
+go run -tags dev ./cmd/api-gateway-dev seed-standin-issuer
+go run -tags dev ./cmd/api-gateway-dev
 
 # Run tests (integration tests need the env vars above)
 go test -race -count=1 ./...

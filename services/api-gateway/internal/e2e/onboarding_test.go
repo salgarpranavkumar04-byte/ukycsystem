@@ -37,7 +37,7 @@ import (
 	"ukyc/services/api-gateway/internal/providers/standin"
 )
 
-const standinIssuerID = "standin-document-issuer"
+const standinIssuerID = standin.DocumentIssuerID
 
 const policyYAML = `policy_version: policy-v1.0.0
 institution_id: %s

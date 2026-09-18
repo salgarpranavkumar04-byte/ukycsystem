@@ -19,18 +19,22 @@ func moduleRoot(t *testing.T) string {
 }
 
 // The first of the four controls that keep stand-in providers out of a real
-// deployment: without the dev build tag, the package compiles to nothing.
+// deployment: without the dev build tag, these packages compile to nothing —
+// the stand-ins, the wiring that installs them, and the entry point that runs
+// that wiring.
 func TestAStandardBuildContainsNoStandInCode(t *testing.T) {
-	cmd := exec.Command("go", "list", "-f", "{{len .GoFiles}}", "./internal/providers/standin/")
-	cmd.Dir = moduleRoot(t)
-	out, err := cmd.CombinedOutput()
-	// go list reports an error when build constraints exclude every file,
-	// which is exactly the outcome wanted.
-	if err == nil && strings.TrimSpace(string(out)) != "0" {
-		t.Fatalf("a build without the dev tag includes %s stand-in files", strings.TrimSpace(string(out)))
-	}
-	if err != nil && !strings.Contains(string(out), "build constraints exclude all Go files") {
-		t.Fatalf("unexpected go list failure: %v\n%s", err, out)
+	for _, pkg := range []string{"./internal/providers/standin/", "./internal/devwiring/", "./cmd/api-gateway-dev/"} {
+		cmd := exec.Command("go", "list", "-f", "{{len .GoFiles}}", pkg)
+		cmd.Dir = moduleRoot(t)
+		out, err := cmd.CombinedOutput()
+		// go list reports an error when build constraints exclude every file,
+		// which is exactly the outcome wanted.
+		if err == nil && strings.TrimSpace(string(out)) != "0" {
+			t.Fatalf("a build without the dev tag includes %s files from %s", strings.TrimSpace(string(out)), pkg)
+		}
+		if err != nil && !strings.Contains(string(out), "build constraints exclude all Go files") {
+			t.Fatalf("unexpected go list failure for %s: %v\n%s", pkg, err, out)
+		}
 	}
 }
 
@@ -53,6 +57,10 @@ func TestTheServiceBinaryDoesNotImportStandIns(t *testing.T) {
 		}
 		if strings.Contains(string(out), "internal/providers/standin") {
 			t.Fatalf("cmd/api-gateway depends on the stand-in package with tags=%q", tags)
+		}
+		// The development wiring is how a stand-in reaches a running service.
+		if strings.Contains(string(out), "internal/devwiring") {
+			t.Fatalf("cmd/api-gateway depends on the development wiring with tags=%q", tags)
 		}
 		// The test stack wires scripted providers and a fake document source;
 		// it is support for tests, never part of the service.

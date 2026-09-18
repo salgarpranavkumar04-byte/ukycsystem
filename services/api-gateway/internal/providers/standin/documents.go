@@ -11,6 +11,7 @@ import (
 
 	"ukyc/services/api-gateway/internal/crypto/signing"
 	"ukyc/services/api-gateway/internal/domain/ovd"
+	"ukyc/services/api-gateway/internal/domain/verification"
 )
 
 // DocumentIssuerKeyID is the stand-in document issuer's key, registered in the
@@ -18,6 +19,9 @@ import (
 // keys, so a key trusted to sign a driving licence is never trusted to sign a
 // credential (§12.5).
 const DocumentIssuerKeyID = "standin-document-issuer-1"
+
+// DocumentIssuerID names the stand-in in the DOCUMENT_ISSUER trust list.
+const DocumentIssuerID = "standin-document-issuer"
 
 // DocumentPayload is the signed content of a stand-in document.
 //
@@ -58,6 +62,12 @@ func NewDocumentSource(env string) (*DocumentSource, error) {
 
 // IssuerKey is the public key a SourceDocumentVerifier trusts for this source.
 func (s *DocumentSource) IssuerKey() signing.Key { return s.issuer.RegistryKey() }
+
+// IssuerID names the source in the DOCUMENT_ISSUER trust list.
+func (s *DocumentSource) IssuerID() string { return DocumentIssuerID }
+
+// ProviderClass marks every finding derived from a stand-in document.
+func (s *DocumentSource) ProviderClass() verification.ProviderClass { return verification.ClassStandIn }
 
 // ErrNoDocument is returned for a fixture the source holds no document for.
 var ErrNoDocument = errors.New("standin: no source document for this fixture")

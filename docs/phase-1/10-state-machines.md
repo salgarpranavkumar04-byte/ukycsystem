@@ -244,6 +244,10 @@ stateDiagram-v2
   with deterministic command ids, and the session transition comes last. That work is scheduling checks,
   moving OVD records, activating or discarding the block, and retaining raw material. A crash leaves the
   session in its state, and the next `Advance` replays finished steps and continues.
+- **Who calls `Advance`.** The gateway's outbox consumer does, the moment a check ends, and the
+  `session-driver` job does it again for every session in a state that can move without new input. The
+  job is the safety net for a message lost or a crash mid-way; neither path is required for the other to
+  work. `TIMER` rows are the `session-expiry` job (`internal/service`).
 - **Capture subject.** The capture is submitted by the institution (`SubmitCapture`) and names the
   liveness subject. Identity match, biometric authentication and screening run on the same subject;
   the duplicate check runs on the session.
@@ -856,6 +860,8 @@ stateDiagram-v2
   checkpoint is ACKNOWLEDGED when a row exists in the append-only `audit_checkpoint_acknowledgments`.
 - **The database admits only a true checkpoint.** A new checkpoint must be the next number, cover a later
   record than the one before, and carry that record's actual hash.
+- **Who runs it.** The gateway's `audit-checkpoints` job (`internal/service`) walks the chains it is
+  responsible for and issues each one that is due. Nothing external schedules it.
 - **Cadence.** A checkpoint is issued every 1000 records or every 5 minutes. The checkpointer's own
   ISSUED and ACKNOWLEDGED records do not count, so an idle tenant is not checkpointed forever. Concurrent
   issuers settle on one checkpoint per head.

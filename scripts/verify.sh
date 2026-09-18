@@ -56,7 +56,7 @@ grep -cE '^ok' "$out" | xargs printf '%s packages passed\n'
 rm -f "$out"
 
 step "tests under the dev build tag (stand-in providers, end to end)"
-go test -race -count=1 -tags dev ./internal/providers/... ./internal/e2e/...
+go test -race -count=1 -tags dev ./internal/providers/... ./internal/e2e/... ./internal/devwiring/...
 
 step "PII lint"
 cd "$root"

@@ -63,3 +63,38 @@ func TestPlatformSigningKeysRotateAndStayScoped(t *testing.T) {
 		t.Fatal("the local keyring started with ENV=prod")
 	}
 }
+
+func TestDigestKeysRotateAndRefuseLooseFiles(t *testing.T) {
+	root := t.TempDir()
+	p, err := keyprovider.NewLocalKeyring(root, "dev", refuseUnwrap{})
+	if err != nil {
+		t.Fatalf("NewLocalKeyring: %v", err)
+	}
+	if _, err := p.DigestKeyring(); !errors.Is(err, keyprovider.ErrNoDigestKeys) {
+		t.Fatalf("a keyring before any digest keys: %v", err)
+	}
+	if v, err := p.GenerateDigestKeys(); err != nil || v != 1 {
+		t.Fatalf("generate: %d %v", v, err)
+	}
+	first, err := p.DigestKeyring()
+	if err != nil || first.Version() != 1 {
+		t.Fatalf("DigestKeyring: %v", err)
+	}
+	a, _, _ := first.HMAC("audit", []byte("x"))
+	if _, err := p.GenerateDigestKeys(); err != nil {
+		t.Fatalf("rotate: %v", err)
+	}
+	second, err := p.DigestKeyring()
+	if err != nil || second.Version() != 2 {
+		t.Fatalf("after rotation: %v", err)
+	}
+	if b, _, _ := second.HMAC("audit", []byte("x")); string(a) == string(b) {
+		t.Fatal("a new version produced the same digest")
+	}
+	if err := os.Chmod(filepath.Join(root, "digest", "v2", "index.key"), 0o644); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	if _, err := p.DigestKeyring(); err == nil {
+		t.Fatal("a world-readable digest key was loaded")
+	}
+}

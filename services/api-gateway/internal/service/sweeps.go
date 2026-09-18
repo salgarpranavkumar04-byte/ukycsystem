@@ -1,0 +1,271 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"ukyc/services/api-gateway/internal/domain/biometricref"
+	"ukyc/services/api-gateway/internal/domain/consent"
+	"ukyc/services/api-gateway/internal/domain/identityblock"
+	"ukyc/services/api-gateway/internal/domain/onboarding"
+	"ukyc/services/api-gateway/internal/domain/ovd"
+	"ukyc/services/api-gateway/internal/domain/verification"
+	"ukyc/services/api-gateway/internal/idempotency"
+	"ukyc/services/api-gateway/internal/kernel/checkpoint"
+	"ukyc/services/api-gateway/internal/kernel/fsm"
+)
+
+type sweeps struct {
+	pool        *pgxpool.Pool
+	tenants     []uuid.UUID
+	orch        *onboarding.Orchestrator
+	consents    *consent.Consents
+	references  *biometricref.References
+	blocks      *identityblock.Blocks
+	materials   *ovd.Materials
+	checkpoints *checkpoint.Issuer
+	idempotency *idempotency.Store
+	leases      *verification.LeaseSweeper
+}
+
+const (
+	// batch is how many due items one page reads.
+	batch = 100
+	// maxPages bounds one run, so a large backlog cannot hold a job's
+	// goroutine for an unbounded time.
+	maxPages = 20
+)
+
+// jobs are the timer-driven transitions of §30 ("SYS:sweeper", "TIMER").
+func jobs(unit time.Duration, s sweeps) []Job {
+	if unit <= 0 {
+		unit = 5 * time.Second
+	}
+	return []Job{
+		{Name: "session-driver", Every: unit, Run: s.driveSessions},
+		{Name: "check-leases", Every: unit, Run: s.leases.Sweep},
+		{Name: "session-expiry", Every: 2 * unit, Run: s.expireSessions},
+		{Name: "consent-expiry", Every: 12 * unit, Run: s.expireConsents},
+		{Name: "reference-expiry", Every: 12 * unit, Run: s.expireReferences},
+		{Name: "reference-destruction", Every: 12 * unit, Run: s.destroyReferences},
+		{Name: "block-archive", Every: 12 * unit, Run: s.archiveBlocks},
+		{Name: "block-purge", Every: 60 * unit, Run: s.purgeBlocks},
+		{Name: "material-purge", Every: 12 * unit, Run: s.purgeMaterials},
+		{Name: "audit-checkpoints", Every: 6 * unit, Run: s.issueCheckpoints},
+		{Name: "idempotency-sweep", Every: 60 * unit, Run: func(ctx context.Context) (int, error) {
+			n, err := s.idempotency.Sweep(ctx, 1000)
+			return int(n), err
+		}},
+	}
+}
+
+type item struct{ tenant, id uuid.UUID }
+
+// sweep pages through the due items of a query and applies fn to each.
+//
+// The query selects (tenant_id, id) and takes three arguments: the tenant
+// filter, the page size, and a cursor to read past. Paging by id rather than by
+// due time is what keeps one item that always fails from starving the rest: the
+// cursor moves past it either way, and the next run tries it again from the
+// start.
+//
+// A single item's failure is likewise not the batch's failure. Losing a race to
+// another instance is ordinary, and anything else is reported once the page is
+// done rather than stopping the sweep, because the items behind it are
+// unrelated records with their own deadlines.
+func (s sweeps) sweep(ctx context.Context, sql string, fn func(item) error) (int, error) {
+	var (
+		moved  int
+		cursor = uuid.Nil
+		failed error
+	)
+	for range maxPages {
+		rows, err := s.pool.Query(ctx, sql, s.tenantFilter(), batch, cursor)
+		if err != nil {
+			return moved, fmt.Errorf("service: find due items: %w", err)
+		}
+		var page []item
+		for rows.Next() {
+			var it item
+			if err := rows.Scan(&it.tenant, &it.id); err != nil {
+				rows.Close()
+				return moved, err
+			}
+			page = append(page, it)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return moved, fmt.Errorf("service: read due items: %w", err)
+		}
+
+		for _, it := range page {
+			cursor = it.id
+			switch err := fn(it); {
+			case err == nil:
+				moved++
+			case raced(err):
+			case failed == nil:
+				failed = err
+			}
+		}
+		if len(page) < batch {
+			break
+		}
+	}
+	return moved, failed
+}
+
+// raced reports whether an error is another instance having got there first, or
+// a guard that will hold again next time — a legal hold, a review not yet
+// resolved. Neither is a fault.
+func raced(err error) bool {
+	return fsm.IsCode(err, fsm.CodeConflict) ||
+		fsm.IsCode(err, fsm.CodeIllegalTransition) ||
+		fsm.IsCode(err, fsm.CodePreconditionFailed) ||
+		fsm.IsCode(err, fsm.CodeNotFound)
+}
+
+// tenantFilter is nil for every tenant, which is what a deployment runs.
+func (s sweeps) tenantFilter() []uuid.UUID {
+	if len(s.tenants) == 0 {
+		return nil
+	}
+	return s.tenants
+}
+
+// scoped is the tenant filter and cursor every due query carries.
+const scoped = `($1::uuid[] IS NULL OR %s.tenant_id = ANY($1))`
+
+// driveSessions advances sessions that can move without new input. The outbox
+// handler normally does this the moment a check ends; this is the safety net
+// for a message lost, a crash mid-way, or a decision whose effects failed.
+func (s sweeps) driveSessions(ctx context.Context) (int, error) {
+	return s.sweep(ctx, `
+		SELECT s.tenant_id, s.session_id FROM verification_sessions s
+		 WHERE `+fmt.Sprintf(scoped, "s")+` AND s.session_id > $3
+		   AND (s.state IN ('DOCUMENT_PENDING', 'LIVENESS_PENDING', 'IDENTITY_PENDING', 'LIVENESS_VERIFIED',
+		                    'IDENTITY_VERIFIED', 'SCORING', 'DECISION_MADE')
+		    OR (s.state = 'CREATED' AND EXISTS (SELECT 1 FROM ovd_records o WHERE o.session_id = s.session_id))
+		    OR (s.state = 'MANUAL_REVIEW' AND EXISTS (
+		          SELECT 1 FROM decisions d
+		           WHERE d.session_id = s.session_id AND d.state = 'FINAL'
+		             AND d.decision_type = 'MANUAL_REVIEW_RESOLUTION')))
+		 ORDER BY s.session_id LIMIT $2`,
+		func(it item) error { return advance(ctx, s.orch, it.tenant, it.id) })
+}
+
+func (s sweeps) expireSessions(ctx context.Context) (int, error) {
+	return s.sweep(ctx, `
+		SELECT tenant_id, session_id FROM verification_sessions s
+		 WHERE `+fmt.Sprintf(scoped, "s")+` AND s.session_id > $3
+		   AND ((state IN ('CREATED', 'DOCUMENT_PENDING', 'DOCUMENT_VERIFIED', 'LIVENESS_PENDING', 'LIVENESS_VERIFIED',
+		                   'IDENTITY_PENDING', 'IDENTITY_VERIFIED') AND expires_at < now())
+		    OR (state = 'MANUAL_REVIEW' AND review_due_at < now()))
+		 ORDER BY s.session_id LIMIT $2`,
+		func(it item) error {
+			_, err := s.orch.Expire(ctx, it.tenant, it.id)
+			return err
+		})
+}
+
+func (s sweeps) expireConsents(ctx context.Context) (int, error) {
+	return s.sweep(ctx, `
+		SELECT tenant_id, consent_id FROM consents c
+		 WHERE `+fmt.Sprintf(scoped, "c")+` AND c.consent_id > $3
+		   AND state = 'GRANTED' AND valid_until < now()
+		 ORDER BY c.consent_id LIMIT $2`,
+		func(it item) error { return s.consents.Expire(ctx, it.tenant, it.id, "sweep:expire:"+it.id.String()) })
+}
+
+func (s sweeps) expireReferences(ctx context.Context) (int, error) {
+	return s.sweep(ctx, `
+		SELECT tenant_id, reference_id FROM holder_biometric_references r
+		 WHERE `+fmt.Sprintf(scoped, "r")+` AND r.reference_id > $3
+		   AND state IN ('ACTIVE', 'SUSPENDED') AND expires_at <= now()
+		 ORDER BY r.reference_id LIMIT $2`,
+		func(it item) error { return s.references.Expire(ctx, it.tenant, it.id, "sweep:expire:"+it.id.String()) })
+}
+
+func (s sweeps) destroyReferences(ctx context.Context) (int, error) {
+	return s.sweep(ctx, `
+		SELECT tenant_id, reference_id FROM holder_biometric_references r
+		 WHERE `+fmt.Sprintf(scoped, "r")+` AND r.reference_id > $3
+		   AND state IN ('EXPIRED', 'REVOKED')
+		 ORDER BY r.reference_id LIMIT $2`,
+		func(it item) error {
+			return s.references.Destroy(ctx, it.tenant, it.id, "sweep:destroy:"+it.id.String())
+		})
+}
+
+// archiveBlocks retires ended blocks. Phase 1A has no credentials to outlive
+// them, so an ended block is archived at the next sweep; Phase 1B waits for the
+// last credential to end first.
+func (s sweeps) archiveBlocks(ctx context.Context) (int, error) {
+	return s.sweep(ctx, `
+		SELECT tenant_id, block_id FROM identity_blocks b
+		 WHERE `+fmt.Sprintf(scoped, "b")+` AND b.block_id > $3
+		   AND state IN ('CLOSED', 'REVOKED')
+		 ORDER BY b.block_id LIMIT $2`,
+		func(it item) error { return s.blocks.Archive(ctx, it.tenant, it.id, "sweep:archive:"+it.id.String()) })
+}
+
+// purgeBlocks crypto-shreds blocks whose retention has elapsed. A block whose
+// documents are under legal hold refuses and is tried again next sweep.
+func (s sweeps) purgeBlocks(ctx context.Context) (int, error) {
+	return s.sweep(ctx, `
+		SELECT tenant_id, block_id FROM identity_blocks b
+		 WHERE `+fmt.Sprintf(scoped, "b")+` AND b.block_id > $3
+		   AND state = 'ARCHIVED' AND retention_until <= now()
+		 ORDER BY b.block_id LIMIT $2`,
+		func(it item) error { return s.blocks.Purge(ctx, it.tenant, it.id, "sweep:purge:"+it.id.String()) })
+}
+
+func (s sweeps) purgeMaterials(ctx context.Context) (int, error) {
+	return s.sweep(ctx, `
+		SELECT tenant_id, material_id FROM raw_document_materials m
+		 WHERE `+fmt.Sprintf(scoped, "m")+` AND m.material_id > $3
+		   AND state = 'PURGE_PENDING'
+		 ORDER BY m.material_id LIMIT $2`,
+		func(it item) error { return s.materials.Purge(ctx, it.tenant, it.id, "sweep:purge:"+it.id.String()) })
+}
+
+// issueCheckpoints signs a checkpoint for every chain that is due one (§30.20).
+func (s sweeps) issueCheckpoints(ctx context.Context) (int, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT tenant_id FROM audit_chain_heads h
+		 WHERE ($1::uuid[] IS NULL OR h.tenant_id = ANY($1)) ORDER BY tenant_id`, s.tenantFilter())
+	if err != nil {
+		return 0, fmt.Errorf("service: list audit chains: %w", err)
+	}
+	var tenants []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		tenants = append(tenants, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("service: read audit chains: %w", err)
+	}
+
+	var (
+		issued int
+		failed error
+	)
+	for _, tenant := range tenants {
+		switch _, did, err := s.checkpoints.IssueIfDue(ctx, tenant); {
+		case err != nil && failed == nil && !raced(err):
+			failed = err
+		case did:
+			issued++
+		}
+	}
+	return issued, failed
+}

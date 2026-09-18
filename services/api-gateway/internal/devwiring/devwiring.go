@@ -1,0 +1,69 @@
+//go:build dev
+
+// Package devwiring adds the stand-in providers to a gateway service. It
+// exists only under the dev build tag, for cmd/api-gateway-dev and for tests
+// that run the assembled gateway; cmd/api-gateway never imports it.
+package devwiring
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"ukyc/services/api-gateway/internal/domain/verification"
+	"ukyc/services/api-gateway/internal/providers/standin"
+	"ukyc/services/api-gateway/internal/service"
+)
+
+// Extend adds the stand-in evidence providers, their routes and the stand-in
+// document source. The stand-ins refuse to build unless the environment is dev.
+func Extend(_ context.Context, _ *pgxpool.Pool, s *service.Settings) error {
+	set, err := standin.All(s.Env, verification.ThresholdsV0)
+	if err != nil {
+		return err
+	}
+	routes := map[verification.EvidenceType]string{
+		verification.EvidenceLiveness:           standin.LivenessID,
+		verification.EvidenceIdentityMatch:      standin.MatchID,
+		verification.EvidenceBiometricAuth:      standin.BiometricAuthID,
+		verification.EvidenceSanctionsScreening: standin.ScreeningID,
+	}
+	if s.Routes == nil {
+		s.Routes = map[verification.EvidenceType]string{}
+	}
+	for typ, id := range routes {
+		p, ok := set[id]
+		if !ok {
+			return fmt.Errorf("devwiring: stand-in %s is missing", id)
+		}
+		s.Providers = append(s.Providers, p)
+		s.Routes[typ] = id
+	}
+	source, err := standin.NewDocumentSource(s.Env)
+	if err != nil {
+		return err
+	}
+	s.Source = source
+	return nil
+}
+
+// SeedIssuerSQL registers the stand-in document issuer's public key in the
+// DOCUMENT_ISSUER trust list as a dev key. Arguments: key id, issuer id, key.
+//
+// The trust list is governance, so this runs as the migrator role. The key's
+// seed is published in the stand-in's source, which is why the row is tagged
+// dev and a verifier in any other environment ignores it.
+const SeedIssuerSQL = `
+	INSERT INTO document_issuer_keys (key_id, document_issuer_id, algorithm, public_key, state, environment)
+	VALUES ($1, $2, 'Ed25519', $3, 'ACTIVE', 'dev') ON CONFLICT (key_id) DO NOTHING`
+
+// IssuerArgs are SeedIssuerSQL's arguments.
+func IssuerArgs() ([]any, error) {
+	source, err := standin.NewDocumentSource("dev")
+	if err != nil {
+		return nil, err
+	}
+	key := source.IssuerKey()
+	return []any{key.KeyID, standin.DocumentIssuerID, []byte(key.Public)}, nil
+}

@@ -18,7 +18,7 @@ This sprint adds no new product capability beyond what the gate checklist requir
 | 2 | 7 | **Tenant API for Phase 1A (§34).** OpenAPI paths and strict-server handlers for sessions (create, get, cancel), onboarding consents, document receipt, capture submission, review (resolve, re-check, re-score) and identity blocks (get, suspend, reinstate, close, revoke). All go through authentication, the authz table and Idempotency-Key ✅ |
 | 3 | 7 | **BOLA suite (T-AZ-02).** Every object route, called across tenants, answers 404, and the suite is generated from the route table so a new route cannot skip it ✅ |
 | 4 | 6 | **T-FR-04.** UNKNOWN(LOW_QUALITY) findings are retried as new attempts within the cap before they stand. The document-source-unavailable variant of T-FR-01 produces exhaustion evidence ✅ |
-| 5 | — (known issue 4) | **Runtime wiring.** The gateway starts the outbox relay, check workers and the sweepers (session and review expiry, consent expiry, reference expiry and destruction, block archive and purge). A dev-only entry point wires the stand-ins; the gateway binary never imports them |
+| 5 | — (known issue 4) | ✅ **Runtime wiring.** The gateway starts the outbox relay, check workers and the sweepers (session and review expiry, consent expiry, reference expiry and destruction, block archive and purge). A dev-only entry point wires the stand-ins; the gateway binary never imports them |
 | 6 | 4, 5 | **CI controls.** A secret scan of the repository, and a scan of the service logs captured during the E2E run for fixture identifiers and PII-shaped values |
 | 7 | 1, 9 | **Gate 1A review.** Re-run the checklist; merge the Phase 0 PR and this branch with CI green on GitHub; sprint review and retrospective; request explicit acceptance |
 
@@ -98,6 +98,47 @@ This sprint adds no new product capability beyond what the gate checklist requir
   for a document until its TTL.
 - **Mutation checks.** No retry, a retry past the cap (also refused by the attempt-cap constraint), and
   retrying every UNKNOWN were each caught.
+
+**Practical note on Batch 5.**
+
+- **The system is assembled in one place.** `internal/service` builds it — keyring, digest keys, platform
+  signer, blob store, OVD services, checks, scoring, policy, blocks, consents, biometric references,
+  orchestrator, checkpoint issuer, API handlers — and `internal/gateway` runs it: configuration,
+  connections, HTTP server, background work, shutdown. `cmd/api-gateway` is now ten lines.
+- **Setting `SECRETS_PATH` turns the onboarding API on.** Without it the gateway serves its health check
+  and every route answers `DEPENDENCY_UNAVAILABLE`, as before. With it, `ENV`, `BLOB_PATH` and
+  `POLICY_PATH` are required, and missing trust material stops the start with the command that creates
+  it. A gateway that came up without its keys would fail every request instead of saying why once.
+  `trustctl keyring digest` is the new command for the HMAC keys.
+- **What runs in the background.** One outbox consumer, `check-worker`, runs each requested check and
+  advances the session when a check ends; eleven timer jobs sweep the rest — the session driver, check
+  leases, session and review expiry, consent expiry, reference expiry and destruction, block archive and
+  purge, raw-material purge, audit checkpoints, and the idempotency sweep. Each job recovers from a panic
+  and logs the error's classification, never its message.
+- **A sweep carries on past an item it cannot move.** Pages are keyed by id rather than by due time, so a
+  record that always fails cannot starve the ones behind it, and one run is bounded to 2000 items. A lost
+  race, an illegal transition and a legal hold are ordinary and not reported.
+- **Background work can be scoped to a set of tenants** (`outbox.Config.Tenants`, `service.Settings.Tenants`).
+  A deployment leaves it empty and handles every tenant; it is what lets the real relay and sweeps run in a
+  test against the shared development database without moving another test's records.
+- **The development binary is separate.** `cmd/api-gateway-dev` (dev tag) installs the stand-ins through
+  `internal/devwiring` and has a `seed-standin-issuer` command that registers the stand-in document issuer
+  in the `DOCUMENT_ISSUER` trust list as a dev key, over `MIGRATE_DSN`. The lintcheck test now also
+  requires that the wiring and the dev entry point compile to nothing without the tag, and that the
+  gateway binary depends on neither.
+- **Tests.** An assembled gateway carries a session from a document pull to a verified Identity Block over
+  HTTP with nothing driving the domain, issues and signs an audit checkpoint the tenant then acknowledges,
+  and expires an abandoned session by itself. Sweep paging, tenant scoping and the per-run bound are tested
+  directly.
+- **A defect the tests found.** A run that failed while the process was shutting down was logged as work
+  done. It now reports nothing for a shutdown and never counts a failed run as progress.
+- **Mutation checks.** Six, each caught: the relay not running requested checks; no checkpoint job; no
+  expiry job; a sweep stopping at the first failing item; every error treated as a lost race; the per-run
+  page bound removed.
+- **Known limits, recorded rather than hidden.** Policies load at start, so a new institution needs a
+  restart. The gateway loads one digest key version. An ended block is archived at the next sweep, which
+  holds only because Phase 1A has no credentials to outlive it. Compose empties `SECRETS_PATH` for the
+  container, because the keyring, blobs and policies are host paths it cannot read.
 
 ## Decisions From the Product Owner (2026-09-17)
 

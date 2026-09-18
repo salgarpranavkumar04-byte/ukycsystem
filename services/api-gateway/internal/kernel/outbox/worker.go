@@ -55,6 +55,15 @@ type Config struct {
 	// Poll is how long to wait after finding nothing to do.
 	Poll time.Duration
 
+	// Tenants restricts the worker to these tenants' messages. Empty means
+	// every tenant, which is what a deployment runs.
+	//
+	// It exists so that background work can run against a database another
+	// worker is also using — a test with the real relay running, or one
+	// instance taking over a tenant during an incident — without claiming
+	// messages that instance would then own and mark delivered.
+	Tenants []uuid.UUID
+
 	Logger *slog.Logger
 }
 
@@ -190,6 +199,7 @@ func (w *Worker) claim(ctx context.Context) ([]Message, error) {
 			   AND available_at <= now()
 			   AND (locked_until IS NULL OR locked_until <= now())
 			   AND topic = ANY($3)
+			   AND ($5::uuid[] IS NULL OR tenant_id = ANY($5))
 			 ORDER BY outbox_id
 			 FOR UPDATE SKIP LOCKED
 			 LIMIT $4
@@ -202,7 +212,11 @@ func (w *Worker) claim(ctx context.Context) ([]Message, error) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	rows, err := tx.Query(ctx, claim, seconds(w.cfg.Lease), w.cfg.Name, w.topics, w.cfg.Batch)
+	var tenants []uuid.UUID
+	if len(w.cfg.Tenants) > 0 {
+		tenants = w.cfg.Tenants
+	}
+	rows, err := tx.Query(ctx, claim, seconds(w.cfg.Lease), w.cfg.Name, w.topics, w.cfg.Batch, tenants)
 	if err != nil {
 		return nil, fmt.Errorf("outbox: claim: %w", err)
 	}

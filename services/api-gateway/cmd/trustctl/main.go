@@ -4,6 +4,7 @@
 //
 //	trustctl keyring init      — generate development key-encryption keys
 //	trustctl keyring platform  — generate a development platform signing key
+//	trustctl keyring digest    — generate development digest (HMAC) keys
 //	trustctl audit verify      — recompute a tenant's audit chain and check its signed checkpoints
 //
 // Both are deliberately separate from the service binary. Generating keys is not
@@ -43,6 +44,8 @@ func run(args []string) error {
 		return keyringInit(args[2:])
 	case "keyring platform":
 		return keyringPlatform(args[2:])
+	case "keyring digest":
+		return keyringDigest(args[2:])
 	case "audit verify":
 		return auditVerify(ctx, args[2:])
 	default:
@@ -60,6 +63,11 @@ func usage() {
   trustctl keyring platform --purpose registry_ops [--path <secrets path>]
         Generate a new platform signing key version and print its public key,
         which institutions pin to verify audit checkpoints. Development only.
+
+  trustctl keyring digest [--path <secrets path>]
+        Generate a new version of every digest key (event payloads, check
+        inputs, lookup indexes). The gateway uses the newest version; lookups
+        against data indexed under an earlier one stop matching. Development only.
 
   trustctl audit verify --tenant <uuid> [--from-seq <n>] [--pin-key <base64url>] [--dsn <dsn>]
         Recompute a tenant's audit hash chain from the stored rows and report
