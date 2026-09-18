@@ -160,7 +160,7 @@ func (h *Handlers) PullSourceDocument(ctx context.Context, req generated.PullSou
 		return nil, fmt.Errorf("api: read consent: %w", err)
 	}
 
-	fetchCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	fetchCtx, cancel := context.WithTimeout(ctx, SourceFetchTimeout)
 	doc, err := h.deps.Source.Fetch(fetchCtx, consentID.String(), req.Body.SubjectRef, string(req.Body.DocumentType))
 	cancel()
 	if err != nil {

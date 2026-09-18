@@ -76,3 +76,13 @@ func TestLoad_MissingVars(t *testing.T) {
 		})
 	}
 }
+
+func TestLoad_RejectsAnUnknownLogLevel(t *testing.T) {
+	t.Setenv("PORT", "8080")
+	t.Setenv("POSTGRES_DSN", "postgres://user@localhost:5432/db")
+	t.Setenv("VALKEY_ADDR", "localhost:6379")
+	t.Setenv("LOG_LEVEL", "verbose")
+	if _, err := Load(); err == nil {
+		t.Fatal("LOG_LEVEL=verbose was accepted; it would have been silently ignored")
+	}
+}

@@ -167,6 +167,64 @@ This sprint adds no new product capability beyond what the gate checklist requir
   - It has its own test of planted lines.
   - Reintroducing the Sprint 1.2 defect, the worker logging the raw provider error, failed both captures.
 
+## System Run (2026-09-18)
+
+After the push, the whole system was run the way it would be deployed.
+
+- **Environment.**
+  - A fresh database, migrated from zero through all 15 migrations, then fully down and up again.
+  - Keys generated with `trustctl`.
+  - Two institutions, each with its own policy file and four API keys.
+  - The stand-in issuer registered with `api-gateway-dev seed-standin-issuer`.
+  - The real `api-gateway-dev` process, driven over HTTP.
+- **Unit and integration suites first.**
+  - Standard build: 35 packages, 516 tests. Dev tag: 37 packages, 545 tests. No failures.
+  - Two skips, both explained. One is a helper that runs only as a subprocess. The depguard negative test
+    skips when `golangci-lint` is not on `PATH`, and passes when it is.
+
+**Exercised and passing** (69 checks):
+
+- Edge protection: no key, a forged key, authentication before validation, role refusals, a missing
+  Idempotency-Key, an unknown route.
+- Every fixture outcome: VERIFIED, five rejections, four reviews, and a document source that never answers.
+- Idempotent replay; a key reused with a different body; cancellation.
+- Manual review: refused to the wrong role and without reasons, then resolved to VERIFIED.
+- Duplicates: detected within a bank, and not detected across banks (the index is institution-scoped).
+- Six cross-tenant attempts, each answered 404 and leaving nothing changed.
+- The block lifecycle, including an illegal transition refused.
+- Audit export, with no fixture identifiers.
+- Background work:
+  - a session left mid-flow survived a graceful stop and finished after the restart
+  - the expiry and archive sweeps
+  - a signed checkpoint for each bank, issued on the default cadence
+- `trustctl audit verify` against the pinned key for both chains. A wrong key was refused and so was a
+  wrong head hash.
+- Tamper detection: an owner-level rewrite of one record, with triggers disabled, was reported at exactly
+  that record. The runtime role cannot update or delete audit rows at all.
+- Every log line of three runs scanned, with no fixture identifiers or PII shapes.
+- The production binary serves the API, links no stand-in package, and refuses a document pull with a
+  retryable 503.
+
+**Defects the run found.**
+
+- **Fixed: a document-source timeout dropped the connection.** The pull's deadline equalled the server's
+  write timeout, so the correct 503 was prepared just after the server had closed the connection. The
+  tests serve the handler without the server's timeouts and could not see it.
+  - The pull now has 5 s (`api.SourceFetchTimeout`).
+  - A test holds it at least 3 s inside `server.WriteTimeout`.
+  - Re-run: 503 in about 5 s.
+- **Fixed: `LOG_LEVEL` was required but never applied** (a Phase 0 defect). The service always logged at
+  INFO. The level is now applied, and an unknown value stops the start.
+- **Open, needs a product-owner decision: concurrent onboardings of one person.** Five simultaneous
+  onboardings of the same person at one bank all passed the duplicate check, because none had activated a
+  block yet, and all were decided VERIFIED.
+  - Activation's uniqueness guard held: one ACTIVE block, no data harm.
+  - The other four sessions are stuck in `DECISION_MADE`. That is Sprint 1.2's known issue, now shown to
+    be reachable with ordinary traffic.
+  - The design forbids superseding a VERIFIED decision (§30.19), no operator action exists, and those
+    sessions never expire.
+  - The session-driver sweep treats the duplicate `CONFLICT` as a lost race, so nothing reports them.
+
 ## Decisions From the Product Owner (2026-09-17)
 
 | Decision | Answer |
