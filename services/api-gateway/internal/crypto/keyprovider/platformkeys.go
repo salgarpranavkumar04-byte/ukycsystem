@@ -15,12 +15,15 @@ import (
 	"ukyc/services/api-gateway/internal/crypto/signing"
 )
 
-// platformPurposes are the platform signing keys the local keyring may hold in
-// Phase 1A. Institution signing keys never live here: they belong to signing
-// agents (ADR-018, Phase 1B). trust_log and presentation_binding keys arrive
-// with the Phase 1B trust signer.
+// platformPurposes are the platform signing keys a local keyring may hold.
+// Institution signing keys never live here: they belong to signing agents
+// (ADR-018). trust_root is kept in a separate keyring directory on the
+// operator's machine, never under a deployment's SECRETS_PATH (§21.1).
 var platformPurposes = map[signing.Purpose]bool{
-	signing.PurposeRegistryOps: true,
+	signing.PurposeRegistryOps:         true,
+	signing.PurposeTrustLog:            true,
+	signing.PurposePresentationBinding: true,
+	signing.PurposeTrustRoot:           true,
 }
 
 // ErrNoSuchSigningKey means the keyring holds no platform key for a purpose.

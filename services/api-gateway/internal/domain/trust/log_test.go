@@ -30,7 +30,8 @@ type env struct {
 	app      *applier.Applier
 	platform uuid.UUID
 	signer   *signing.LocalSigner
-	keys     trust.PinnedKeys
+	root     *signing.LocalSigner
+	roots    []trust.Root
 }
 
 func connect(t *testing.T, name string) *pgxpool.Pool {
@@ -70,8 +71,36 @@ func newEnv(t *testing.T) *env {
 	e.platform, err = trust.PlatformTenant(context.Background(), e.pool)
 	must(t, err)
 	e.signer = newSigner(t, "platform/registry_ops/v1")
-	e.keys = trust.PinnedKeys{e.signer.KeyID(): e.signer.PublicKey()}
+	_, rootKey, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	e.root, err = signing.NewLocalSigner("platform/trust_root/v1", signing.PurposeTrustRoot, rootKey)
+	must(t, err)
+	e.roots = []trust.Root{{KeyID: e.root.KeyID(), Public: e.root.PublicKey()}}
 	return e
+}
+
+// certify is the offline root certifying a platform key for a registry.
+func (e *env) certify(t *testing.T, registryID string, key *signing.LocalSigner, mutate ...func(*trust.Certification)) trust.CertificationBody {
+	t.Helper()
+	c := trust.Certification{
+		RegistryID: registryID, CertifiedKeyID: key.KeyID(), Purpose: string(key.Purpose()), Alg: "Ed25519",
+		PublicKey: b64(key.PublicKey()), NotBeforeSeq: 1, NotAfter: time.Now().Add(90 * 24 * time.Hour).UTC().Format(time.RFC3339),
+	}
+	for _, m := range mutate {
+		m(&c)
+	}
+	body, err := trust.SignCertification(e.root, c)
+	must(t, err)
+	return body
+}
+
+// keys resolves the registry's platform keys the way a verifier does: from the
+// log's own root certifications, against the pinned roots.
+func (e *env) keys(t *testing.T, l *trust.Log, entries []trust.Entry) *trust.RootedKeys {
+	t.Helper()
+	k, err := trust.KeysFromLog(l.RegistryID(), entries, e.roots)
+	must(t, err)
+	return k
 }
 
 func newSigner(t *testing.T, keyID string) *signing.LocalSigner {
@@ -83,13 +112,23 @@ func newSigner(t *testing.T, keyID string) *signing.LocalSigner {
 	return s
 }
 
+func newRegistryID() string { return "test-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16] }
+
 // registry gives each test its own trust domain, so the shared development
-// database never mixes one test's log into another's.
+// database never mixes one test's log into another's. Its first entry is the
+// root's certification of the key that signs it.
 func (e *env) registry(t *testing.T) *trust.Log {
 	t.Helper()
-	l, err := trust.NewLog(e.app, e.pool, e.signer, "test-"+strings.ReplaceAll(uuid.NewString(), "-", "")[:16], e.platform, "svc_trust")
+	l, err := trust.NewLog(e.app, e.pool, e.signer, e.roots, newRegistryID(), e.platform, "svc_trust")
+	must(t, err)
+	_, err = l.Append(context.Background(), trust.EntryRootCertification, e.certify(t, l.RegistryID(), e.signer))
 	must(t, err)
 	return l
+}
+
+func (e *env) verify(t *testing.T, l *trust.Log, entries []trust.Entry) error {
+	t.Helper()
+	return trust.VerifyEntries(l.RegistryID(), trust.Genesis(), entries, e.keys(t, l, entries))
 }
 
 type testBody struct {
@@ -135,22 +174,22 @@ func TestEntriesAreGaplessChainedAndSigned(t *testing.T) {
 	}
 
 	entries := e.entries(t, l)
-	if len(entries) != n {
-		t.Fatalf("%d entries, want %d", len(entries), n)
+	if len(entries) != n+1 {
+		t.Fatalf("%d entries, want the certification and %d more", len(entries), n)
 	}
 	for i, en := range entries {
 		if en.LogSeq != int64(i+1) {
 			t.Fatalf("entry %d has log_seq %d: the log has a gap", i, en.LogSeq)
 		}
 	}
-	must(t, trust.VerifyEntries(l.RegistryID(), trust.Genesis(), entries, e.keys))
+	must(t, e.verify(t, l, entries))
 
 	var audited int
 	must(t, e.pool.QueryRow(context.Background(), `SELECT count(*) FROM audit_records
 		WHERE tenant_id = $1 AND audit_type = $2 AND target_id LIKE $3 || ':%'`,
 		e.platform, trust.AuditEntryAppended, l.RegistryID()).Scan(&audited))
-	if audited != n {
-		t.Fatalf("%d appends on the platform audit chain, want %d", audited, n)
+	if audited != n+1 {
+		t.Fatalf("%d appends on the platform audit chain, want %d", audited, n+1)
 	}
 }
 
@@ -161,15 +200,16 @@ func TestTwoRegistriesAreSeparateLogs(t *testing.T) {
 	a, b := e.registry(t), e.registry(t)
 	e.append(t, a, 2)
 	e.append(t, b, 1)
-	if got := e.entries(t, b); len(got) != 1 || got[0].LogSeq != 1 {
-		t.Fatalf("registry b: %+v, want its own entry 1", got)
+	if got := e.entries(t, b); len(got) != 2 || got[1].LogSeq != 2 {
+		t.Fatalf("registry b: %d entries, want its certification and its own entry 2", len(got))
 	}
+	bKeys := e.keys(t, b, e.entries(t, b))
 	spliced := e.entries(t, a)[:1]
-	if err := trust.VerifyEntries(b.RegistryID(), trust.Genesis(), spliced, e.keys); !errors.Is(err, trust.ErrForeignEntry) {
+	if err := trust.VerifyEntries(b.RegistryID(), trust.Genesis(), spliced, bKeys); !errors.Is(err, trust.ErrForeignEntry) {
 		t.Fatalf("registry a's entry verified as b's: %v", err)
 	}
 	spliced[0].RegistryID = b.RegistryID()
-	if err := trust.VerifyEntries(b.RegistryID(), trust.Genesis(), spliced, e.keys); !errors.Is(err, trust.ErrSignatureMismatch) {
+	if err := trust.VerifyEntries(b.RegistryID(), trust.Genesis(), spliced, bKeys); !errors.Is(err, trust.ErrSignatureMismatch) {
 		t.Fatalf("an entry relabelled into registry b verified: %v", err)
 	}
 }
@@ -180,7 +220,8 @@ func TestTheDatabaseAdmitsOnlyATrueChain(t *testing.T) {
 	e := newEnv(t)
 	l := e.registry(t)
 	e.append(t, l, 2)
-	head := e.entries(t, l)[1]
+	all := e.entries(t, l)
+	head := all[len(all)-1]
 	_, _, err := l.IssueCheckpoint(context.Background())
 	must(t, err)
 
@@ -201,14 +242,14 @@ func TestTheDatabaseAdmitsOnlyATrueChain(t *testing.T) {
 		constraint string
 		code       string
 	}{
-		{"a skipped sequence number", insert(4, head.EntryHash, good(4, head.EntryHash)), "registry_entries_gapless", "23514"},
-		{"an entry that does not chain", insert(3, make([]byte, 32), good(3, make([]byte, 32))), "registry_entries_chained", "23514"},
-		{"an entry hash that is not its contents' hash", insert(3, head.EntryHash, make([]byte, 32)), "registry_entries_hash_matches", "23514"},
+		{"a skipped sequence number", insert(head.LogSeq+2, head.EntryHash, good(head.LogSeq+2, head.EntryHash)), "registry_entries_gapless", "23514"},
+		{"an entry that does not chain", insert(head.LogSeq+1, make([]byte, 32), good(head.LogSeq+1, make([]byte, 32))), "registry_entries_chained", "23514"},
+		{"an entry hash that is not its contents' hash", insert(head.LogSeq+1, head.EntryHash, make([]byte, 32)), "registry_entries_hash_matches", "23514"},
 		{"an edited entry", execErr(e.pool, `UPDATE registry_entries SET body = '{"x":1}' WHERE registry_id = $1`, l.RegistryID()), "", "42501"},
 		{"a deleted entry", execErr(e.pool, `DELETE FROM registry_entries WHERE registry_id = $1`, l.RegistryID()), "", "42501"},
 		{"a checkpoint over a head that is not the log's", execErr(e.pool, `
 			INSERT INTO registry_checkpoints (registry_id, checkpoint_seq, tree_size, head_hash, issued_at, signed_bytes, signature, signer_key_id)
-			VALUES ($1, 2, 2, $2, now(), 'x', $3, 'k')`, l.RegistryID(), make([]byte, 32), make([]byte, 64)), "", "23514"},
+			VALUES ($1, 2, 3, $2, now(), 'x', $3, 'k')`, l.RegistryID(), make([]byte, 32), make([]byte, 64)), "", "23514"},
 		{"an edited checkpoint", execErr(e.pool, `UPDATE registry_checkpoints SET tree_size = 1 WHERE registry_id = $1`, l.RegistryID()), "", "42501"},
 	}
 	for _, tc := range cases {
@@ -281,8 +322,8 @@ func TestARewriteIsDetected(t *testing.T) {
 		e := newEnv(t)
 		l := e.registry(t)
 		e.append(t, l, 3)
-		e.tamper(t, l, `UPDATE registry_entries SET body = '{"index":1,"note":"forged"}' WHERE registry_id = $1 AND log_seq = 2`, l.RegistryID())
-		if err := trust.VerifyEntries(l.RegistryID(), trust.Genesis(), e.entries(t, l), e.keys); !errors.Is(err, trust.ErrBodyAltered) {
+		e.tamper(t, l, `UPDATE registry_entries SET body = '{"index":1,"note":"forged"}' WHERE registry_id = $1 AND log_seq = 3`, l.RegistryID())
+		if err := e.verify(t, l, e.entries(t, l)); !errors.Is(err, trust.ErrBodyAltered) {
 			t.Fatalf("verify: %v, want a body digest failure", err)
 		}
 	})
@@ -291,11 +332,11 @@ func TestARewriteIsDetected(t *testing.T) {
 		e := newEnv(t)
 		l := e.registry(t)
 		e.append(t, l, 3)
-		e.tamper(t, l, `UPDATE registry_entries SET body = '{"index":1,"note":"forged"}' WHERE registry_id = $1 AND log_seq = 2`, l.RegistryID())
+		e.tamper(t, l, `UPDATE registry_entries SET body = '{"index":1,"note":"forged"}' WHERE registry_id = $1 AND log_seq = 3`, l.RegistryID())
 		e.rechain(t, l, nil)
-		err := trust.VerifyEntries(l.RegistryID(), trust.Genesis(), e.entries(t, l), e.keys)
-		if !errors.Is(err, trust.ErrSignatureMismatch) || !strings.Contains(err.Error(), "entry 2") {
-			t.Fatalf("verify: %v, want entry 2's signature to no longer cover it", err)
+		err := e.verify(t, l, e.entries(t, l))
+		if !errors.Is(err, trust.ErrSignatureMismatch) || !strings.Contains(err.Error(), "entry 3") {
+			t.Fatalf("verify: %v, want entry 3's signature to no longer cover it", err)
 		}
 	})
 
@@ -304,7 +345,7 @@ func TestARewriteIsDetected(t *testing.T) {
 		l := e.registry(t)
 		e.append(t, l, 3)
 		e.rechain(t, l, newSigner(t, "platform/registry_ops/attacker"))
-		if err := trust.VerifyEntries(l.RegistryID(), trust.Genesis(), e.entries(t, l), e.keys); !errors.Is(err, trust.ErrUntrustedSigner) {
+		if err := e.verify(t, l, e.entries(t, l)); !errors.Is(err, trust.ErrUntrustedSigner) {
 			t.Fatalf("verify: %v, want an untrusted signer", err)
 		}
 	})
@@ -318,12 +359,12 @@ func TestARewriteIsDetected(t *testing.T) {
 		e.append(t, l, 3)
 		held, _, err := l.IssueCheckpoint(ctx)
 		must(t, err)
-		e.tamper(t, l, `UPDATE registry_entries SET body = '{"index":1,"note":"forged"}' WHERE registry_id = $1 AND log_seq = 2`, l.RegistryID())
+		e.tamper(t, l, `UPDATE registry_entries SET body = '{"index":1,"note":"forged"}' WHERE registry_id = $1 AND log_seq = 3`, l.RegistryID())
 		e.rechain(t, l, e.signer)
 
 		rewritten := e.entries(t, l)
-		must(t, trust.VerifyEntries(l.RegistryID(), trust.Genesis(), rewritten, e.keys))
-		if err := trust.VerifyCheckpoint(held, rewritten, e.keys); !errors.Is(err, trust.ErrHashAltered) {
+		must(t, e.verify(t, l, rewritten))
+		if err := trust.VerifyCheckpoint(held, rewritten, e.keys(t, l, rewritten)); !errors.Is(err, trust.ErrHashAltered) {
 			t.Fatalf("the held checkpoint accepted a rewritten log: %v", err)
 		}
 	})
@@ -337,10 +378,8 @@ func TestCheckpointsFollowTheirCadence(t *testing.T) {
 	l := e.registry(t)
 	byCount := trust.CheckpointPolicy{Every: 5, Interval: time.Hour}
 
-	if _, due, err := l.IssueCheckpointIfDue(ctx, byCount); err != nil || due {
-		t.Fatalf("an empty registry was checkpointed (%v)", err)
-	}
-	e.append(t, l, 4)
+	// The registry's certification is its first entry.
+	e.append(t, l, 3)
 	if _, due, err := l.IssueCheckpointIfDue(ctx, byCount); err != nil || due {
 		t.Fatalf("checkpointed after 4 of 5 entries (%v)", err)
 	}
@@ -349,7 +388,8 @@ func TestCheckpointsFollowTheirCadence(t *testing.T) {
 	if err != nil || !due || cp.Seq != 1 || cp.TreeSize != 5 {
 		t.Fatalf("after 5 entries: %+v, due %v, %v", cp, due, err)
 	}
-	must(t, trust.VerifyCheckpoint(cp, e.entries(t, l), e.keys))
+	all := e.entries(t, l)
+	must(t, trust.VerifyCheckpoint(cp, all, e.keys(t, l, all)))
 	if _, due, err := l.IssueCheckpointIfDue(ctx, byCount); err != nil || due {
 		t.Fatalf("the same head was checkpointed twice (%v)", err)
 	}
@@ -363,7 +403,8 @@ func TestCheckpointsFollowTheirCadence(t *testing.T) {
 
 	forged := cp
 	forged.TreeSize = 4
-	if err := trust.VerifyCheckpoint(forged, e.entries(t, l), e.keys); !errors.Is(err, trust.ErrSignatureMismatch) {
+	all = e.entries(t, l)
+	if err := trust.VerifyCheckpoint(forged, all, e.keys(t, l, all)); !errors.Is(err, trust.ErrSignatureMismatch) {
 		t.Fatalf("a checkpoint whose columns were changed after signing verified: %v", err)
 	}
 }
@@ -425,8 +466,8 @@ func TestAnAppendBelongsToItsUnit(t *testing.T) {
 	if !errors.Is(err, boom) {
 		t.Fatalf("unit: %v", err)
 	}
-	if got := e.entries(t, l); len(got) != 0 {
-		t.Fatalf("%d entries survived the unit's rollback", len(got))
+	if got := e.entries(t, l); len(got) != 1 {
+		t.Fatalf("%d entries, want only the certification: the unit's append survived its rollback", len(got))
 	}
 }
 
@@ -438,10 +479,10 @@ func TestAnUnansweringSignerFailsTheAppend(t *testing.T) {
 	defer restore()
 	hung := &hungSigner{LocalSigner: e.signer, release: make(chan struct{})}
 	defer close(hung.release)
-	l, err := trust.NewLog(e.app, e.pool, hung, "test-"+strings.ReplaceAll(uuid.NewString(), "-", "")[:16], e.platform, "svc_trust")
+	l, err := trust.NewLog(e.app, e.pool, hung, e.roots, newRegistryID(), e.platform, "svc_trust")
 	must(t, err)
 
-	if _, err := l.Append(context.Background(), trust.EntryKeyRetired, testBody{Note: "hung"}); !errors.Is(err, trust.ErrSignerUnavailable) {
+	if _, err := l.Append(context.Background(), trust.EntryRootCertification, e.certify(t, l.RegistryID(), e.signer)); !errors.Is(err, trust.ErrSignerUnavailable) {
 		t.Fatalf("append with a hung signer: %v", err)
 	}
 	if got := e.entries(t, l); len(got) != 0 {
@@ -464,11 +505,11 @@ func TestOnlyARegistryOpsKeyWritesTheLog(t *testing.T) {
 	_, private, _ := ed25519.GenerateKey(rand.Reader)
 	status, err := signing.NewLocalSigner("bank/status/v1", signing.PurposeStatusSigning, private)
 	must(t, err)
-	if _, err := trust.NewLog(e.app, e.pool, status, "test-x", e.platform, "svc_trust"); err == nil {
+	if _, err := trust.NewLog(e.app, e.pool, status, e.roots, "test-x", e.platform, "svc_trust"); err == nil {
 		t.Fatal("a status_signing key was accepted as the registry signer")
 	}
 	for _, bad := range []string{"", "Upper", "has space", strings.Repeat("a", 65)} {
-		if _, err := trust.NewLog(e.app, e.pool, e.signer, bad, e.platform, "svc_trust"); err == nil {
+		if _, err := trust.NewLog(e.app, e.pool, e.signer, e.roots, bad, e.platform, "svc_trust"); err == nil {
 			t.Fatalf("registry id %q was accepted", bad)
 		}
 	}

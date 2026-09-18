@@ -43,6 +43,10 @@ CREATE TABLE registry_entries (
     CONSTRAINT registry_entries_hash_unique UNIQUE (registry_id, entry_hash)
 );
 
+-- Root certifications are read on every append (is the signer certified?)
+-- and by every verifier; they are few, and this finds them without a scan.
+CREATE INDEX registry_entries_by_type ON registry_entries (registry_id, entry_type, log_seq);
+
 CREATE OR REPLACE FUNCTION ukyc_registry_entries_admissible()
 RETURNS TRIGGER
 LANGUAGE plpgsql

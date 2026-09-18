@@ -11,18 +11,20 @@ import (
 	"ukyc/services/api-gateway/internal/crypto/signing"
 )
 
-// RegistryKeys resolves the registry_ops key an entry or checkpoint names.
-// Sprint 1.4 batch 2 derives it from root certifications in the log itself,
-// against pinned root keys; until then a caller supplies the keys it trusts.
+// RegistryKeys resolves the registry_ops key an entry or checkpoint names, as
+// it stood at a log position. RootedKeys derives it from the log's own root
+// certifications against pinned roots; PinnedKeys is a fixed set, for a caller
+// that holds the key out of band.
 type RegistryKeys interface {
-	RegistryOpsKey(keyID string) (ed25519.PublicKey, bool)
+	RegistryOpsKey(keyID string, atSeq int64) (ed25519.PublicKey, bool)
 }
 
-// PinnedKeys is a fixed set of trusted registry_ops keys.
+// PinnedKeys is a fixed set of trusted registry_ops keys, valid at every
+// position.
 type PinnedKeys map[string]ed25519.PublicKey
 
 // RegistryOpsKey implements RegistryKeys.
-func (p PinnedKeys) RegistryOpsKey(keyID string) (ed25519.PublicKey, bool) {
+func (p PinnedKeys) RegistryOpsKey(keyID string, _ int64) (ed25519.PublicKey, bool) {
 	k, ok := p[keyID]
 	return k, ok
 }
@@ -71,7 +73,7 @@ func VerifyEntries(registryID string, prev []byte, entries []Entry, keys Registr
 		if !bytes.Equal(EntryHash(e.PrevHash, e.LogSeq, e.Type, e.BodyDigest), e.EntryHash) {
 			return fmt.Errorf("entry %d: %w", e.LogSeq, ErrHashAltered)
 		}
-		if err := verifySigned(keys, e.SignerKeyID, signing.CtxRegistryEntry, headerEntry, e.SignedBytes, e.Signature,
+		if err := verifySigned(keys, e.SignerKeyID, e.LogSeq, signing.CtxRegistryEntry, headerEntry, e.SignedBytes, e.Signature,
 			payloadOfEntry(e)); err != nil {
 			return fmt.Errorf("entry %d: %w", e.LogSeq, err)
 		}
@@ -83,7 +85,7 @@ func VerifyEntries(registryID string, prev []byte, entries []Entry, keys Registr
 // VerifyCheckpoint checks a checkpoint's signature and that entries 1..tree_size
 // — supplied from genesis — hash to its head.
 func VerifyCheckpoint(cp Checkpoint, entries []Entry, keys RegistryKeys) error {
-	if err := verifySigned(keys, cp.SignerKeyID, signing.CtxRegistryCheckpoint, headerCheckpoint, cp.SignedBytes,
+	if err := verifySigned(keys, cp.SignerKeyID, cp.TreeSize, signing.CtxRegistryCheckpoint, headerCheckpoint, cp.SignedBytes,
 		cp.Signature, payloadOfCheckpoint(cp)); err != nil {
 		return fmt.Errorf("checkpoint %d: %w", cp.Seq, err)
 	}
@@ -102,8 +104,8 @@ func VerifyCheckpoint(cp Checkpoint, entries []Entry, keys RegistryKeys) error {
 
 // verifySigned checks a registry_ops signature, and that what it covers is
 // exactly the payload the stored columns describe.
-func verifySigned(keys RegistryKeys, keyID string, ctx signing.Context, typ string, signed, sig []byte, want any) error {
-	public, ok := keys.RegistryOpsKey(keyID)
+func verifySigned(keys RegistryKeys, keyID string, atSeq int64, ctx signing.Context, typ string, signed, sig []byte, want any) error {
+	public, ok := keys.RegistryOpsKey(keyID, atSeq)
 	if !ok {
 		return fmt.Errorf("%w (%s)", ErrUntrustedSigner, keyID)
 	}

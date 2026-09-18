@@ -5,6 +5,10 @@
 //	trustctl keyring init      — generate development key-encryption keys
 //	trustctl keyring platform  — generate a development platform signing key
 //	trustctl keyring digest    — generate development digest (HMAC) keys
+//	trustctl root init         — create the offline trust root (development)
+//	trustctl root certify      — certify a platform key with the root
+//	trustctl registry certify  — append a root certification to the registry
+//	trustctl registry verify   — verify the registry against pinned roots
 //	trustctl audit verify      — recompute a tenant's audit chain and check its signed checkpoints
 //
 // Both are deliberately separate from the service binary. Generating keys is not
@@ -46,6 +50,14 @@ func run(args []string) error {
 		return keyringPlatform(args[2:])
 	case "keyring digest":
 		return keyringDigest(args[2:])
+	case "root init":
+		return rootInit(args[2:])
+	case "root certify":
+		return rootCertify(args[2:])
+	case "registry certify":
+		return registryCertify(ctx, args[2:])
+	case "registry verify":
+		return registryVerify(ctx, args[2:])
 	case "audit verify":
 		return auditVerify(ctx, args[2:])
 	default:
@@ -69,6 +81,23 @@ func usage() {
         inputs, lookup indexes). The gateway uses the newest version; lookups
         against data indexed under an earlier one stop matching. Development only.
 
+  trustctl root init [--path <offline root dir>]
+        Create an offline trust_root key (default $HOME/.ukyc/root, never under
+        SECRETS_PATH) and print the TRUST_ROOT_PUBKEYS line deployments pin.
+
+  trustctl root certify --registry <id> --purpose registry_ops --key-id <id> --public-key <b64url>
+        [--not-before-seq <n>] [--valid-days <1-90>] [--revoke-from-seq <n>] [--out <file>]
+        Sign a certification of a platform key with the offline root. Needs
+        nothing online; the output is appended with trustctl registry certify.
+
+  trustctl registry certify --registry <id> --in <certification file>
+        Append a root certification to the registry, signed by this deployment's
+        registry_ops key. A new registry's first entry certifies that key itself.
+
+  trustctl registry verify --registry <id> [--pin-root <key-id=b64url,...>] [--dsn <dsn>]
+        Recompute the registry from its rows against the pinned roots: every
+        certification, digest, hash, signature and checkpoint.
+
   trustctl audit verify --tenant <uuid> [--from-seq <n>] [--pin-key <base64url>] [--dsn <dsn>]
         Recompute a tenant's audit hash chain from the stored rows and report
         the first record that does not match. From genesis, also verify every
@@ -77,6 +106,8 @@ func usage() {
 Environment:
   SECRETS_PATH   keyring root (default $HOME/.ukyc/secrets)
   ENV            deployment environment (default dev)
+  TRUST_REGISTRY_ID   the deployment's registry id (trust domain)
+  TRUST_ROOT_PUBKEYS  pinned roots, key-id=base64url[,...]
   AUDIT_DSN      connection string for audit verify; falls back to APP_DSN,
                  then POSTGRES_DSN
 `)

@@ -43,6 +43,7 @@ type Log struct {
 	app        *applier.Applier
 	db         DB
 	signer     Signer
+	roots      []Root
 	registryID string
 	// tenantID is the platform tenant, whose audit chain records the registry's
 	// own actions.
@@ -50,11 +51,14 @@ type Log struct {
 	actorID  string
 }
 
-// NewLog builds a log writer.
-func NewLog(app *applier.Applier, db DB, signer Signer, registryID string, platformTenant uuid.UUID, actorID string) (*Log, error) {
+// NewLog builds a log writer. roots are the pinned trust_root keys: the log
+// signs only while its key is certified by one of them.
+func NewLog(app *applier.Applier, db DB, signer Signer, roots []Root, registryID string, platformTenant uuid.UUID, actorID string) (*Log, error) {
 	switch {
 	case app == nil || db == nil || signer == nil:
 		return nil, errors.New("trust: a log needs an applier, a database and a signer")
+	case len(roots) == 0:
+		return nil, errors.New("trust: a log needs at least one pinned root")
 	case !ValidRegistryID(registryID):
 		return nil, fmt.Errorf("trust: %q is not a registry id", registryID)
 	case !signer.Purpose().Allows(signing.CtxRegistryEntry) || !signer.Purpose().Allows(signing.CtxRegistryCheckpoint):
@@ -62,7 +66,7 @@ func NewLog(app *applier.Applier, db DB, signer Signer, registryID string, platf
 	case platformTenant == uuid.Nil || strings.TrimSpace(actorID) == "":
 		return nil, errors.New("trust: a log needs the platform tenant and a service identity")
 	}
-	return &Log{app: app, db: db, signer: signer, registryID: registryID, tenantID: platformTenant, actorID: actorID}, nil
+	return &Log{app: app, db: db, signer: signer, roots: roots, registryID: registryID, tenantID: platformTenant, actorID: actorID}, nil
 }
 
 // RegistryID names the trust domain this log writes.
@@ -120,6 +124,9 @@ func (l *Log) AppendIn(ctx context.Context, u *applier.Unit, t EntryType, body a
 	}
 	e.LogSeq++
 	e.EntryHash = EntryHash(e.PrevHash, e.LogSeq, t, digest)
+	if err := l.requireCertified(ctx, tx, e.LogSeq, &e); err != nil {
+		return Entry{}, err
+	}
 
 	sig, err := l.sign(ctx, signing.CtxRegistryEntry, headerEntry, payloadOfEntry(e))
 	if err != nil {
@@ -145,6 +152,30 @@ func (l *Log) AppendIn(ctx context.Context, u *applier.Unit, t EntryType, body a
 		return Entry{}, err
 	}
 	return e, nil
+}
+
+// requireCertified refuses to sign at a log position unless the log's key is
+// certified there by a pinned root, and within its not_after. A pending
+// ROOT_CERTIFICATION takes part, so the first entry of a registry can certify
+// the key that signs it — and a certification the roots did not sign is
+// refused before it is written.
+func (l *Log) requireCertified(ctx context.Context, db DB, atSeq int64, pending *Entry) error {
+	entries, err := entriesOfType(ctx, db, l.registryID, EntryRootCertification)
+	if err != nil {
+		return err
+	}
+	if pending != nil && pending.Type == EntryRootCertification {
+		entries = append(entries, *pending)
+	}
+	keys, err := KeysFromLog(l.registryID, entries, l.roots)
+	if err != nil {
+		return err
+	}
+	var now time.Time
+	if err := db.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
+		return fmt.Errorf("trust: read the database clock: %w", err)
+	}
+	return keys.SigningAllowed(l.signer.KeyID(), l.signer.PublicKey(), signing.PurposeRegistryOps, atSeq, now)
 }
 
 // ErrSignerUnavailable means the registry_ops signer did not answer. The
@@ -195,6 +226,22 @@ func Entries(ctx context.Context, db DB, registryID string, from, to int64) ([]E
 	if err != nil {
 		return nil, fmt.Errorf("trust: read entries: %w", err)
 	}
+	return scanEntries(rows)
+}
+
+// entriesOfType reads a registry's entries of one type, in order.
+func entriesOfType(ctx context.Context, db DB, registryID string, t EntryType) ([]Entry, error) {
+	rows, err := db.Query(ctx, `
+		SELECT registry_id, log_seq, entry_type, body::text, body_digest, prev_entry_hash, entry_hash,
+		       signed_bytes, signature, signer_key_id, appended_at
+		  FROM registry_entries WHERE registry_id = $1 AND entry_type = $2 ORDER BY log_seq`, registryID, string(t))
+	if err != nil {
+		return nil, fmt.Errorf("trust: read %s entries: %w", t, err)
+	}
+	return scanEntries(rows)
+}
+
+func scanEntries(rows pgx.Rows) ([]Entry, error) {
 	defer rows.Close()
 	var out []Entry
 	for rows.Next() {

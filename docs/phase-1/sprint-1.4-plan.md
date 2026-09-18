@@ -36,7 +36,7 @@ Each batch names the Gate 1B item or test it serves.
 | # | Serves | Batch |
 |---|---|---|
 | 1 | Gate 1B item 1, 3; T-SIG-09 (foundation) | ✅ **Registry log.** Append-only `registry_entries` with a gapless `log_seq` (assigned under the registry head lock), `entry_hash(n) = SHA-256(entry_hash(n-1) ‖ u64be(log_seq) ‖ entry_type ‖ body_digest)`, JCS bodies, and a `registry_ops` signature on every entry. Signed registry checkpoints (every 100 entries or 60 s). A chain verifier that recomputes everything from the rows. *Proposals (§30.3) and registry nonces moved to batches 4–5, where co-signing first needs them* |
-| 2 | Gate 1B item 1, 3 | **Root of trust.** `trustctl root init` creates an offline `trust_root` key outside `SECRETS_PATH`. `trustctl root certify` signs `ROOT_CERTIFICATION` for the online keys (`registry_ops`, `trust_log`, `presentation_binding`). Deployments pin `TRUST_ROOT_PUBKEYS`. The registry refuses entries and checkpoints from a key the root has not certified. `trustctl registry verify --pin-root` checks the whole log |
+| 2 | Gate 1B item 1, 3 | ✅ **Root of trust.** `trustctl root init` creates an offline `trust_root` key outside `SECRETS_PATH`. `trustctl root certify` signs `ROOT_CERTIFICATION` for the online keys (`registry_ops`, `trust_log`, `presentation_binding`). Deployments pin `TRUST_ROOT_PUBKEYS`. The registry refuses entries and checkpoints from a key the root has not certified. `trustctl registry verify --pin-root` checks the whole log |
 | 3 | Gate 1B item 1; T-SIG-13 | **Signing agent.** A separate binary (`cmd/signing-agent`) in `institution` or `trust` mode, holding its keys on its own secrets mount. mTLS against a development CA (`trustctl pki dev`). It refuses a context its key's purpose does not allow, another institution's header, a payload failing the context's schema, an environment mismatch, and requests over its rate limits. Hash-chained, append-only signing log. The core signs registry entries and checkpoints through the trust-mode agent, not a local key |
 | 4 | Gate 1B item 1 | **Institution lifecycle through the registry.** Governance API (platform tenant): register with the `institution_admin` public key, proof of possession over a registry nonce, approve with capabilities, reject, suspend, reinstate, revoke. Each is a registry entry. `institutions` becomes a projection of the log, and a test rebuilds it from the log and compares |
 | 5 | Gate 1B item 3; T-SIG-14 | **Signing-key lifecycle.** `KEY_REGISTERED` needs PoP by the new key, the institution-admin co-signature, a continuity signature by the current same-purpose key when one is active, and an unused nonce. `KEY_ACTIVATED` moves the predecessor to `RETIRING` in the same transaction. A sweep retires keys after the grace window. `KEY_REVOKED` covers compromise, with `compromised_since_log_seq`. `signing_keys` is a projection with every lifecycle `log_seq`. Agents reload their active keys |
@@ -64,6 +64,32 @@ Each batch names the Gate 1B item or test it serves.
   - Only a `registry_ops` key may write the log.
 - **Mutation checks.** Eight, all caught. The first version of the head-lock mutation only ignored the lock
   call's error and left the lock in place; redone to remove the lock itself, it was caught.
+
+**Practical note on Batch 2.**
+
+- **Offline root and pinning.** `trustctl root init` creates the offline `trust_root` key (default
+  `$HOME/.ukyc/root`; refused under `SECRETS_PATH`) and prints the `TRUST_ROOT_PUBKEYS` line deployments pin.
+  At most two roots are pinned, for rollover.
+- **Certification.** `trustctl root certify` signs a certification of a platform key (`registry_ops`,
+  `trust_log`, `presentation_binding`) for one registry, from a log position, with a `not_after` of at most
+  90 days. `trustctl registry certify` appends it as `ROOT_CERTIFICATION`. A registry's first entry certifies
+  the key that signs it.
+- **Enforcement at append.** The registry appends and checkpoints only while its key is certified for the
+  next position and within `not_after`. A certification the roots did not sign, or for another registry, is
+  refused before it is written.
+- **Revocation.** A root-signed certification with `revoked_from_seq` withdraws a platform key from that
+  position on (the §21.7 response to a compromised `registry_ops` key).
+- **Two-pass verification.** Root signatures do not depend on the log's, so the verifier collects every
+  certification into windows first, and a revocation found late still withdraws the key from the position it
+  names. A certification never reaches back before its own entry.
+- **Drill.** A root, an offline certification, the online bootstrap and `trustctl registry verify` against the
+  pinned root: OK. The same log against a root that was not pinned: FAILED.
+- **Tests.** Eight new: uncertified signer; a certification the roots did not sign; planned withdrawal of the
+  registry key with a successor; expired certification; certification bound to its registry; no reaching
+  back; strict parsing of pinned roots; only the root certifies, and only platform purposes.
+- **Mutation checks.** Eight. Seven caught. One survived by design: removing the root-purpose check in
+  `SignCertification` is still refused by the signing library, because a non-root key may not sign the
+  root-certification context. That is two layers of one control, recorded.
 
 ## Decisions and Deviations Recorded Up Front
 

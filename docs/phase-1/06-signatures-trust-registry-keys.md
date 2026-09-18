@@ -243,6 +243,19 @@ deterministically from entries. The log is the source of truth.
 | `previous_key_id` (baseline `previous_key_reference`), `successor_key_id` | Rotation lineage. |
 | `registry_entry_hash` | Hash of the latest entry affecting this key (baseline). |
 
+**Phase 1B implementation notes (Sprint 1.4 batch 2)** (`internal/domain/trust/roots.go`, `trustctl root`,
+`trustctl registry`).
+
+- **Pinned roots.** `TRUST_ROOT_PUBKEYS` pins at most two root keys.
+- **Certification.** A `ROOT_CERTIFICATION` body is the certification plus the root's signature over it (ctx
+  `ukyc/root-certification/v1`).
+- **Validity windows.** A key is valid from `max(not_before_seq, the certification's own log_seq)` until any
+  `revoked_from_seq`.
+- **Enforcement at append.** The registry refuses to append or checkpoint outside that window, or past
+  `not_after`.
+- **Two-pass verification.** Certifications are collected before entries are verified, so a later revocation
+  applies to entries already appended after its cutoff.
+
 ### 21.3 Checkpoints and Consistency
 
 - The trust signer issues a **checkpoint** every 100 entries or 60 seconds (whichever first):

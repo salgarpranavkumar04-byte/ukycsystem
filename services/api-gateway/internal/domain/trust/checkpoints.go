@@ -107,6 +107,9 @@ func (l *Log) IssueCheckpoint(ctx context.Context) (Checkpoint, bool, error) {
 		return Checkpoint{}, false, fmt.Errorf("trust: read the registry head: %w", err)
 	}
 	cp.IssuedAt = cp.IssuedAt.UTC().Truncate(time.Microsecond)
+	if err := l.requireCertified(ctx, l.db, cp.TreeSize, nil); err != nil {
+		return Checkpoint{}, false, err
+	}
 
 	sig, err := l.sign(ctx, signing.CtxRegistryCheckpoint, headerCheckpoint, payloadOfCheckpoint(cp))
 	if err != nil {
