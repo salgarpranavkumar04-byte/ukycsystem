@@ -22,6 +22,7 @@ import (
 	_ "ukyc/services/api-gateway/internal/domain/ovd"
 	_ "ukyc/services/api-gateway/internal/domain/policy"
 	_ "ukyc/services/api-gateway/internal/domain/scoring"
+	_ "ukyc/services/api-gateway/internal/domain/trust"
 	_ "ukyc/services/api-gateway/internal/domain/verification"
 )
 

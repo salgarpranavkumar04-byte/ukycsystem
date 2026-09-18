@@ -516,3 +516,12 @@ func TestOnlyARegistryOpsKeyWritesTheLog(t *testing.T) {
 }
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
+
+// privateOf reads a test signer's private key through a fresh key pair: tests
+// build institution keys with a purpose of their own.
+func privateOf(t *testing.T, _ *signing.LocalSigner) ed25519.PrivateKey {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	return priv
+}

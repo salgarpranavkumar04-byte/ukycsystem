@@ -102,6 +102,15 @@ stateDiagram-v2
 | SUSPENDED | ACTIVE | Reinstate | GOV | Suspension reason cleared | `STD` + registry entry | InstitutionReinstated | INSTITUTION_REINSTATED | CLIENT | IK, VER | — |
 | ACTIVE, SUSPENDED | REVOKED | Revoke | GOV | Reason code | `STD` + registry entry + every key `KEY_REVOKED(INSTITUTION_REVOKED)` | InstitutionRevoked | INSTITUTION_REVOKED | CLIENT | IK, VER | — |
 
+**Phase 1B implementation notes (§30.1)** (`internal/domain/trust/institutions.go`).
+
+- **Every state change is a registry entry.** That includes the proof of possession (`INSTITUTION_STATUS_CHANGED`,
+  `REGISTERED → PENDING_VERIFICATION`, reason `ADMIN_KEY_PROVEN`).
+- **The table is a projection.** `ProjectInstitutions` rebuilds the institutions table from the log.
+- **Scope.** Governance acts only on institutions its registry recorded.
+- **Nothing waits.** Registry actions arrive with their signatures and are appended in one unit, or refused:
+  there is no persisted `PROPOSED` state (§30.3).
+
 ### 30.2 Signing Key
 
 | State | Kind | Meaning |

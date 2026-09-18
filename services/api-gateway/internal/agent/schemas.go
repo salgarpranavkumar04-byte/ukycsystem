@@ -31,7 +31,9 @@ var schemas = map[signing.Context]schema{
 	signing.CtxRegistryEntry:      {typ: "RegistryEntry", modes: []Mode{ModeTrust}, check: checkRegistryEntry},
 	signing.CtxRegistryCheckpoint: {typ: "RegistryCheckpoint", modes: []Mode{ModeTrust}, check: checkRegistryCheckpoint},
 	signing.CtxAuditCheckpoint:    {typ: "AuditCheckpoint", modes: []Mode{ModeTrust}, check: checkAuditCheckpoint},
-	signing.CtxInstitutionCosign:  {typ: "InstitutionCosign", modes: []Mode{ModeInstitution}, check: checkInstitutionCosign},
+	signing.CtxInstitutionCosign:  {typ: signing.HeaderCosign, modes: []Mode{ModeInstitution}, check: checkInstitutionCosign},
+	// A proof of possession is checked against the key it names, in Sign.
+	signing.CtxKeyRegistrationPoP: {typ: signing.HeaderPoP, modes: []Mode{ModeInstitution}, check: checkPoP},
 }
 
 // strict decodes a payload into v, refusing unknown fields.
@@ -148,17 +150,8 @@ func checkAuditCheckpoint(_ Config, payload json.RawMessage) error {
 	return timestamp("issued_at", p.IssuedAt)
 }
 
-// CosignPayload is what an institution_admin key signs to approve a registry
-// action naming its institution: the entry it approves, by digest (§21.4).
-type CosignPayload struct {
-	RegistryID    string `json:"registry_id"`
-	InstitutionID string `json:"institution_id"`
-	EntryType     string `json:"entry_type"`
-	BodyDigest    string `json:"body_digest"`
-}
-
 func checkInstitutionCosign(cfg Config, payload json.RawMessage) error {
-	var p CosignPayload
+	var p signing.CosignPayload
 	if err := strict(payload, &p); err != nil {
 		return err
 	}
@@ -172,4 +165,31 @@ func checkInstitutionCosign(cfg Config, payload json.RawMessage) error {
 		return errors.New("agent: entry_type is not an entry type")
 	}
 	return digest32("body_digest", p.BodyDigest)
+}
+
+// checkPoP checks the shape of a proof of possession. That it names a key this
+// agent holds, with that key's public half and purpose, is checked in Sign.
+func checkPoP(cfg Config, payload json.RawMessage) error {
+	var p signing.PoPPayload
+	if err := strict(payload, &p); err != nil {
+		return err
+	}
+	if !registryIDPattern.MatchString(p.RegistryID) {
+		return errors.New("agent: registry_id is not a registry id")
+	}
+	if p.InstitutionID != cfg.InstitutionID {
+		return fmt.Errorf("agent: this agent proves possession for institution %s only", cfg.InstitutionID)
+	}
+	if p.Alg != string(signing.Ed25519) {
+		return errors.New("agent: a proof of possession is for an Ed25519 key")
+	}
+	switch p.Environment {
+	case "dev", "test", "prod":
+	default:
+		return errors.New("agent: environment is dev, test or prod")
+	}
+	if n, err := base64.RawURLEncoding.DecodeString(p.RegistryNonce); err != nil || len(n) < 16 {
+		return errors.New("agent: registry_nonce is not a base64url nonce of at least 128 bits")
+	}
+	return nil
 }

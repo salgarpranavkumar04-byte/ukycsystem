@@ -190,14 +190,9 @@ func (a *Agent) Sign(req SignRequest) (SignResponse, error) {
 	if obj.Hdr.Typ != sc.typ {
 		return SignResponse{}, refuse(ReasonSchemaInvalid, "context %q carries type %q, not %q", obj.Ctx, obj.Hdr.Typ, sc.typ)
 	}
-	purpose, ok := signing.PurposeFor(obj.Ctx)
-	key := a.keys[purpose]
-	if !ok || key == nil || !purpose.Allows(obj.Ctx) {
-		return SignResponse{}, refuse(ReasonWrongKey, "this agent holds no key that may sign %q", obj.Ctx)
-	}
-	if obj.Hdr.KeyID != key.KeyID() || obj.Hdr.Alg != key.Algorithm() {
-		return SignResponse{}, refuse(ReasonWrongKey, "the header names key %q (%s); this agent's %s key is %q",
-			obj.Hdr.KeyID, obj.Hdr.Alg, purpose, key.KeyID())
+	key, refusal := a.keyFor(obj)
+	if refusal != nil {
+		return SignResponse{}, refusal
 	}
 	switch a.cfg.Mode {
 	case ModeTrust:
@@ -232,6 +227,39 @@ func (a *Agent) Sign(req SignRequest) (SignResponse, error) {
 		return SignResponse{}, refuse(ReasonSigningLogError, "%v", err)
 	}
 	return SignResponse{Signature: base64.RawURLEncoding.EncodeToString(sig), KeyID: key.KeyID(), AgentCounter: rec.Counter}, nil
+}
+
+// keyFor chooses the key a request may be signed with. Every context has one
+// purpose that signs it, except a proof of possession: that is signed by the
+// key it proves, whatever the key's purpose, and must name exactly that key.
+func (a *Agent) keyFor(obj signing.Object) (Key, *Refusal) {
+	if obj.Ctx == signing.CtxKeyRegistrationPoP {
+		for _, k := range a.keys {
+			if k.KeyID() != obj.Hdr.KeyID || obj.Hdr.Alg != k.Algorithm() {
+				continue
+			}
+			var p signing.PoPPayload
+			if err := json.Unmarshal(obj.Payload, &p); err != nil {
+				return nil, refuse(ReasonSchemaInvalid, "the proof of possession does not parse")
+			}
+			if p.KeyID != k.KeyID() || p.Purpose != string(k.Purpose()) ||
+				p.PublicKey != base64.RawURLEncoding.EncodeToString(k.PublicKey()) {
+				return nil, refuse(ReasonSchemaInvalid, "the proof of possession does not describe key %s", k.KeyID())
+			}
+			return k, nil
+		}
+		return nil, refuse(ReasonWrongKey, "this agent holds no key %q to prove", obj.Hdr.KeyID)
+	}
+	purpose, ok := signing.PurposeFor(obj.Ctx)
+	key := a.keys[purpose]
+	if !ok || key == nil || !purpose.Allows(obj.Ctx) {
+		return nil, refuse(ReasonWrongKey, "this agent holds no key that may sign %q", obj.Ctx)
+	}
+	if obj.Hdr.KeyID != key.KeyID() || obj.Hdr.Alg != key.Algorithm() {
+		return nil, refuse(ReasonWrongKey, "the header names key %q (%s); this agent's %s key is %q",
+			obj.Hdr.KeyID, obj.Hdr.Alg, purpose, key.KeyID())
+	}
+	return key, nil
 }
 
 func modeAllows(modes []Mode, m Mode) bool {
