@@ -211,7 +211,13 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
           fails closed, keyring name.
         - Retirement sweep in the gateway.
         - `verify.sh` green: 580 + 36 tests. 12 mutations, all caught.
-  - [ ] Batch 6: signing-log reconciliation (T-SIG-15) and the §21.4 monitoring rule.
+  - [x] Batch 6: signing-log reconciliation (T-SIG-15) and the §21.4 monitoring rule.
+        - The agent exports its signing log; the client verifies its chain.
+        - `internal/reconcile` checks a trust agent against every registry signature, and an
+          institution's agent against every key action in its name.
+        - Gateway job `signing-log-reconciliation`; `trustctl registry reconcile`.
+        - `registry certify` now signs through the trust agent.
+        - `verify.sh` green: 585 + 36 tests. 11 mutations, all caught.
   - [ ] Batch 7: drills, mutation checks, docs as built, sprint review and retrospective.
 
 ## Decisions Log

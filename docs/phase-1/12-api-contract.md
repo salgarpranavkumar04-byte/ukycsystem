@@ -205,7 +205,7 @@ The baseline's `POST /api/v1/consents` and `POST /api/v1/consents/{id}/revoke` f
 
 | Contract | Transport | File (to be created in P1.1) |
 |---|---|---|
-| Signing agent `POST /v1/sign`, `GET /v1/keys`, `GET /v1/signing-log?after=` | mTLS | `packages/shared-schemas/openapi/internal/signing-agent-v1.yaml` |
+| Signing agent `POST /v1/sign`, `GET /v1/keys`, `GET /v1/signing-log?after=&limit=` | mTLS | `packages/shared-schemas/openapi/internal/signing-agent-v1.yaml` (written in Sprint 1.4 batch 6; the implementation is `internal/agent`) |
 | Trust signer (entries, receipts, checkpoints, presentation receipts) | mTLS | `…/internal/trust-signer-v1.yaml` |
 | Liveness Provider Contract v1 | mTLS / service token | `…/internal/liveness-provider-v1.yaml` ([05 §19.2](05-liveness-engine-integration.md#192-provider-contract-v1)) |
 | Stand-in providers (document source, biometric auth, screening) | In-process interfaces (dev build tag) | — |

@@ -9,6 +9,7 @@
 //	trustctl root certify      — certify a platform key with the root
 //	trustctl registry certify  — append a root certification to the registry
 //	trustctl registry verify   — verify the registry against pinned roots
+//	trustctl registry reconcile — compare a signing agent's log with the registry
 //	trustctl audit verify      — recompute a tenant's audit chain and check its signed checkpoints
 //
 // Both are deliberately separate from the service binary. Generating keys is not
@@ -64,6 +65,8 @@ func run(args []string) error {
 		return registryCertify(ctx, args[2:])
 	case "registry verify":
 		return registryVerify(ctx, args[2:])
+	case "registry reconcile":
+		return registryReconcile(ctx, args[2:])
 	case "principal create":
 		return principalCreate(ctx, args[2:])
 	case "audit verify":
@@ -120,6 +123,14 @@ func usage() {
   trustctl registry verify --registry <id> [--pin-root <key-id=b64url,...>] [--dsn <dsn>]
         Recompute the registry from its rows against the pinned roots: every
         certification, digest, hash, signature and checkpoint.
+
+  trustctl registry reconcile --registry <id> (--signing-log <file> | --agent-url <url> [--agent-name <n>])
+                              [--institution <id>] [--dsn <dsn>]
+        Compare a signing agent's log with the registry (T-SIG-15). Without
+        --institution: a trust agent against the entries and checkpoints its
+        keys signed. With it: an institution's own agent against every key
+        registered, activated or revoked in its name (§21.4). Exits non-zero
+        on a critical finding.
 
   trustctl principal create (--platform | --tenant <uuid>) --roles <r1,r2> --label <label>
         Mint an API key (printed once; only its hash is stored). --platform with

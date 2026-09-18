@@ -72,6 +72,44 @@ func (c *Client) Keys(ctx context.Context) ([]agent.PublicKey, error) {
 	return listed.Keys, nil
 }
 
+// SigningLog reads the agent's whole signing log and verifies its hash chain
+// from the first line: a log with a gap or an altered line is refused, not
+// reconciled.
+func (c *Client) SigningLog(ctx context.Context) ([]agent.LogRecord, error) {
+	var all []agent.LogRecord
+	for after := int64(0); ; {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+			fmt.Sprintf("%s/v1/signing-log?after=%d&limit=%d", c.base, after, agent.MaxLogPage), nil)
+		if err != nil {
+			return nil, err
+		}
+		res, err := c.http.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("agentclient: read signing log: %w", err)
+		}
+		var page struct {
+			Records []agent.LogRecord `json:"records"`
+		}
+		err = json.NewDecoder(io.LimitReader(res.Body, 16<<20)).Decode(&page)
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("agentclient: read signing log: status %d", res.StatusCode)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("agentclient: read signing log: %w", err)
+		}
+		all = append(all, page.Records...)
+		if len(page.Records) < agent.MaxLogPage {
+			break
+		}
+		after = page.Records[len(page.Records)-1].Counter
+	}
+	if err := agent.VerifySigningLog(all); err != nil {
+		return nil, fmt.Errorf("agentclient: the agent's signing log does not verify: %w", err)
+	}
+	return all, nil
+}
+
 // Signer returns a signer for the agent's one key of a purpose. An agent
 // holding several — an institution agent mid-rotation — is ambiguous: name the
 // key with SignerFor.

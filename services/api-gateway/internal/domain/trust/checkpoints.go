@@ -150,6 +150,28 @@ func LatestCheckpoint(ctx context.Context, db DB, registryID string) (Checkpoint
 	return readCheckpoint(ctx, db, `WHERE registry_id = $1 ORDER BY checkpoint_seq DESC LIMIT 1`, registryID)
 }
 
+// Checkpoints reads every checkpoint of a registry, in order.
+func Checkpoints(ctx context.Context, db DB, registryID string) ([]Checkpoint, error) {
+	rows, err := db.Query(ctx, `
+		SELECT registry_id, checkpoint_seq, tree_size, head_hash, issued_at, signed_bytes, signature, signer_key_id
+		  FROM registry_checkpoints WHERE registry_id = $1 ORDER BY checkpoint_seq`, registryID)
+	if err != nil {
+		return nil, fmt.Errorf("trust: read checkpoints: %w", err)
+	}
+	defer rows.Close()
+	var out []Checkpoint
+	for rows.Next() {
+		var cp Checkpoint
+		if err := rows.Scan(&cp.RegistryID, &cp.Seq, &cp.TreeSize, &cp.HeadHash, &cp.IssuedAt, &cp.SignedBytes, &cp.Signature,
+			&cp.SignerKeyID); err != nil {
+			return nil, fmt.Errorf("trust: read checkpoint: %w", err)
+		}
+		cp.IssuedAt = cp.IssuedAt.UTC()
+		out = append(out, cp)
+	}
+	return out, rows.Err()
+}
+
 // LoadCheckpoint reads one checkpoint.
 func LoadCheckpoint(ctx context.Context, db DB, registryID string, seq int64) (Checkpoint, error) {
 	return readCheckpoint(ctx, db, `WHERE registry_id = $1 AND checkpoint_seq = $2`, registryID, seq)

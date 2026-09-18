@@ -19,6 +19,7 @@ import (
 	"ukyc/services/api-gateway/internal/idempotency"
 	"ukyc/services/api-gateway/internal/kernel/checkpoint"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
+	"ukyc/services/api-gateway/internal/reconcile"
 )
 
 type sweeps struct {
@@ -37,6 +38,8 @@ type sweeps struct {
 	registryCadence trust.CheckpointPolicy
 	// governance retires keys whose grace window has passed.
 	governance *trust.Governance
+	// reconciler compares the trust agent's signing log with the registry.
+	reconciler *reconcile.Runner
 }
 
 const (
@@ -87,6 +90,11 @@ func jobs(unit time.Duration, s sweeps) []Job {
 		all = append(all, Job{Name: "registry-key-retirement", Every: 30 * unit, Run: func(ctx context.Context) (int, error) {
 			return s.governance.RetireDue(ctx, trust.DefaultRetireGrace, 100)
 		}})
+	}
+	if s.reconciler != nil {
+		// T-SIG-15: every registry signature the trust agent's key made must be
+		// in its signing log, and every logged signature in the registry.
+		all = append(all, Job{Name: "signing-log-reconciliation", Every: 60 * unit, Run: s.reconciler.Run})
 	}
 	return all
 }

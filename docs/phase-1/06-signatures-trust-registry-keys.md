@@ -326,6 +326,11 @@ deterministically from entries. The log is the source of truth.
 **Monitoring rule.** Each institution's verifier raises an alert when a `KEY_REGISTERED` or `KEY_ACTIVATED`
 entry names its own `institution_id` and it did not initiate it (compared against its own agent's
 registration log). This detects a rogue registration even though co-signature should prevent it.
+*As built (Sprint 1.4 batch 6):* `reconcile.Institution`, run by the institution with
+`trustctl registry reconcile --institution <id>` against its own agent's signing log.
+- A `KEY_REGISTERED` whose admin co-signature the agent never made is critical.
+- So is a `KEY_ACTIVATED` for a key the institution never registered, a co-signed `KEY_REVOKED` it never
+  made, and a continuity signature made outside the agent.
 
 **Phase 1B implementation notes (Sprint 1.4 batch 5a)** (`internal/domain/trust/keys.go`, `projection.go`,
 `internal/domain/signingkey`, migration 000019).
@@ -430,7 +435,9 @@ credential unverifiable (baseline requirement preserved).
 
 Sequence diagram: [13 Flow D](13-end-to-end-flows.md#flow-d-key-compromise).
 
-**Detection sources.**
+**Detection sources.** (As built in Sprint 1.4 batch 6: sources 1 and 3 are `internal/reconcile`, run as
+the gateway's `signing-log-reconciliation` job for the trust agent, and by `trustctl registry reconcile` for
+any agent. Receipts join source 1 with P1.7.)
 
 1. The daily signing-log reconciliation finds a signature without a receipt, or a receipt without a signing-log entry.
 2. The agent sees an anomaly: rate-limit breach or schema rejections.

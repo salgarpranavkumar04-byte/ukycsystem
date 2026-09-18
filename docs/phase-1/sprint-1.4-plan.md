@@ -40,7 +40,7 @@ Each batch names the Gate 1B item or test it serves.
 | 3 | Gate 1B item 1; T-SIG-13 | ✅ **Signing agent.** A separate binary (`cmd/signing-agent`) in `institution` or `trust` mode, holding its keys on its own secrets mount. mTLS against a development CA (`trustctl pki dev`). It refuses a context its key's purpose does not allow, another institution's header, a payload failing the context's schema, an environment mismatch, and requests over its rate limits. Hash-chained, append-only signing log. The core signs registry entries and checkpoints through the trust-mode agent, not a local key |
 | 4 | Gate 1B item 1 | ✅ **Institution lifecycle through the registry** (4a domain, 4b API). Governance API (platform tenant): register with the `institution_admin` public key, proof of possession over a registry nonce, approve with capabilities, reject, suspend, reinstate, revoke. Each is a registry entry. `institutions` becomes a projection of the log, and a test rebuilds it from the log and compares |
 | 5 | Gate 1B item 3; T-SIG-14 | ✅ **Signing-key lifecycle** (5a domain, 5b API and agents). `KEY_REGISTERED` needs PoP by the new key, the institution-admin co-signature, a continuity signature by the current same-purpose key when one is active, and an unused nonce. `KEY_ACTIVATED` moves the predecessor to `RETIRING` in the same transaction. A sweep retires keys after the grace window. `KEY_REVOKED` covers compromise, with `compromised_since_log_seq`. `signing_keys` is a projection with every lifecycle `log_seq`. Agents reload their active keys |
-| 6 | T-SIG-15 | **Signing-log reconciliation.** Compare an agent's signing log with the registry: a signature with no entry or receipt, or an entry with no signature, is a key-compromise indicator. Registry entries are reconciled now; issuance receipts join in P1.7. Also the §21.4 monitoring rule: an institution is alerted to a `KEY_REGISTERED` or `KEY_ACTIVATED` naming it that its own agent did not initiate |
+| 6 | T-SIG-15 | ✅ **Signing-log reconciliation.** Compare an agent's signing log with the registry: a signature with no entry or receipt, or an entry with no signature, is a key-compromise indicator. Registry entries are reconciled now; issuance receipts join in P1.7. Also the §21.4 monitoring rule: an institution is alerted to a `KEY_REGISTERED` or `KEY_ACTIVATED` naming it that its own agent did not initiate |
 | 7 | Gate 1B items 1, 3, 11 | **Drills, docs, review.** End to end: two banks registered and activated through the API and their agents; a planned rotation; a declared compromise; `trustctl registry verify` against the pinned root; a rewritten entry detected. Mutation checks. Docs as-built. Sprint review and retrospective |
 
 **Practical note on Batch 1.**
@@ -279,6 +279,54 @@ Each batch names the Gate 1B item or test it serves.
 - **A test-helper fix.** The end-to-end client sent an `Idempotency-Key` only with a body. A bodyless
   POST (the nonce) exposed it; it now sends one on every mutating request.
 
+**Practical note on Batch 6 (reconciliation).**
+
+- **The agent exports its log.** `GET /v1/signing-log?after=&limit=` returns digests only, with each line's
+  chain hash. `agentclient.SigningLog` reads it whole and verifies the chain from line 1, so a log with a
+  gap or an altered line is refused, not reconciled. The contract is now written down, in
+  `packages/shared-schemas/openapi/internal/signing-agent-v1.yaml`, which 12 §34.2 group K named and
+  nobody had created.
+- **`internal/reconcile`** compares an agent's log with the registry.
+  - **Trust agent.** Every registry entry and checkpoint signature must be in the agent's log, whatever
+    key made it. A deployment signs its registry through one agent, and judging only the keys the log
+    names would let a truncated log shrink the check to nothing (tested).
+    - A registry signature the agent never logged: `RECORD_WITHOUT_SIGNATURE`, critical.
+    - A logged signature the registry lacks: `SIGNATURE_WITHOUT_RECORD`, warning. It may be a unit that
+      failed after signing.
+  - **Institution agent** (the §21.4 monitoring rule). Checked against every key registered, activated or
+    revoked in the institution's name:
+    - a registration whose admin co-signature the agent never made: `UNINITIATED_KEY_REGISTRATION`;
+    - an activation of a key it never registered: `UNINITIATED_KEY_ACTIVATION`;
+    - a co-signed revocation it never made: `UNINITIATED_KEY_REVOCATION`;
+    - a continuity signature made elsewhere.
+
+    All four are critical. A proof of possession made elsewhere is a warning, since keys may be generated
+    in other custody.
+  - **Read order.** The registry is read first and the log second: an agent logs before it releases a
+    signature, so nothing in the registry snapshot can be missing from a later read of the log.
+    Log lines within a minute of the registry read may belong to an append still committing, and are
+    not judged.
+- **Where it runs.**
+  - The gateway's `signing-log-reconciliation` job reconciles the trust agent. It reports each finding
+    once per process: an error log for critical findings, and a `SIGNING_LOG_MISMATCH` audit record on
+    the platform chain.
+  - `trustctl registry reconcile` is the daily tool for an operator (the trust agent) and for an
+    institution (`--institution`, its own agent), reading the log from its file or over mTLS. It exits
+    non-zero on a critical finding.
+- **A bootstrap fix this exposed.** `trustctl registry certify` signed the registry's first entry with a
+  local copy of the `registry_ops` key. With a trust agent, reconciliation would rightly have reported
+  it. It now signs through the agent when `TRUST_AGENT_URL` is set.
+- **Tests (5).**
+  - Both directions, on the comparison alone.
+  - The gateway job against a live registry and trust agent: clean, then a forged entry and an orphan
+    signature, each reported and audited once.
+  - An emptied log.
+  - The monitoring rule: an honest key reconciles clean; a rotation and a revocation made with copied
+    keys are four critical findings.
+  - The export's chain check on an altered log.
+- **Mutation checks.** 11, all caught. One first attempt did not compile; it was rewritten.
+- **Receipts.** Issuance receipts join reconciliation in P1.7, as planned.
+
 ## Decisions and Deviations Recorded Up Front
 
 | Topic | Decision |
@@ -295,6 +343,8 @@ Each batch names the Gate 1B item or test it serves.
 | Per-institution key listing (batch 5) | `GET /api/v1/trust/institutions/{id}/keys` (12 §34.2 group H) is withdrawn: it matches the §34.3 forbidden pattern. Keys are read by id, and listed by the verified log |
 | Agent keyring name (batch 5) | Agents keep keys under `AGENT_KEYRING_NAME`, chosen by the institution, because its admin key must exist before the registry assigns its institution id. Key ids are `<name>.<purpose>.v<N>` |
 | Multiple keys per purpose (batch 5) | Batch 3's "one key per purpose" now holds for trust agents only. An institution agent holds every usable version and signs with the one a request names |
+| Reconciliation scope (batch 6) | A trust agent's log is checked against every registry signature, not only its current keys'. A registry has one trust signer, and a key-scoped check could be emptied by truncating the log |
+| Reconciliation findings (batch 6) | Reported once per gateway process: logged, and audited as `SIGNING_LOG_MISMATCH`. A restarted gateway reports open findings again. There is no findings table; that is Phase 2 observability |
 | `institution_admin` rotation (§26.2) | Not in Sprint 1.4. It needs the governance-only emergency path that §21.4 defers to Phase 2. Backlog |
 
 ## Definition of Done (Sprint 1.4)

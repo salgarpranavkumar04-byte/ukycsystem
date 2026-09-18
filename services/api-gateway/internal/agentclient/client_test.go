@@ -245,3 +245,53 @@ func TestAnAgentMidRotationIsReachedByKeyID(t *testing.T) {
 		t.Fatal("a signer for a key the agent does not hold")
 	}
 }
+
+// The agent exports its signing log over mTLS for reconciliation, and the
+// client verifies the whole chain: a log altered on the agent's disk is
+// refused, not reconciled.
+func TestTheSigningLogIsExportedAndVerified(t *testing.T) {
+	ctx := context.Background()
+	pki := t.TempDir()
+	must(t, agent.DevPKI(pki, []string{"trust"}, time.Hour))
+	registryID := "test-export"
+	held := opsKey(t)
+	logPath := filepath.Join(t.TempDir(), "signing-log.jsonl")
+	signLog, err := agent.OpenSigningLog(logPath)
+	must(t, err)
+	a, err := agent.New(agent.Config{Mode: agent.ModeTrust, RegistryID: registryID, PerMinute: 1000, PerDay: 10000}, []agent.Key{held}, signLog)
+	must(t, err)
+	tlsConfig, err := agent.ServerTLS(filepath.Join(pki, "agent-trust.pem"), filepath.Join(pki, "agent-trust.key"), filepath.Join(pki, "ca.pem"))
+	must(t, err)
+	srv := httptest.NewUnstartedServer(a.Handler())
+	srv.TLS = tlsConfig
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	c := client(t, pki, srv.URL)
+
+	if records, err := c.SigningLog(ctx); err != nil || len(records) != 0 {
+		t.Fatalf("an empty log: %v, %v", records, err)
+	}
+	signer, err := c.Signer(ctx, signing.PurposeRegistryOps)
+	must(t, err)
+	zero := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	for seq := 1; seq <= 3; seq++ {
+		signed, err := signing.Build(signing.CtxRegistryEntry, signing.Header{Typ: "RegistryEntry", KeyID: held.KeyID(), Alg: signing.Ed25519},
+			map[string]any{"registry_id": registryID, "log_seq": seq, "prev_entry_hash": zero, "entry_type": "KEY_RETIRED", "body_digest": zero})
+		must(t, err)
+		_, err = signer.Sign(signed)
+		must(t, err)
+	}
+	records, err := c.SigningLog(ctx)
+	must(t, err)
+	if len(records) != 3 || records[2].Counter != 3 || records[0].KeyID != held.KeyID() {
+		t.Fatalf("exported %+v", records)
+	}
+
+	raw, err := os.ReadFile(logPath) //nolint:gosec // test file
+	must(t, err)
+	altered := strings.Replace(string(raw), held.KeyID(), "platform/registry_ops/v9", 1)
+	must(t, os.WriteFile(logPath, []byte(altered), 0o600))
+	if _, err := c.SigningLog(ctx); err == nil || !strings.Contains(err.Error(), "does not verify") {
+		t.Fatalf("an altered log: %v", err)
+	}
+}

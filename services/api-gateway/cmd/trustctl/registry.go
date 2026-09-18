@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -14,11 +15,14 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"ukyc/services/api-gateway/internal/agent"
+	"ukyc/services/api-gateway/internal/agentclient"
 	"ukyc/services/api-gateway/internal/crypto/keyprovider"
 	"ukyc/services/api-gateway/internal/crypto/signing"
 	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/outbox"
+	"ukyc/services/api-gateway/internal/reconcile"
 )
 
 // rootPath is where the offline root lives: never under a deployment's
@@ -127,12 +131,21 @@ func rootCertify(args []string) error {
 // registryCertify appends a root certification to the registry, signed by the
 // deployment's registry_ops key. The first certification of a registry is the
 // one that certifies that key itself.
+//
+// With a trust agent (TRUST_AGENT_URL), the entry is signed in the agent, like
+// every other registry signature: signed here with a copy of its key, it would
+// be a signature missing from the agent's log, and reconciliation would
+// rightly report it.
 func registryCertify(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("registry certify", flag.ContinueOnError)
 	registry := fs.String("registry", os.Getenv("TRUST_REGISTRY_ID"), "registry id; defaults to TRUST_REGISTRY_ID")
 	in := fs.String("in", "", "a certification written by trustctl root certify")
 	dsn := fs.String("dsn", "", "connection string; defaults to APP_DSN, then POSTGRES_DSN")
-	path := fs.String("path", "", "keyring root; defaults to SECRETS_PATH")
+	path := fs.String("path", "", "keyring root (digest keys; the registry_ops key without an agent); defaults to SECRETS_PATH")
+	agentURL := fs.String("agent-url", os.Getenv("TRUST_AGENT_URL"), "the trust agent; defaults to TRUST_AGENT_URL")
+	ca := fs.String("ca", os.Getenv("AGENT_CA"), "CA certificate; defaults to AGENT_CA")
+	cert := fs.String("cert", os.Getenv("CORE_TLS_CERT"), "client certificate; defaults to CORE_TLS_CERT")
+	key := fs.String("key", os.Getenv("CORE_TLS_KEY"), "client key file; defaults to CORE_TLS_KEY")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -162,9 +175,25 @@ func registryCertify(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	signer, err := keys.PlatformSigner(signing.PurposeRegistryOps)
-	if err != nil {
-		return fmt.Errorf("%w (create it with: trustctl keyring platform --purpose registry_ops)", err)
+	var signer trust.Signer
+	if *agentURL != "" {
+		tlsConfig, err := agent.ClientTLS(*ca, *cert, *key, agent.ServerName("trust"))
+		if err != nil {
+			return err
+		}
+		c, err := agentclient.New(*agentURL, tlsConfig, "svc_trustctl")
+		if err != nil {
+			return err
+		}
+		if signer, err = c.Signer(ctx, signing.PurposeRegistryOps); err != nil {
+			return err
+		}
+	} else {
+		local, err := keys.PlatformSigner(signing.PurposeRegistryOps)
+		if err != nil {
+			return fmt.Errorf("%w (create it with: trustctl keyring platform --purpose registry_ops, or name the trust agent)", err)
+		}
+		signer = local
 	}
 	digests, err := keys.DigestKeyring()
 	if err != nil {
@@ -258,4 +287,82 @@ func appDSN(flagDSN string) string {
 		}
 	}
 	return ""
+}
+
+// registryReconcile compares a signing agent's log with the registry
+// (T-SIG-15). Without --institution it reconciles a trust agent against the
+// entries and checkpoints its keys signed; with it, an institution's own agent
+// against what the registry records in the institution's name — the §21.4
+// monitoring rule. Critical findings make it exit non-zero, for a daily job.
+func registryReconcile(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("registry reconcile", flag.ContinueOnError)
+	registry := fs.String("registry", os.Getenv("TRUST_REGISTRY_ID"), "registry id; defaults to TRUST_REGISTRY_ID")
+	dsn := fs.String("dsn", "", "connection string; defaults to AUDIT_DSN, APP_DSN, then POSTGRES_DSN")
+	institution := fs.String("institution", "", "reconcile this institution's own agent (the §21.4 monitoring rule)")
+	logFile := fs.String("signing-log", "", "the agent's signing-log file, read directly on the agent's host")
+	agentURL := fs.String("agent-url", "", "or the agent itself, over mTLS")
+	agentName := fs.String("agent-name", "trust", "the agent's certificate name (trustctl pki dev --agents)")
+	ca := fs.String("ca", os.Getenv("AGENT_CA"), "CA certificate; defaults to AGENT_CA")
+	cert := fs.String("cert", os.Getenv("CORE_TLS_CERT"), "client certificate; defaults to CORE_TLS_CERT")
+	key := fs.String("key", os.Getenv("CORE_TLS_KEY"), "client key file; defaults to CORE_TLS_KEY")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if (*logFile == "") == (*agentURL == "") {
+		return errors.New("name the agent's log: --signing-log <file> or --agent-url <url>")
+	}
+	pool, err := pgxpool.New(ctx, resolveDSN(*dsn))
+	if err != nil {
+		return fmt.Errorf("connect: %w", err)
+	}
+	defer pool.Close()
+
+	// The registry first, then the log: everything the registry holds was
+	// logged before its signature was released.
+	entries, err := trust.Entries(ctx, pool, *registry, 1, 0)
+	if err != nil {
+		return err
+	}
+	checkpoints, err := trust.Checkpoints(ctx, pool, *registry)
+	if err != nil {
+		return err
+	}
+	readAt := time.Now()
+	var records []agent.LogRecord
+	if *logFile != "" {
+		if records, err = agent.ReadSigningLog(*logFile); err == nil {
+			err = agent.VerifySigningLog(records)
+		}
+	} else {
+		var tlsConfig *tls.Config
+		if tlsConfig, err = agent.ClientTLS(*ca, *cert, *key, agent.ServerName(*agentName)); err != nil {
+			return err
+		}
+		var c *agentclient.Client
+		if c, err = agentclient.New(*agentURL, tlsConfig, "svc_trustctl"); err != nil {
+			return err
+		}
+		records, err = c.SigningLog(ctx)
+	}
+	if err != nil {
+		return fmt.Errorf("read the signing log: %w", err)
+	}
+	snapshot := reconcile.Snapshot{Entries: entries, Checkpoints: checkpoints, RegistryReadAt: readAt, Log: records,
+		Settle: reconcile.DefaultSettle}
+	var report reconcile.Report
+	if *institution == "" {
+		report = reconcile.TrustAgent(snapshot)
+	} else if report, err = reconcile.Institution(snapshot, *institution); err != nil {
+		return err
+	}
+	for _, f := range report.Findings {
+		fmt.Printf("%-8s %-28s log_seq %-6d agent line %-6d key %s\n         %s\n",
+			f.Severity, f.Kind, f.LogSeq, f.AgentCounter, f.KeyID, f.Detail)
+	}
+	fmt.Printf("compared %d signatures and log lines; %d findings, %d critical\n",
+		report.Compared, len(report.Findings), len(report.Critical()))
+	if n := len(report.Critical()); n > 0 {
+		return fmt.Errorf("%d critical findings: follow the Key Compromise Procedure (06)", n)
+	}
+	return nil
 }

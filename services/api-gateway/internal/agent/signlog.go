@@ -63,6 +63,27 @@ func OpenSigningLog(path string) (*SigningLog, error) {
 	return l, nil
 }
 
+// Records returns up to limit records after a counter, for export. It reads
+// under the log's lock, so it never sees half an append.
+func (l *SigningLog) Records(after int64, limit int) ([]LogRecord, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	all, err := ReadSigningLog(l.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return []LogRecord{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := []LogRecord{}
+	for _, r := range all {
+		if r.Counter > after && len(out) < limit {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
 // Append records a signature, durably, before it is returned to the caller.
 func (l *SigningLog) Append(r LogRecord) (LogRecord, error) {
 	l.mu.Lock()

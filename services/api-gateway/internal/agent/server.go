@@ -9,14 +9,43 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 )
 
-// Handler serves the agent's API: POST /v1/sign, GET /v1/keys, GET /healthz.
-// Refusals answer with the reason code only; payloads are never logged.
+// MaxLogPage bounds one page of the signing-log export.
+const MaxLogPage = 1000
+
+// Handler serves the agent's API: POST /v1/sign, GET /v1/keys,
+// GET /v1/signing-log, GET /healthz. Refusals answer with the reason code only;
+// payloads are never logged.
 func (a *Agent) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/sign", a.handleSign)
+	// The signing log, for reconciliation against the registry (§20.3,
+	// T-SIG-15). It holds digests, never objects, and every line carries the
+	// hash chaining it to the one before, so a reader verifies it whole.
+	mux.HandleFunc("GET /v1/signing-log", func(w http.ResponseWriter, r *http.Request) {
+		after, err1 := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+		limit, err2 := strconv.Atoi(r.URL.Query().Get("limit"))
+		if r.URL.Query().Get("after") == "" {
+			after, err1 = 0, nil
+		}
+		if r.URL.Query().Get("limit") == "" {
+			limit, err2 = MaxLogPage, nil
+		}
+		if err1 != nil || err2 != nil || after < 0 || limit < 1 || limit > MaxLogPage {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"code": ReasonMalformed})
+			return
+		}
+		records, err := a.log.Records(after, limit)
+		if err != nil {
+			a.cfg.Logger.Error("the signing log could not be read", "error_class", "SIGNING_LOG")
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code": ReasonSigningLogError})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"records": records})
+	})
 	mux.HandleFunc("GET /v1/keys", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"mode": a.cfg.Mode, "keys": a.PublicKeys()})
 	})
