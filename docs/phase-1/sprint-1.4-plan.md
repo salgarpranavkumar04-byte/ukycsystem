@@ -1,0 +1,68 @@
+# uKYC — Sprint 1.4 Plan: Trust Registry and Signing Agents (P1.6)
+
+- **Phase:** 1B. Gate 1A passed on 2026-09-18 ([`gate-1a-record.md`](gate-1a-record.md)).
+- **Epic:** P1.6, trust registry and agents
+  ([16 §44](16-phase-boundaries-and-roadmap.md#44-implementation-roadmap)); design in
+  [06 §20–21, §26](06-signatures-trust-registry-keys.md#20-bank-signature-architecture) and
+  [10 §30.1–30.3](10-state-machines.md#301-institution).
+- **Branch:** `feature/phase-1b-sprint-1.4-trust-registry`
+
+## Phase 1B at a Glance
+
+| Sprint | Epics | Outcome |
+|---|---|---|
+| **1.4** | P1.6 | A root-anchored, append-only trust registry: institutions and their keys live in it, a separate signing-agent process holds every key, and checkpoints let anyone detect a rewrite |
+| 1.5 | P1.7, P1.8 | Bank A issues a signed, receipted PortableCredential with a status list; Bank B's isolated verifier checks it from bytes, a snapshot and the status list |
+| 1.6 | P1.9, P1.10 | Holder channel, consent and authorisation; the credential transfer with single-capture holder verification and delivery |
+| 1.7 | P1.11, P1.14 | Reuse onboarding and reliance links; KYC change propagation ([18](18-kyc-change-propagation.md)) |
+| 1.8 | P1.12, P1.13 | Liveness contract adapter (**ask the product owner for the current engine path first**); failure suite, E2E-01…07; Gate 1B |
+
+## Sprint Goal
+
+Everything later in Phase 1B verifies against the trust registry, so it comes first. By the end of the
+sprint:
+
+- a root key, kept offline, certifies the platform's online keys;
+- institutions and their keys are registered, activated, rotated and revoked only through signed,
+  hash-chained registry entries;
+- every institution key is held by a separate signing-agent process that signs only what its purpose
+  allows;
+- signed checkpoints make a rewritten registry detectable.
+
+## Batches
+
+Each batch names the Gate 1B item or test it serves.
+
+| # | Serves | Batch |
+|---|---|---|
+| 1 | Gate 1B item 1, 3; T-SIG-09 (foundation) | **Registry log.** Append-only `registry_entries` with a gapless `log_seq` (assigned under an advisory lock), `entry_hash(n) = SHA-256(entry_hash(n-1) ‖ u64be(log_seq) ‖ entry_type ‖ body_digest)`, JCS bodies validated per entry type, and a `registry_ops` signature on every entry. Signed registry checkpoints (every 100 entries or 60 s). Proposals with the §30.3 FSM. Single-use registry nonces. A chain verifier that recomputes everything from the rows |
+| 2 | Gate 1B item 1, 3 | **Root of trust.** `trustctl root init` creates an offline `trust_root` key outside `SECRETS_PATH`. `trustctl root certify` signs `ROOT_CERTIFICATION` for the online keys (`registry_ops`, `trust_log`, `presentation_binding`). Deployments pin `TRUST_ROOT_PUBKEYS`. The registry refuses entries and checkpoints from a key the root has not certified. `trustctl registry verify --pin-root` checks the whole log |
+| 3 | Gate 1B item 1; T-SIG-13 | **Signing agent.** A separate binary (`cmd/signing-agent`) in `institution` or `trust` mode, holding its keys on its own secrets mount. mTLS against a development CA (`trustctl pki dev`). It refuses a context its key's purpose does not allow, another institution's header, a payload failing the context's schema, an environment mismatch, and requests over its rate limits. Hash-chained, append-only signing log. The core signs registry entries and checkpoints through the trust-mode agent, not a local key |
+| 4 | Gate 1B item 1 | **Institution lifecycle through the registry.** Governance API (platform tenant): register with the `institution_admin` public key, proof of possession over a registry nonce, approve with capabilities, reject, suspend, reinstate, revoke. Each is a registry entry. `institutions` becomes a projection of the log, and a test rebuilds it from the log and compares |
+| 5 | Gate 1B item 3; T-SIG-14 | **Signing-key lifecycle.** `KEY_REGISTERED` needs PoP by the new key, the institution-admin co-signature, a continuity signature by the current same-purpose key when one is active, and an unused nonce. `KEY_ACTIVATED` moves the predecessor to `RETIRING` in the same transaction. A sweep retires keys after the grace window. `KEY_REVOKED` covers compromise, with `compromised_since_log_seq`. `signing_keys` is a projection with every lifecycle `log_seq`. Agents reload their active keys |
+| 6 | T-SIG-15 | **Signing-log reconciliation.** Compare an agent's signing log with the registry: a signature with no entry or receipt, or an entry with no signature, is a key-compromise indicator. Registry entries are reconciled now; issuance receipts join in P1.7. Also the §21.4 monitoring rule: an institution is alerted to a `KEY_REGISTERED` or `KEY_ACTIVATED` naming it that its own agent did not initiate |
+| 7 | Gate 1B items 1, 3, 11 | **Drills, docs, review.** End to end: two banks registered and activated through the API and their agents; a planned rotation; a declared compromise; `trustctl registry verify` against the pinned root; a rewritten entry detected. Mutation checks. Docs as-built. Sprint review and retrospective |
+
+## Decisions and Deviations Recorded Up Front
+
+| Topic | Decision |
+|---|---|
+| Signing agent location | `services/api-gateway/cmd/signing-agent`, not a separate Go module. It must share `crypto/canonjson` and `crypto/signing`, which are `internal`. The separation that matters is kept: a separate process, its own secrets mount, and no database or domain imports, enforced by a new depguard rule |
+| `trustctl` location | Stays at `services/api-gateway/cmd/trustctl`, for the same reason |
+| Audit checkpoints | Move from the core's local `registry_ops` key (Phase 1A) to the trust-mode agent in batch 3. Institutions keep pinning the same public key |
+| Credential and status-list contexts | The agent refuses `ukyc/credential/v1` and `ukyc/status-list/v1` until their schemas land in P1.7. It fails closed; it is never a generic signer |
+| Governance principal | The platform tenant's `governance` role, as in the Phase 1A authz table. Multi-party governance stays Phase 5 |
+
+## Definition of Done (Sprint 1.4)
+
+- [ ] Every batch merged with CI green
+- [ ] Registry FSMs (§30.1–30.3) in the conformance suite
+- [ ] T-SIG-13, T-SIG-14, T-SIG-15 green; T-SIG-09's registry half (a rewritten or forked log is detected)
+- [ ] `docs/phase-status.md` and this plan updated as built
+
+## Out of Scope
+
+- Issuance, receipts and status lists (P1.7).
+- The verifier module and its snapshot provider (P1.8).
+- Rotation-delay enforcement, HSM and OpenBao custody, and institution-held issuance approval (Phase 2).
+- Consortium governance and external witnessing (Phase 5).

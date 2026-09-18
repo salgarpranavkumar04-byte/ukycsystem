@@ -1,11 +1,9 @@
 # uKYC — Project Phase Status
 
-_Last updated: 2026-09-18 — **Phase 1A: Sprint 1.3 pushed; Gate 1A NOT yet passed.** Gate evaluation in
-`docs/phase-1/gate-1a-record.md` (7 met, 1 partial, 1 open). Sprint 1.3 batches 1–7 and the system-run
-fixes are merged (PR #4, #5). What remains: batch 8 and 9 merged with CI green on GitHub (the product owner
-confirms CI, since the repository is private), then product-owner acceptance.
-Phase 0 gate passed 2026-09-16; ADR-001 accepted. A new Phase 1B requirement, KYC change propagation, is
-designed (`docs/phase-1/18-kyc-change-propagation.md`, ADR-026 proposed)._
+_Last updated: 2026-09-18 — **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** by product-owner acceptance.
+**Phase 1B IN PROGRESS: Sprint 1.4 (P1.6, trust registry and signing agents)**, plan in
+`docs/phase-1/sprint-1.4-plan.md`. Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness
+adapter), ask the product owner for the current liveness engine path._
 
 **Bring this file into any new planning chat**, along with `identity-gateway-tech-stack.md`,
 `identity-gateway-roadmap.md`, and `cloud-development-production-plan.md`. Together they're
@@ -20,8 +18,8 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 
 ```
 Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-16)
-Phase 1A — Core Onboarding Skeleton            IN PROGRESS — Sprint 1.3 pushed; Gate 1A awaiting CI + acceptance
-Phase 1B — Reusable Credential Core            NOT STARTED (starts after Gate 1A)
+Phase 1A — Core Onboarding Skeleton            COMPLETE (gate passed 2026-09-18)
+Phase 1B — Reusable Credential Core            IN PROGRESS — Sprint 1.4 (P1.6 trust registry + agents)
 Phase 2 — Core Hardening                       LOCKED
 Phase 3 — AI/ML Platform                       LOCKED
 Phase 4 — Mock Ecosystem                       LOCKED
@@ -177,14 +175,19 @@ retrospective are in `docs/phase-1/sprint-1.2-plan.md`.
   - System run re-done on a fresh database: 54 of 54 checks.
 - [x] Sprint 1.3 batch 9 (2026-09-18): `verify.sh` and CI fail on a skipped test as well as a failed one
       (`scripts/go-test.sh`), so the gate's evidence cannot silently skip.
-- [ ] **Gate 1A** — NOT PASSED. 7 of 9 items met.
-  - Item 1: CI green on GitHub. Batches 1–7 and the fixes are merged (PR #4, #5); batches 8–9 are in the
-    next PR. CI results are confirmed by the product owner.
-  - Item 9: product-owner acceptance.
+- [x] **Gate 1A — PASSED 2026-09-18** by the product owner's explicit acceptance. All 9 items met
+      (`docs/phase-1/gate-1a-record.md`). Phase 1A merged to `main` through PR #3–#6.
 - Phase 1B addition, designed and not built: KYC change propagation (epic P1.14,
   `docs/phase-1/18-kyc-change-propagation.md`, ADR-026 proposed, OD-18 to OD-22 open).
 - Decided: orchestrated holder biometric enrollment is Gate 1B (with P1.12). Before P1.12, ask for the
   current liveness engine path.
+
+## Phase 1B — Implementation Progress
+
+Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.4–1.8).
+
+- [ ] Sprint 1.4 — P1.6 trust registry and signing agents (7 batches). Branch
+      `feature/phase-1b-sprint-1.4-trust-registry`.
 
 ## Decisions Log
 
@@ -227,6 +230,9 @@ retrospective are in `docs/phase-1/sprint-1.2-plan.md`.
   acknowledgement tracking and no rewritten history. Assigned to Phase 1B (it needs credentials, signing,
   the verifier and reliance links) and designed in `docs/phase-1/18-kyc-change-propagation.md`. The issuer
   stays blind to its dependents; updates reach only institutions with a reliance link and consent.
+- **Gate 1A accepted (2026-09-18, product owner):** "continue with phase 1B (1A completed)". Phase 1B starts
+  with P1.6. The signing agent and `trustctl` stay inside the api-gateway module as separate binaries (they
+  share internal crypto packages); the process and secrets-mount separation is what the design requires.
 - **Runtime configuration (2026-09-18).** Setting `SECRETS_PATH` enables the onboarding API and the
   gateway's background work. It then requires `ENV` (no default), `BLOB_PATH` and `POLICY_PATH`, and the
   gateway refuses to start without its keys. Compose empties these for the container, which serves its
