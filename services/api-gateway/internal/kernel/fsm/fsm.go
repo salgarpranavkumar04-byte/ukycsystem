@@ -208,8 +208,12 @@ func New[S ~string](def Definition[S]) (*Machine[S], error) {
 			continue
 		}
 
-		if m.kinds[tr.To] == KindInitial {
-			return nil, fmt.Errorf("%s: targets initial state %q; initial states are reached only by creation", where, tr.To)
+		// An initial state is entered only by creation. It may loop on itself —
+		// a transition that changes the row but not the state, such as a
+		// provisional block reserving its subject — because a loop enters it
+		// from nowhere else.
+		if m.kinds[tr.To] == KindInitial && !selfLoop(tr) {
+			return nil, fmt.Errorf("%s: targets initial state %q; initial states are reached only by creation, or by a loop on themselves", where, tr.To)
 		}
 
 		seenFrom := make(map[S]struct{}, len(tr.From))
@@ -266,6 +270,16 @@ func New[S ~string](def Definition[S]) (*Machine[S], error) {
 	}
 
 	return m, nil
+}
+
+// selfLoop reports whether a transition only ever returns to where it started.
+func selfLoop[S ~string](tr Transition[S]) bool {
+	for _, from := range tr.From {
+		if from != tr.To {
+			return false
+		}
+	}
+	return len(tr.From) > 0
 }
 
 // MustNew is New for package-level tables, where an invalid definition is a

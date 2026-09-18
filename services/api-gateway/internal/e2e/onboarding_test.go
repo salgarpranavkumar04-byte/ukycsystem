@@ -99,6 +99,13 @@ func must(t *testing.T, err error) {
 // gates are evaluated for; the stand-ins themselves always run as dev.
 func newEnv(t *testing.T, gateEnv string) *env {
 	t.Helper()
+	return newEnvWithPolicy(t, gateEnv, policyYAML)
+}
+
+// newEnvWithPolicy is newEnv under another policy (a template taking the
+// institution id).
+func newEnvWithPolicy(t *testing.T, gateEnv, policyTemplate string) *env {
+	t.Helper()
 	ctx := context.Background()
 	pool := connect(t, "APP_DSN")
 	migrator := connect(t, "MIGRATE_DSN")
@@ -162,7 +169,7 @@ func newEnv(t *testing.T, gateEnv string) *env {
 	must(t, err)
 	scorer, err := scoring.NewScorer(app, registry, digests, "svc_orchestrator", time.Second)
 	must(t, err)
-	pol, err := policy.Parse([]byte(fmt.Sprintf(policyYAML, e.instID)), "dev")
+	pol, err := policy.Parse([]byte(fmt.Sprintf(policyTemplate, e.instID)), "dev")
 	must(t, err)
 	policies, err := onboarding.NewPolicySet(pol)
 	must(t, err)

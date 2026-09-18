@@ -20,6 +20,7 @@ This sprint adds no new product capability beyond what the gate checklist requir
 | 4 | 6 | **T-FR-04.** UNKNOWN(LOW_QUALITY) findings are retried as new attempts within the cap before they stand. The document-source-unavailable variant of T-FR-01 produces exhaustion evidence ✅ |
 | 5 | — (known issue 4) | ✅ **Runtime wiring.** The gateway starts the outbox relay, check workers and the sweepers (session and review expiry, consent expiry, reference expiry and destruction, block archive and purge). A dev-only entry point wires the stand-ins; the gateway binary never imports them |
 | 6 | 4, 5 | ✅ **CI controls.** A secret scan of the repository, and a scan of the service logs captured during the E2E run for fixture identifiers and PII-shaped values |
+| 8 | 6 | ✅ **Concurrent duplicate onboarding** (added 2026-09-18, from the system run). Subject reservation at the duplicate check, before deciding and before a reviewer's VERIFIED; release on discard; conflicts classified and routed. KYC change propagation designed for Phase 1B ([18](18-kyc-change-propagation.md), ADR-026) |
 | 7 | 1, 9 | **Gate 1A review.** Re-run the checklist; merge the Phase 0 PR and this branch with CI green on GitHub; sprint review and retrospective; request explicit acceptance. *Checklist re-run, review and retrospective done; the push waits on the product owner* |
 
 **Practical note on Batch 1.**
@@ -215,15 +216,48 @@ After the push, the whole system was run the way it would be deployed.
   - Re-run: 503 in about 5 s.
 - **Fixed: `LOG_LEVEL` was required but never applied** (a Phase 0 defect). The service always logged at
   INFO. The level is now applied, and an unknown value stops the start.
-- **Open, needs a product-owner decision: concurrent onboardings of one person.** Five simultaneous
-  onboardings of the same person at one bank all passed the duplicate check, because none had activated a
-  block yet, and all were decided VERIFIED.
-  - Activation's uniqueness guard held: one ACTIVE block, no data harm.
-  - The other four sessions are stuck in `DECISION_MADE`. That is Sprint 1.2's known issue, now shown to
-    be reachable with ordinary traffic.
-  - The design forbids superseding a VERIFIED decision (§30.19), no operator action exists, and those
-    sessions never expire.
-  - The session-driver sweep treats the duplicate `CONFLICT` as a lost race, so nothing reports them.
+- **Fixed in batch 8: concurrent onboardings of one person.** Five simultaneous onboardings of the same
+  person at one bank all passed the duplicate check, because none had activated a block yet, and all were
+  decided VERIFIED.
+  - Activation's uniqueness guard held (one ACTIVE block), but the other four sessions were stuck in
+    `DECISION_MADE`. That was Sprint 1.2's known issue, now shown to be reachable with ordinary traffic.
+  - The sweep treated the duplicate `CONFLICT` as a lost race, so nothing reported them.
+  - The product owner chose detection at the earliest authoritative check, with explicit routing (below).
+  - Re-run on a fresh database: one VERIFIED; four in MANUAL_REVIEW, each naming its kind of duplicate; a
+    reviewer's VERIFIED refused with `DUPLICATE_BLOCK_FOUND`; REJECTED accepted. 54 of 54 checks.
+
+**Practical note on Batch 8.**
+
+- **Subject reservation** ([02 §7.2](02-identity-blocks-and-reliance-graph.md#72-contents)).
+  - A new customer's duplicate check claims the person for the session's provisional block. The block
+    takes the lookup index through a new self-transition, `reserve_subject`, and the existing unique index
+    makes the claim atomic.
+  - The session reserves again immediately before deciding, because a policy may not run the check, or may
+    accept it UNKNOWN. A conflict there is decided as a duplicate (`policy.Input.SubjectConflict`).
+  - It reserves again before a reviewer's VERIFIED; a conflict refuses the resolution with
+    `DUPLICATE_BLOCK_FOUND`.
+  - A VERIFIED decision is therefore only ever recorded while the person is held. The rule that a VERIFIED
+    decision is never superseded (§30.19) stands unchanged.
+- **Release.** A discarded block clears its index; migration 000016 makes that a database rule.
+- **Classification.** Four kinds, each a reason code on the finding and the decision:
+  `DUPLICATE_CONCURRENT_ONBOARDING`, `DUPLICATE_EXISTING_IDENTITY`, `DUPLICATE_KYC_CHANGE_SUSPECTED` and
+  `DUPLICATE_PRIOR_RELATIONSHIP_ENDED`. Phase 1A routes all four to manual review. The change and reuse
+  routes are Phase 1B ([18 §C.2](18-kyc-change-propagation.md#c2-routing-a-second-onboarding-of-a-known-person)).
+- **Kernel.** An initial state may now loop on itself (§30.0 rule 5). Entering it from another state is
+  still refused, and tested both ways. Conformance: 11 machines, 715 state/trigger pairs, 102 legal.
+- **Visibility.** The session driver no longer files a duplicate under "lost race"; it is reported.
+- **Tests.**
+  - Unit tests: first reservation holds; release on discard; eight concurrent reservations leave exactly
+    one holder; each classification; no second person on one block; the database's discard rule.
+  - End to end, with real stand-ins and a deterministic interleaving: two onboardings of one person with
+    both duplicate checks run before either decides; a duplicate verified once the holder is rejected; a
+    policy with no duplicate check still reserving before deciding.
+- **Mutation checks.** Eight, all caught: no reservation at the check; none before deciding; `Decide`
+  ignoring a conflict; none at review; no release on discard; a reservation overwriting another person's;
+  every holder classified as concurrent; a duplicate treated as a lost race.
+- **KYC change propagation** is designed for Phase 1B in [18](18-kyc-change-propagation.md) (ADR-026,
+  epic P1.14, OD-18 to OD-22). No code: it depends on credentials, the issuer's signing key, the verifier and
+  reliance links.
 
 ## Decisions From the Product Owner (2026-09-17)
 
@@ -232,7 +266,9 @@ After the push, the whole system was run the way it would be deployed.
 | Orchestrated holder biometric enrollment | **Moved to Gate 1B** with P1.12, the liveness contract adapter. The current engine path is still to be asked for before P1.12. |
 | `ovd-uploads`, `osv-review` | **Moved to Phase 4 (mock ecosystem)**, where customer-uploaded documents and the institution OSV review path are built with the mock sources. |
 | `capture-challenges` | **Stay in Phase 1B.** Single-use tokens are 1B in the §29 inventory, and the transfer's single-capture holder verification depends on them. |
-| Pushing the Sprint 1.3 branch | **Not yet.** It is pushed when the product owner asks. |
+| Pushing the Sprint 1.3 branch | **Not yet.** It is pushed when the product owner asks. *Pushed 2026-09-18 at the product owner's request.* |
+| Concurrent duplicate onboarding (2026-09-18) | **Detect at the earliest authoritative check**, with an atomic reservation and explicit routing (concurrent duplicate, existing identity, suspected KYC change, unknown). A later session never replaces a VERIFIED decision |
+| KYC change propagation (2026-09-18) | **New requirement.** Designed for Phase 1B ([18](18-kyc-change-propagation.md), ADR-026 proposed); built in P1.14 after Gate 1A |
 
 ## Definition of Done (Sprint 1.3)
 

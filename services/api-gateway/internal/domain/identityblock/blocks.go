@@ -525,11 +525,13 @@ func (b *Blocks) lifecycle(ctx context.Context, req LifecycleRequest, trigger fs
 	})
 }
 
-// Discard ends a provisional block whose session did not verify.
+// Discard ends a provisional block whose session did not verify, and releases
+// the subject it reserved, so another session for the same person can proceed.
 func (b *Blocks) Discard(ctx context.Context, tenantID, blockID uuid.UUID, commandID string) error {
 	return b.inUnit(ctx, tenantID, blockID, TriggerDiscard, func(ctx context.Context, u *applier.Unit, cascade func(Cascade) error) error {
 		res, err := applier.ApplyIn(ctx, u, applier.Change[State]{
 			Machine: Machine, Table: "identity_blocks", IDColumn: "block_id", ID: blockID, TenantID: tenantID,
+			Columns: map[string]any{"lookup_index": nil, "lookup_index_key_version": nil},
 			Command: applier.Command{Trigger: TriggerDiscard, Actor: b.service(), CommandID: commandID},
 		})
 		if err != nil || res.Replayed {

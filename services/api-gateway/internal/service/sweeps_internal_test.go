@@ -10,6 +10,9 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"ukyc/services/api-gateway/internal/domain/identityblock"
+	"ukyc/services/api-gateway/internal/kernel/fsm"
 )
 
 func pool(t *testing.T) *pgxpool.Pool {
@@ -118,5 +121,18 @@ func TestASweepStopsAfterItsPageLimit(t *testing.T) {
 	}
 	if moved != batch*maxPages {
 		t.Fatalf("moved %d, want one run's limit of %d", moved, batch*maxPages)
+	}
+}
+
+// A lost race is ordinary and not reported; a person another block holds fails
+// the same way every time and must be seen. Treating it as a race is how four
+// sessions sat in DECISION_MADE with nothing in the log (system run, 2026-09-18).
+func TestADuplicateIsNotALostRace(t *testing.T) {
+	duplicate := fmt.Errorf("%w: %w", identityblock.ErrDuplicateBlock, fsm.Conflict("held by another block"))
+	if raced(duplicate) {
+		t.Fatal("a duplicate block is treated as a lost race, so nothing reports it")
+	}
+	if !raced(fsm.Conflict("version moved")) {
+		t.Fatal("an ordinary version conflict is reported as a failure")
 	}
 }

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -123,6 +124,11 @@ func (s sweeps) sweep(ctx context.Context, sql string, fn func(item) error) (int
 // a guard that will hold again next time — a legal hold, a review not yet
 // resolved. Neither is a fault.
 func raced(err error) bool {
+	if errors.Is(err, identityblock.ErrDuplicateBlock) {
+		// A person held by another block is not a race another instance won:
+		// it will fail the same way every time, and has to be seen.
+		return false
+	}
 	return fsm.IsCode(err, fsm.CodeConflict) ||
 		fsm.IsCode(err, fsm.CodeIllegalTransition) ||
 		fsm.IsCode(err, fsm.CodePreconditionFailed) ||

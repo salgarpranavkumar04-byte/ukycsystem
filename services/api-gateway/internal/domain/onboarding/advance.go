@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"ukyc/services/api-gateway/internal/domain/gates"
+	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
 	"ukyc/services/api-gateway/internal/domain/scoring"
@@ -111,6 +112,27 @@ func (o *Orchestrator) simple(ctx context.Context, s session, trigger fsm.Trigge
 		return Step{}, err
 	}
 	return Step{From: s.state, To: to}, nil
+}
+
+// reserveSubject holds the session's person for its block before anything is
+// decided (§7.2, "Subject reservation"). The duplicate check normally reserved
+// already, and this is then a read. It runs again here because a policy may
+// not run that check, or may accept it UNKNOWN, and a VERIFIED decision must
+// only ever be recorded while the reservation is held: otherwise activation can
+// meet another block for the same person, and a VERIFIED decision is never
+// superseded (§30.19). A refresh holds its own block already.
+func (o *Orchestrator) reserveSubject(ctx context.Context, s session) (*identityblock.Conflict, error) {
+	if s.subtype != "INITIAL" || s.blockID == nil {
+		return nil, nil
+	}
+	claims, lookup, _, err := o.claims(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	return o.Blocks.Reserve(ctx, identityblock.ReserveRequest{
+		TenantID: s.tenantID, InstitutionID: s.institutionID, BlockID: *s.blockID,
+		Lookup: lookup, Claims: claims, CommandID: reserveCommand(s.id),
+	})
 }
 
 // ---------------------------------------------------------------- documents
@@ -370,7 +392,8 @@ func (o *Orchestrator) hardGateFailed(ctx context.Context, s session, in gates.I
 				return err
 			}
 		}
-		return o.recordScoreAndDecision(ctx, u, s, pol, in, verdict, computed, base, nil, nil)
+		// A failed gate is REJECTED whatever else is true; nothing is reserved.
+		return o.recordScoreAndDecision(ctx, u, s, pol, in, verdict, computed, nil, base, nil, nil)
 	})
 	if err != nil {
 		return Step{}, err
@@ -395,6 +418,10 @@ func (o *Orchestrator) scoreAndDecide(ctx context.Context, s session) (Step, err
 		return Step{}, err
 	}
 	computed, err := o.Scorer.Compute(ctx, in, verdict, s.institutionID, s.id, pctx.ModelVersion)
+	if err != nil {
+		return Step{}, err
+	}
+	conflict, err := o.reserveSubject(ctx, s)
 	if err != nil {
 		return Step{}, err
 	}
@@ -427,7 +454,7 @@ func (o *Orchestrator) scoreAndDecide(ctx context.Context, s session) (Step, err
 		if err != nil || res.Replayed {
 			return err
 		}
-		return o.recordScoreAndDecision(ctx, u, s, pol, in, verdict, computed, base, priorScore, priorDecision)
+		return o.recordScoreAndDecision(ctx, u, s, pol, in, verdict, computed, conflict, base, priorScore, priorDecision)
 	})
 	if err != nil {
 		return Step{}, err
@@ -436,7 +463,8 @@ func (o *Orchestrator) scoreAndDecide(ctx context.Context, s session) (Step, err
 }
 
 func (o *Orchestrator) recordScoreAndDecision(ctx context.Context, u *applier.Unit, s session, pol *policy.Policy,
-	in gates.Input, verdict gates.Results, computed scoring.Computed, base string, priorScore, priorDecision *uuid.UUID) error {
+	in gates.Input, verdict gates.Results, computed scoring.Computed, conflict *identityblock.Conflict, base string,
+	priorScore, priorDecision *uuid.UUID) error {
 	recorded, err := o.Scorer.RecordIn(ctx, u, scoring.RecordRequest{
 		TenantID: s.tenantID, InstitutionID: s.institutionID, SessionID: s.id,
 		Computed: computed, Supersedes: priorScore, CommandID: base + ":score",
@@ -444,10 +472,14 @@ func (o *Orchestrator) recordScoreAndDecision(ctx context.Context, u *applier.Un
 	if err != nil {
 		return err
 	}
-	decision, err := pol.Decide(policy.Input{
+	input := policy.Input{
 		SessionType: "ONBOARDING_FULL", Subtype: s.subtype, Gates: verdict, Evidence: in.Evidence,
 		Score: &policy.ScoreRef{ID: recorded.ScoreResultID, Status: recorded.Status, Score: computed.Result.Score},
-	})
+	}
+	if conflict != nil {
+		input.SubjectConflict = string(conflict.Kind)
+	}
+	decision, err := pol.Decide(input)
 	if err != nil {
 		return err
 	}
