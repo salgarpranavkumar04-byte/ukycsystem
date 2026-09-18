@@ -205,6 +205,28 @@ registry_sig  = Ed25519_registry_ops( JCS({ctx:"ukyc/registry-entry/v1", hdr:{�
 **Projection tables.** `signing_keys` and `institutions` are *projections* of the log, rebuilt
 deterministically from entries. The log is the source of truth.
 
+**Phase 1B implementation notes (Sprint 1.4 batch 1)** (`internal/domain/trust`, migration 000017).
+
+- **Registry id.** Every entry, checkpoint and signed payload names its trust domain (`registry_id`). A
+  deployment has exactly one registry. Entries from one domain therefore cannot be replayed into another,
+  and tests run their own registries in a shared database.
+- **The database admits only a true chain.** An appended entry must carry the next `log_seq`, the previous
+  entry's hash, and `entry_hash = SHA-256(prev ‖ u64be(log_seq) ‖ entry_type ‖ body_digest)`, all computed
+  by a trigger. Entries and checkpoints are append-only.
+- **What only the verifier can check.** The JCS body digest and the `registry_ops` signature. `VerifyEntries`
+  and `VerifyCheckpoint` recompute everything from the rows, and trust nothing the database says about
+  itself.
+- **Locking.** The head lock is taken inside a unit, after the unit's row locks and before the audit chain
+  heads written at commit. That keeps one global lock order.
+- **Signing inside the transaction.** Entries are signed inside the append's transaction, a deliberate,
+  bounded exception to §30.0 rule 7. A position is final only once signed, and an unsigned entry must never
+  be visible. A signer that does not answer within its deadline rolls the unit back
+  (`ErrSignerUnavailable`).
+- **Audit.** Every append and checkpoint is recorded on the platform tenant's audit chain.
+- **Tests.** Mutation checks (eight, all caught) and the rewrite tests, layer by layer: an edited body; an
+  edited body with every hash recomputed; a log re-signed with the attacker's own key; and a rewrite by the
+  `registry_ops` key holder, caught by a checkpoint held from before it.
+
 **Signing key record (projection).** Superset of the baseline fields:
 
 | Field | Notes |

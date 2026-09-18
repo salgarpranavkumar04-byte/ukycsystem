@@ -2,12 +2,14 @@ package db
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // migrateDSN is the connection string for the schema-owning role. Tests that
@@ -124,19 +126,19 @@ func TestOnlyOnePlatformTenantIsAllowed(t *testing.T) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	insert := `INSERT INTO tenants (tenant_id, kind, status, display_name)
-	           VALUES (gen_random_uuid(), 'PLATFORM', 'ACTIVE', $1)`
-
-	// Remove any existing platform tenant inside the transaction so the test is
-	// independent of what the database already holds.
-	if _, err := tx.Exec(ctx, `DELETE FROM tenants WHERE kind='PLATFORM'`); err != nil {
-		t.Fatalf("clear platform tenants: %v", err)
+	// Make sure one platform tenant exists, without assuming whether it already
+	// did: the trust registry creates it on first use, and its audit records
+	// refer to it, so it cannot be deleted to start clean.
+	if _, err := tx.Exec(ctx, `INSERT INTO tenants (tenant_id, kind, status, display_name)
+		VALUES (gen_random_uuid(), 'PLATFORM', 'ACTIVE', 'first')
+		ON CONFLICT ((kind)) WHERE kind = 'PLATFORM' DO NOTHING`); err != nil {
+		t.Fatalf("ensure a platform tenant: %v", err)
 	}
-	if _, err := tx.Exec(ctx, insert, "first"); err != nil {
-		t.Fatalf("first platform tenant should insert: %v", err)
-	}
-	if _, err := tx.Exec(ctx, insert, "second"); err == nil {
-		t.Fatal("a second PLATFORM tenant was accepted; the unique index is missing")
+	_, err = tx.Exec(ctx, `INSERT INTO tenants (tenant_id, kind, status, display_name)
+		VALUES (gen_random_uuid(), 'PLATFORM', 'ACTIVE', 'second')`)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23505" || pgErr.ConstraintName != "tenants_single_platform" {
+		t.Fatalf("a second PLATFORM tenant: %v, want the tenants_single_platform unique violation", err)
 	}
 }
 

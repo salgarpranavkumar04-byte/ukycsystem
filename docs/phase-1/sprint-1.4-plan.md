@@ -35,13 +35,35 @@ Each batch names the Gate 1B item or test it serves.
 
 | # | Serves | Batch |
 |---|---|---|
-| 1 | Gate 1B item 1, 3; T-SIG-09 (foundation) | **Registry log.** Append-only `registry_entries` with a gapless `log_seq` (assigned under an advisory lock), `entry_hash(n) = SHA-256(entry_hash(n-1) ‖ u64be(log_seq) ‖ entry_type ‖ body_digest)`, JCS bodies validated per entry type, and a `registry_ops` signature on every entry. Signed registry checkpoints (every 100 entries or 60 s). Proposals with the §30.3 FSM. Single-use registry nonces. A chain verifier that recomputes everything from the rows |
+| 1 | Gate 1B item 1, 3; T-SIG-09 (foundation) | ✅ **Registry log.** Append-only `registry_entries` with a gapless `log_seq` (assigned under the registry head lock), `entry_hash(n) = SHA-256(entry_hash(n-1) ‖ u64be(log_seq) ‖ entry_type ‖ body_digest)`, JCS bodies, and a `registry_ops` signature on every entry. Signed registry checkpoints (every 100 entries or 60 s). A chain verifier that recomputes everything from the rows. *Proposals (§30.3) and registry nonces moved to batches 4–5, where co-signing first needs them* |
 | 2 | Gate 1B item 1, 3 | **Root of trust.** `trustctl root init` creates an offline `trust_root` key outside `SECRETS_PATH`. `trustctl root certify` signs `ROOT_CERTIFICATION` for the online keys (`registry_ops`, `trust_log`, `presentation_binding`). Deployments pin `TRUST_ROOT_PUBKEYS`. The registry refuses entries and checkpoints from a key the root has not certified. `trustctl registry verify --pin-root` checks the whole log |
 | 3 | Gate 1B item 1; T-SIG-13 | **Signing agent.** A separate binary (`cmd/signing-agent`) in `institution` or `trust` mode, holding its keys on its own secrets mount. mTLS against a development CA (`trustctl pki dev`). It refuses a context its key's purpose does not allow, another institution's header, a payload failing the context's schema, an environment mismatch, and requests over its rate limits. Hash-chained, append-only signing log. The core signs registry entries and checkpoints through the trust-mode agent, not a local key |
 | 4 | Gate 1B item 1 | **Institution lifecycle through the registry.** Governance API (platform tenant): register with the `institution_admin` public key, proof of possession over a registry nonce, approve with capabilities, reject, suspend, reinstate, revoke. Each is a registry entry. `institutions` becomes a projection of the log, and a test rebuilds it from the log and compares |
 | 5 | Gate 1B item 3; T-SIG-14 | **Signing-key lifecycle.** `KEY_REGISTERED` needs PoP by the new key, the institution-admin co-signature, a continuity signature by the current same-purpose key when one is active, and an unused nonce. `KEY_ACTIVATED` moves the predecessor to `RETIRING` in the same transaction. A sweep retires keys after the grace window. `KEY_REVOKED` covers compromise, with `compromised_since_log_seq`. `signing_keys` is a projection with every lifecycle `log_seq`. Agents reload their active keys |
 | 6 | T-SIG-15 | **Signing-log reconciliation.** Compare an agent's signing log with the registry: a signature with no entry or receipt, or an entry with no signature, is a key-compromise indicator. Registry entries are reconciled now; issuance receipts join in P1.7. Also the §21.4 monitoring rule: an institution is alerted to a `KEY_REGISTERED` or `KEY_ACTIVATED` naming it that its own agent did not initiate |
 | 7 | Gate 1B items 1, 3, 11 | **Drills, docs, review.** End to end: two banks registered and activated through the API and their agents; a planned rotation; a declared compromise; `trustctl registry verify` against the pinned root; a rewritten entry detected. Mutation checks. Docs as-built. Sprint review and retrospective |
+
+**Practical note on Batch 1.**
+
+- **What was built.** Migration 000017 and `internal/domain/trust`: the log writer, checkpoints and the
+  chain verifier. As-built notes are in [06 §21.2](06-signatures-trust-registry-keys.md#212-registry-structure).
+- **A registry id per trust domain.** Every entry, checkpoint and signed payload names it. It was added
+  because tests share one database; it also stops one deployment's entries being replayed into another.
+- **Lock order.** The registry head lock sits after a unit's row locks and before the audit chain heads.
+  `applier.Unit.Locked()` lets an append refuse to run before the row locks are held.
+- **Tests (9).**
+  - Twenty concurrent appends produce one gapless, chained, verifiable log, with every append on the
+    platform audit chain.
+  - Registries are separate, and a relabelled entry fails.
+  - The database refuses a skipped sequence number, a broken chain, a wrong hash, and any edit or delete.
+  - Rewrites are caught layer by layer (see 06).
+  - Checkpoint cadence, by count and by time; a checkpoint's columns changed after signing fail.
+  - Concurrent issuers settle on one checkpoint.
+  - An append rolls back with its unit, and is refused before the unit's locks.
+  - A hung signer fails the append and leaves nothing behind.
+  - Only a `registry_ops` key may write the log.
+- **Mutation checks.** Eight, all caught. The first version of the head-lock mutation only ignored the lock
+  call's error and left the lock in place; redone to remove the lock itself, it was caught.
 
 ## Decisions and Deviations Recorded Up Front
 
