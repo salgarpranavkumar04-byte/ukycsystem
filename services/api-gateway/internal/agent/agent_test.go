@@ -52,7 +52,7 @@ func newAgent(t *testing.T, mode agent.Mode, perMinute int, purposes ...signing.
 	}
 	log, err := agent.OpenSigningLog(f.logPath)
 	must(t, err)
-	f.agent, err = agent.New(agent.Config{Mode: mode, InstitutionID: institution, RegistryID: registryID,
+	f.agent, err = agent.New(agent.Config{Mode: mode, InstitutionID: institution, RegistryID: registryID, Environment: "dev",
 		PerMinute: perMinute, PerDay: 1000}, keys, log)
 	must(t, err)
 	return f
@@ -141,12 +141,12 @@ func TestTheAgentRefusesWhatItMustNotSign(t *testing.T) {
 		{"non-canonical bytes", trustAgent, nonCanonical, agent.ReasonNonCanonical},
 		{"a credential, to a trust agent", trustAgent, request(t, signing.CtxCredential,
 			signing.Header{Typ: "PortableCredential", KeyID: ops.KeyID(), Alg: signing.Ed25519}, map[string]any{"x": 1}), agent.ReasonContextRefused},
-		{"a credential, before its schema exists", instAgent, request(t, signing.CtxCredential,
+		{"a credential that is not one", instAgent, request(t, signing.CtxCredential,
 			signing.Header{Typ: "PortableCredential", IssuerInstitutionID: institution, KeyID: credential.KeyID(), Alg: signing.Ed25519},
-			map[string]any{"x": 1}), agent.ReasonContextRefused},
-		{"a status list, before its schema exists", instAgent, request(t, signing.CtxStatusList,
+			map[string]any{"x": 1}), agent.ReasonSchemaInvalid},
+		{"a status list, by a credential key", instAgent, request(t, signing.CtxStatusList,
 			signing.Header{Typ: "StatusList", IssuerInstitutionID: institution, KeyID: credential.KeyID(), Alg: signing.Ed25519},
-			map[string]any{"x": 1}), agent.ReasonContextRefused},
+			map[string]any{"x": 1}), agent.ReasonWrongKey},
 		{"a co-signature, to a trust agent", trustAgent, request(t, signing.CtxInstitutionCosign, adminHdr(""), cosign(institution)), agent.ReasonContextRefused},
 		{"a registry entry, to an institution agent", instAgent, request(t, signing.CtxRegistryEntry, opsHdr, entry(registryID)), agent.ReasonContextRefused},
 		{"another institution's header", instAgent, request(t, signing.CtxInstitutionCosign, adminHdr("bank-b"), cosign(institution)), agent.ReasonForeignIssuer},
@@ -232,7 +232,7 @@ func TestAnAgentHoldsOnlyItsModesKeys(t *testing.T) {
 	if _, err := agent.New(cfg, []agent.Key{key(t, "k", signing.PurposeCredentialSigning)}, log); err == nil {
 		t.Fatal("a trust agent accepted a credential_signing key")
 	}
-	cfg = agent.Config{Mode: agent.ModeInstitution, InstitutionID: institution, PerMinute: 1, PerDay: 1}
+	cfg = agent.Config{Mode: agent.ModeInstitution, InstitutionID: institution, Environment: "dev", PerMinute: 1, PerDay: 1}
 	if _, err := agent.New(cfg, []agent.Key{key(t, "k", signing.PurposeRegistryOps)}, log); err == nil {
 		t.Fatal("an institution agent accepted a registry_ops key")
 	}
@@ -268,7 +268,7 @@ func TestAnInstitutionAgentSignsARotation(t *testing.T) {
 	v1, v2 := key(t, "bank-a.credential_signing.v1", signing.PurposeCredentialSigning), key(t, "bank-a.credential_signing.v2", signing.PurposeCredentialSigning)
 	status := key(t, "bank-a.status_signing.v1", signing.PurposeStatusSigning)
 	admin := key(t, "bank-a.institution_admin.v1", signing.PurposeInstitutionAdmin)
-	a, err := agent.New(agent.Config{Mode: agent.ModeInstitution, InstitutionID: institution, PerMinute: 100, PerDay: 1000},
+	a, err := agent.New(agent.Config{Mode: agent.ModeInstitution, InstitutionID: institution, Environment: "dev", PerMinute: 100, PerDay: 1000},
 		[]agent.Key{v1, v2, status, admin}, log)
 	must(t, err)
 	f := &fixture{agent: a}

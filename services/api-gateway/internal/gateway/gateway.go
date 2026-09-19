@@ -19,6 +19,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"ukyc/services/api-gateway/internal/agentclient"
 	"ukyc/services/api-gateway/internal/config"
 	"ukyc/services/api-gateway/internal/db"
 	"ukyc/services/api-gateway/internal/domain/trust"
@@ -162,6 +163,11 @@ func build(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, logger *
 		}
 		settings.RegistryID, settings.Roots = cfg.TrustRegistryID, roots
 	}
+	agents, err := agentclient.ParseRoutes(cfg.InstitutionAgents)
+	if err != nil {
+		return nil, err
+	}
+	settings.InstitutionAgents = agents
 	if extend != nil {
 		if err := extend(ctx, pool, &settings); err != nil {
 			return nil, err

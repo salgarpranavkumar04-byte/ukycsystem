@@ -134,7 +134,10 @@ type StatusRef struct {
 // ReceiptPayload is what the trust log signs for an issued credential
 // (ctx ukyc/issuance-receipt/v1): that this digest was logged at this
 // position. It says nothing about the content; Bank A's signature does.
+// RegistryID binds the receipt to its trust domain, beyond §14.2's example:
+// a receipt from one deployment's log cannot stand in another's.
 type ReceiptPayload struct {
+	RegistryID          string `json:"registry_id"`
 	LogSeq              int64  `json:"log_seq"`
 	CredentialDigest    string `json:"credential_digest"`
 	IssuerInstitutionID string `json:"issuer_institution_id"`
@@ -144,6 +147,37 @@ type ReceiptPayload struct {
 
 // ReceiptHeaderType is the receipt's signing header type.
 const ReceiptHeaderType = "IssuanceReceipt"
+
+// Status list encoding (08 §25.2).
+const (
+	StatusListHeaderType = "StatusList"
+	StatusListEncoding   = "gzip+base64url"
+	BitsPerEntry         = 2
+	// MinStatusListSize is the herd: at least this many entries per list.
+	MinStatusListSize = 131072
+)
+
+// Status values, two bits per entry.
+const (
+	StatusActive     = 0 // 00
+	StatusSuspended  = 1 // 01
+	StatusRevoked    = 2 // 10
+	StatusSuperseded = 3 // 11
+)
+
+// StatusListPayload is an issuer's signed status list (ctx
+// ukyc/status-list/v1): every entry of one list, so the index a relier
+// checks is never revealed.
+type StatusListPayload struct {
+	ListID            string `json:"list_id"`
+	ListVersion       int64  `json:"list_version"`
+	BitsPerEntry      int    `json:"bits_per_entry"`
+	Size              int    `json:"size"`
+	Encoding          string `json:"encoding"`
+	Bits              string `json:"bits"`
+	PublishedAt       string `json:"published_at"`
+	NextPublicationBy string `json:"next_publication_by"`
+}
 
 // Signed is a signing object and its detached signature, both base64url.
 type Signed struct {

@@ -1,10 +1,11 @@
 # uKYC — Project Phase Status
 
-_Last updated: 2026-09-18 — **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** by product-owner acceptance.
-**Phase 1B IN PROGRESS: Sprint 1.4 (P1.6, trust registry and signing agents) complete locally, seven
-batches plus a correctness pass (batch 8); branch not yet pushed**, plan and review in `docs/phase-1/sprint-1.4-plan.md`. Next: push and
-CI, then Sprint 1.5 (P1.7 issuance). Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness
-adapter), ask the product owner for the current liveness engine path._
+_Last updated: 2026-09-19 — **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** by product-owner acceptance.
+**Phase 1B IN PROGRESS: Sprint 1.4 (P1.6, trust registry and signing agents) complete and pushed; its PR
+and CI are pending.** Plan and review in `docs/phase-1/sprint-1.4-plan.md`. **Sprint 1.5 (P1.7 issuance,
+P1.8 verifier) in progress: batches 1–2 of 8 done locally**, plan in `docs/phase-1/sprint-1.5-plan.md`.
+Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness adapter), ask the product owner
+for the current liveness engine path._
 
 **Bring this file into any new planning chat**, along with `identity-gateway-tech-stack.md`,
 `identity-gateway-roadmap.md`, and `cloud-development-production-plan.md`. Together they're
@@ -242,6 +243,12 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         - Migration 000021 with invariant I1 and immutable credentials.
         - The PortableCredential v1 format and the document and evidence commitments.
         - T-SM-11 and T-TR-25 green; `verify.sh` 606 + 36.
+  - [x] Batch 2: signing through each bank's agent.
+        - Agent schemas for credentials and status lists (institution mode) and issuance receipts
+          (trust mode). An institution agent is bound to its environment.
+        - `INSTITUTION_AGENTS` routing, each connection pinned to that agent's certificate.
+        - The status-list format and codec; receipts bound to their registry.
+        - `verify.sh` 613 + 36; drill 25/25; 12 mutations caught.
 - [ ] Next after the merge: Sprint 1.4 CI green. Then Sprint 1.5 — P1.7 issuance (credentials,
       receipts, status lists), which joins issuance receipts to reconciliation. Before P1.12 (liveness
       adapter), ask the product owner for the liveness engine's current path.

@@ -18,6 +18,7 @@
 //	AGENT_LOG_PATH         the hash-chained signing log
 //	AGENT_RATE_PER_MINUTE, AGENT_RATE_PER_DAY        ceilings (defaults 600, 100000)
 //	AGENT_RELOAD_INTERVAL  how often the keyring is re-read (default 30s); SIGHUP re-reads it at once
+//	AGENT_ENVIRONMENT      institution mode: the environment it signs credentials for (default ENV)
 //	ENV                    dev | test (the local keyring refuses prod)
 //
 // An institution agent holds every version of its keys the keyring still
@@ -86,7 +87,8 @@ func run(logger *slog.Logger) error {
 	}
 	cfg := agent.Config{
 		Mode: mode, InstitutionID: os.Getenv("AGENT_INSTITUTION_ID"), RegistryID: os.Getenv("TRUST_REGISTRY_ID"),
-		PerMinute: perMinute, PerDay: perDay, Logger: logger,
+		Environment: env("AGENT_ENVIRONMENT", os.Getenv("ENV")),
+		PerMinute:   perMinute, PerDay: perDay, Logger: logger,
 	}
 	reloadEvery, err := time.ParseDuration(env("AGENT_RELOAD_INTERVAL", "30s"))
 	if err != nil || reloadEvery < time.Second {

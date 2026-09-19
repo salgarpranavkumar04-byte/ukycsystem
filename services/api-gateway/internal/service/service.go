@@ -81,6 +81,10 @@ type Settings struct {
 	// RegistryCheckpoint is the registry's checkpoint cadence; zero means
 	// §21.3's every 100 entries or 60 seconds.
 	RegistryCheckpoint trust.CheckpointPolicy
+	// InstitutionAgents routes each institution to its own signing agent,
+	// reached with the trust agent's mTLS material. Issuing needs the registry
+	// that receipts it.
+	InstitutionAgents []agentclient.Route
 
 	// JobInterval scales every timer job; zero means the defaults.
 	JobInterval time.Duration
@@ -106,6 +110,8 @@ type Service struct {
 	Idempotency   *idempotency.Store
 	Orchestrator  *onboarding.Orchestrator
 	Checkpoints   *checkpoint.Issuer
+	// Agents reaches each institution's own signing agent.
+	Agents *agentclient.Directory
 
 	pool   *pgxpool.Pool
 	worker *outbox.Worker
@@ -289,6 +295,15 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			return nil, err
 		}
 	}
+	if len(s.InstitutionAgents) > 0 && trustLog == nil {
+		return nil, errors.New("service: institution agents sign credentials the trust registry receipts; set TRUST_REGISTRY_ID")
+	}
+	agents, err := agentclient.NewDirectory(s.InstitutionAgents, agentclient.TLS{
+		CAFile: s.TrustAgent.CAFile, CertFile: s.TrustAgent.CertFile, KeyFile: s.TrustAgent.KeyFile,
+	}, actor)
+	if err != nil {
+		return nil, err
+	}
 	authn, err := auth.NewStore(pool)
 	if err != nil {
 		return nil, err
@@ -323,7 +338,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			Blocks: blocks, Checkpoints: checkpoints, Source: s.Source,
 			Governance: gov, Registry: trustLog,
 		}),
-		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
+		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints, Agents: agents,
 		pool: pool, worker: worker, logger: s.Logger,
 	}
 	svc.jobs = jobs(s.JobInterval, sweeps{

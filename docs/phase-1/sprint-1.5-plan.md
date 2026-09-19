@@ -26,7 +26,7 @@ freshness. By the end of the sprint:
 | # | Serves | Batch |
 |---|---|---|
 | 1 | T-SM-11, T-TR-25 | ✅ **Credential foundations.** The Issuance Job (§30.12) and Credential (§30.13) machines, in the conformance suite. Migration: `issuance_jobs`, `credentials` (signed columns immutable; a credential only from a job in `RECEIPT_PENDING`, invariant I1), `credential_status_events` (append-only), `credential_disclosures`, `credential_documents`, `credential_evidence`, `status_lists`, `status_list_allocations`. The PortableCredential v1 payload types and salted commitments (§14.3), with a test that the schema has no score, tier, decision, block id or subject reference |
-| 2 | Gate 1B item 2 | **Signing through each bank's agent.** The core reaches each institution's own agent (`INSTITUTION_AGENTS`), accepting only that institution's certificate. Agent schemas for `ukyc/credential/v1` and `ukyc/status-list/v1` in institution mode, and `ukyc/issuance-receipt/v1` in trust mode, so none is a generic signer. The `trust_log` key certified by the root, like `registry_ops` |
+| 2 | Gate 1B item 2 | ✅ **Signing through each bank's agent.** The core reaches each institution's own agent (`INSTITUTION_AGENTS`), accepting only that institution's certificate. Agent schemas for `ukyc/credential/v1` and `ukyc/status-list/v1` in institution mode, and `ukyc/issuance-receipt/v1` in trust mode, so none is a generic signer. The `trust_log` key certified by the root, like `registry_ops` |
 | 3 | Gate 1B item 2; I1 | **Receipts.** The trust signer checks Bank A's signature against Bank A's ACTIVE `credential_signing` key in the registry, appends `CREDENTIAL_LOGGED` (a digest, never content), and returns a receipt signed by `trust_log` naming its `log_seq`. It refuses a signature it cannot verify |
 | 4 | Gate 1B item 2; T-FR-08…10 | **The issuance pipeline.** Policy gains an `issuance` section. Steps: request on a VERIFIED session (idempotent per block version); assemble (portable claims, fresh salts, commitments, disclosure encryption, a random status index, `valid_until` per §14.4); sign; receipt; complete, inserting the credential and its first status event in one unit. A worker drives it with leases and backoff. Failures leave no credential and record an orphan signature digest; cancellation follows the block |
 | 5 | Gate 1B item 2 | **Credential status and lists.** Suspend, reinstate, revoke, supersede, expire, and block cascades — as events, with a projection. Status lists: 2 bits per entry, ≥ 131,072 entries, gzip, uniformly random indexes, a new list at 80%. Published within 5 minutes of a change and every 15 minutes regardless, signed by the bank's `status_signing` key, anchored as `STATUS_LIST_PUBLISHED` |
@@ -79,6 +79,52 @@ freshness. By the end of the sprint:
   replaced. It was restored from git and extended in a new file. The replacement had also been weaker: a
   mutation dropping its domain tag survived, which the extension's pinned-construction test now catches.
   New files only from here, and existing files are read before they are edited.
+
+**Practical note on Batch 2 (signing through each bank's agent).**
+
+- **Agent schemas.** The agent now signs the three issuance contexts, each checked against its schema.
+  Each is signed only in its own mode, by the key of its purpose.
+  - `ukyc/credential/v1` (institution mode):
+    - a strict PortableCredential v1, in the agent's own environment;
+    - an id and a lineage;
+    - a known evidence basis, and levels AL1–AL3;
+    - at least one claim, none repeated, each with a method and a time;
+    - every commitment a 32-byte digest, so no value in clear;
+    - the current schema version and a well-formed status reference.
+  - `ukyc/status-list/v1` (institution mode): 2 bits per entry, at least 131,072 entries, and compressed
+    bits that decode to exactly that size; a version, and a next-publication time after the publication.
+  - `ukyc/issuance-receipt/v1` (trust mode): for the agent's own registry only, at a log position ≥ 1,
+    with a 32-byte digest, an institution id, a key id and a time.
+  - The agent cannot know whether a credential's claims are true (the issuance job does). It will not
+    sign anything that is not a credential of this shape, so it stays a narrow signer, not an oracle.
+- **The agent's environment.** An institution agent needs `AGENT_ENVIRONMENT` (default `ENV`) and will
+  not start without dev, test or prod. It refuses a credential for another environment.
+- **The format.** `internal/portable` gains the status-list payload and its bit codec:
+  - two bits per entry, most significant first;
+  - gzip then base64url;
+  - decoding is bounded to exactly the declared size, so a small list cannot inflate into a large one.
+  - The receipt payload gains `registry_id`, which binds a receipt to its trust domain. This goes beyond
+    §14.2's example: without it, a receipt from one deployment's log could stand in for another's.
+- **Reaching each bank's agent.** `INSTITUTION_AGENTS=<institution_id>=<agent name>@<https url>,…` is
+  parsed strictly:
+  - one agent per institution and one institution per agent (names and addresses);
+  - never the name `trust`;
+  - https only.
+  - Each connection accepts only the certificate issued for that agent's name, so an address leading to
+    another bank's agent fails at the handshake (tested with two live agents).
+  - An institution with no agent has no signer (`ErrNoAgent`). The platform never signs in its place.
+  - Institution agents require `TRUST_REGISTRY_ID`, since a credential is not issued unless it is
+    receipted.
+- **`trust_log`.** No new code was needed. Sprint 1.4 already made it root-certifiable like
+  `registry_ops`, and the trust agent loads it. The receipt schema is what was missing.
+- **Mutation checks.** Twelve, all caught:
+  - the environment check;
+  - the receipt's registry;
+  - the claim commitment and duplicate claims;
+  - validity order and the status-list decode and version;
+  - the environment being required;
+  - the `trust` name and shared agent names or addresses;
+  - a directory that falls back to another institution's agent.
 
 ## Decisions Recorded Up Front
 

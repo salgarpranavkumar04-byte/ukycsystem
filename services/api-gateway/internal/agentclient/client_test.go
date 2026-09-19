@@ -213,7 +213,7 @@ func TestAnAgentMidRotationIsReachedByKeyID(t *testing.T) {
 	v1, v2 := newKey("bank-a.credential_signing.v1"), newKey("bank-a.credential_signing.v2")
 	log, err := agent.OpenSigningLog(filepath.Join(t.TempDir(), "signing-log.jsonl"))
 	must(t, err)
-	a, err := agent.New(agent.Config{Mode: agent.ModeInstitution, InstitutionID: "bank-a", PerMinute: 100, PerDay: 1000},
+	a, err := agent.New(agent.Config{Mode: agent.ModeInstitution, InstitutionID: "bank-a", Environment: "dev", PerMinute: 100, PerDay: 1000},
 		[]agent.Key{v1, v2}, log)
 	must(t, err)
 	tlsConfig, err := agent.ServerTLS(filepath.Join(pki, "agent-bank-a.pem"), filepath.Join(pki, "agent-bank-a.key"), filepath.Join(pki, "ca.pem"))

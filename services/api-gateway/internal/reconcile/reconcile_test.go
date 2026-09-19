@@ -261,7 +261,7 @@ func TestAnInstitutionSeesWhatWasDoneInItsName(t *testing.T) {
 	bankLogPath := filepath.Join(t.TempDir(), "bank-signing-log.jsonl")
 	bankLog, err := agent.OpenSigningLog(bankLogPath)
 	must(t, err)
-	bank, err := agent.New(agent.Config{Mode: agent.ModeInstitution, InstitutionID: inst, PerMinute: 100, PerDay: 1000},
+	bank, err := agent.New(agent.Config{Mode: agent.ModeInstitution, InstitutionID: inst, Environment: "dev", PerMinute: 100, PerDay: 1000},
 		[]agent.Key{admin, v1}, bankLog)
 	must(t, err)
 	viaAgent := func(signed []byte) []byte {

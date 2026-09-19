@@ -41,6 +41,11 @@ type Config struct {
 	// deployment's trust domain and its pinned roots (key-id=base64url,...).
 	TrustRegistryID  string
 	TrustRootPubkeys string
+
+	// InstitutionAgents routes each institution to its own signing agent:
+	// "<institution_id>=<agent name>@<https url>,…". An institution without one
+	// cannot issue credentials.
+	InstitutionAgents string
 }
 
 // Load reads configuration from environment variables.
@@ -81,5 +86,7 @@ func Load() (*Config, error) {
 
 		TrustRegistryID:  os.Getenv("TRUST_REGISTRY_ID"),
 		TrustRootPubkeys: os.Getenv("TRUST_ROOT_PUBKEYS"),
+
+		InstitutionAgents: os.Getenv("INSTITUTION_AGENTS"),
 	}, nil
 }

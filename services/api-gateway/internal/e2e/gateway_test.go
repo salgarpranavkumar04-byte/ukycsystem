@@ -565,6 +565,15 @@ func TestARegistryRequiresTheTrustAgent(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "TRUST_AGENT_URL") {
 		t.Fatalf("a gateway served a registry with its own key: %v", err)
 	}
+	// Institution agents sign credentials only a registry receipts: without
+	// one, the gateway does not start.
+	_, err = service.Build(ctx, pool, service.Settings{
+		Env: "dev", SecretsPath: secrets, BlobPath: t.TempDir(), PolicyPath: t.TempDir(), Name: "no-registry",
+		InstitutionAgents: []agentclient.Route{{InstitutionID: uuid.New(), Name: "bank-a", URL: "https://localhost:9101"}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "TRUST_REGISTRY_ID") {
+		t.Fatalf("a gateway routed issuance with no registry: %v", err)
+	}
 }
 
 func registration() map[string]any {
