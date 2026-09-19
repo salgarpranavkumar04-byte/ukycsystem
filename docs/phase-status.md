@@ -4,7 +4,8 @@ _Last updated: 2026-09-19 — **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** b
 **Phase 1B IN PROGRESS: Sprint 1.4 (P1.6, trust registry and signing agents) complete and pushed; its PR
 and CI are pending.** Plan and review in `docs/phase-1/sprint-1.4-plan.md`. **Sprint 1.5 (P1.7 issuance,
 P1.8 verifier) built: all 8 batches committed locally, reviewed against the design; not yet pushed**, plan,
-review and retrospective in `docs/phase-1/sprint-1.5-plan.md`.
+review and retrospective in `docs/phase-1/sprint-1.5-plan.md`. **Sprint 1.6 (P1.9 holder channel and consent,
+P1.10 transfer) planned and started**, plan in `docs/phase-1/sprint-1.6-plan.md`.
 Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness adapter), ask the product owner
 for the current liveness engine path._
 
@@ -294,10 +295,12 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         - Deferred with reasons (review in the plan): notices to reliers and authorization invalidation
           (Sprint 1.6–1.7), an issuer cancel route (design decision), re-issuance on holder re-enrollment
           (no re-enrollment path yet), `ukyc_verifier`'s own login (Sprint 1.6).
-- [ ] Next: open the Sprint 1.4 and 1.5 PRs (1.5 is stacked on 1.4) and get CI green. Then Sprint 1.6:
-      P1.9 (holder channel, consent and authorization) and P1.10 (transfer, holder verification and
-      delivery). Before P1.12 (liveness adapter, Sprint 1.8), ask the product owner for the liveness
-      engine's current path.
+- [ ] Open the Sprint 1.4 and 1.5 PRs (1.5 is stacked on 1.4) and get CI green.
+- [ ] Sprint 1.6 — P1.9 (holder channel, consent and authorization) and P1.10 (transfer, holder
+      verification and delivery), 10 batches. Plan: `docs/phase-1/sprint-1.6-plan.md`. Branch
+      `feature/phase-1b-sprint-1.6-transfer`, stacked on the Sprint 1.5 branch. Includes the stand-in
+      minimum of P1.12's orchestrated enrollment (product owner, 2026-09-19). Before the rest of P1.12
+      (liveness adapter, Sprint 1.8), ask the product owner for the liveness engine's current path.
 
 ## Decisions Log
 
@@ -328,6 +331,9 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
 - **Phase 1 package format:** multi-file markdown under `docs/phase-1/`, one file per ADR.
 - **Phase 1A scope decisions (2026-09-17, product owner).**
   - Orchestrated holder biometric enrollment moves to Gate 1B with P1.12.
+- **Stand-in enrollment for the transfer (2026-09-19, product owner).** The stand-in minimum of P1.12's
+  orchestrated enrollment comes forward into Sprint 1.6, dev only, so a transfer runs end to end over the
+  API. The liveness engine adapter, contract files and conformance stay in P1.12 (Sprint 1.8).
   - `ovd-uploads` and the institution OSV review path move to Phase 4, the mock ecosystem.
   - `capture-challenges` stay in Phase 1B.
   - The Sprint 1.3 branch is not pushed until the product owner asks.

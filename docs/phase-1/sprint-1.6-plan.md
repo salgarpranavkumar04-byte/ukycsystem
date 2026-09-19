@@ -1,0 +1,72 @@
+# Sprint 1.6 Plan — Holder Channel, Consent and the Credential Transfer (P1.9, P1.10)
+
+_Status: IN PROGRESS (started 2026-09-19). Phase 1B, third sprint. Builds on Sprint 1.5 (issuance, status
+lists, the isolated verifier), branch `feature/phase-1b-sprint-1.6-transfer`, stacked on the Sprint 1.5
+branch until that merges._
+
+## Sprint Goal
+
+A customer of Bank A can present Bank A's credential to Bank B, and Bank B receives the consented claims
+without either bank learning more than the design allows. By the end of the sprint:
+
+- Bank B asks for claims with a purpose and a nonce, and no holder identifier. The customer engages with a
+  request code and selects Bank A's credential with a share code Bank A issued in its own channel.
+  - Bank A never learns which relier the code was used with.
+  - Bank B sees only `IN_PROGRESS` / `NOT_COMPLETED` until the holder is verified.
+- The credential is verified, and then validated, before anything else is collected:
+  - its signature and receipt by the isolated verifier, over the registry snapshot;
+  - its status from the anchored list, its time window and its assurance.
+- The holder confirms platform-rendered consent. One challenge-bound capture then yields liveness and 1:1
+  holder-match evidence against Bank A's enrolled reference. Consent is `GRANTED` in the same transaction as
+  `HOLDER_VERIFIED`.
+- Bank B's pre-disclosure policy accepts. Re-checks pass. An authorization is issued with a presentation
+  receipt addressed to Bank B, and the claims are materialised into Bank B's custody, re-checked again at
+  release.
+- Every terminal in the transfer machine is reachable and tested, and the relying party's projection is
+  no status oracle.
+
+## Batches
+
+| # | Serves | Batch |
+|---|---|---|
+| 1 | T-SM (transfer FSMs), I5 | **Foundations.** The machines: Credential Transfer Session (§30.14), Single-Use Token (§30.21) for request codes, share codes and capture challenges, Authorization (§30.16), Delivery (§30.17), and Consent's `TRANSFER_DISCLOSURE` rows (§30.15). Migration: `credential_transfer_sessions`, `holder_sessions`, `request_codes`, `share_codes`, `capture_challenges`, `authorizations`, `deliveries`, `delivered_claims`, `lineage_throttles`, and the consent artefact columns. All in the conformance suite |
+| 2 | Gate 1B item 4 (minimum of P1.12) | **Stand-in holder enrollment.** When a holder gives `BIOMETRIC_REUSE_ENROLLMENT` consent at initial KYC, the onboarding orchestrator has the stand-in extract a template from the live capture that passed liveness and identity match, and enrolls it through `References.Enroll` before the block activates. Development issuance then binds credentials (`require_holder_binding`). Dev stand-in only: the engine adapter, contract files and conformance stay in P1.12 |
+| 3 | T-CN, T-TR-20 (part), EP1–EP2 | **Codes and holder sessions.** Bank B's request (`POST /credential-transfer-sessions`: `can_rely`, catalogued purpose, a 128-bit `rp_nonce` it has not used, no holder identifier) with a request code. Bank A's share code (`POST /credentials/{id}/share-codes`). Request-code redemption opens a cookie-bound holder session. Share-code redemption selects the credential: bound, not throttled, and recorded in Bank A's chain without the relier. Codes are stored hashed, answer a uniform 404, count attempts and are rate-limited (fail-closed). The projection, cancellation and expiry sweeps |
+| 4 | T-TR-04, -05, -06, -10, -11; HG-CRED-*, HG-ENV, HG-ASSURANCE | **Validation.** The transfer worker runs the isolated verifier over a snapshot read through the `ukyc_verifier` role, then evaluates status from the anchored list, validity and assurance. It records `CREDENTIAL_AUTHENTICITY` and `CREDENTIAL_VALIDITY` evidence. UNKNOWN is retried three times over at least two minutes, then `INCONCLUSIVE`. On success the consent artefact is `REQUESTED` |
+| 5 | T-CN-01, -06, T-TR-01, -15 | **Consent and the holder page.** Platform catalogues for purposes and consent text; the rendered text and its digest; capture, decline and revocation before authorization. A minimal development holder page on the platform origin, with the §24.6 headers and an anti-CSRF token |
+| 6 | T-TR-02, -03, -09, -12, -13, -14, -22 (throttle); T-CN-02; HG-CAPTURE, HG-LIVE-PRES, HG-HOLDER | **Holder verification.** A single-use challenge embedding the consent artefact's digest; a capture bound to it (digest, duration, no duplicate). Stand-in presentation liveness first; then, only on PASS, a 1:1 match against the reference, unwrapped under `HOLDER_MATCH`. The outcome matrix (§18.2), three attempts, and the lineage throttle. `HOLDER_VERIFIED` and consent `GRANTED` in one unit |
+| 7 | T-TR-07, -17; HG-ISSUER-TRUST, HG-RELIANCE-BASIS | **Pre-disclosure and authorization.** The policy's `relying` section (accepted issuers per purpose, allowed provider classes, reliance basis refused, status freshness). A `PRE_DISCLOSURE` decision. The §15.7 re-checks. A presentation receipt signed by the trust agent's root-certified `presentation_binding` key (its own agent schema). Authorization `ISSUED`, consent `CONSUMED` and evidence consumed, in one unit |
+| 8 | T-TR-08, -16, -18, -21; EP6 | **Delivery.** A delivery made `AVAILABLE`. Retrieval re-checks at release, unwraps only the disclosed claims under `MATERIALIZATION`, and re-encrypts them under Bank B's `pii` KEK; a repeat retrieval returns the stored copy. Withdrawal after consumption revokes the delivery and invalidates the authorization. Credential status changes, key compromise and institution suspension invalidate open authorizations (carried from Sprint 1.5). Expiry sweeps |
+| 9 | T-AZ-03, T-AZ-04, T-TR-20, T-TR-23, T-CA-01…04 | **API and security.** Groups D, E and F in the contract and the routes table; holder scopes; the BOLA suite; the projection over every terminal; issuer blindness across events, audit and records; cache and Valkey failure behaviour |
+| 10 | Gate 1B items 4–5 | **Drill, docs, review.** A committed drill with the real binaries: Bank A issues a bound credential; Bank B requests; the holder selects, consents and is verified; Bank B retrieves and checks the presentation receipt and commitments. Also: a mismatching presenter, a revocation mid-flow, and a replay. Mutation checks. Docs as built. The pass against the design, including other machines' effects on the new aggregates, before the sprint is called done |
+
+## Decisions Recorded Up Front
+
+| Topic | Decision |
+|---|---|
+| Holder enrollment (product owner, 2026-09-19) | The minimum of P1.12 comes forward: orchestrated enrollment from the **stand-in** capture, dev only, so a transfer can run end to end over the API. The liveness engine adapter, Provider Contract v1 files and conformance stay in P1.12 (Sprint 1.8), and the product owner is asked for the engine's current path before it starts |
+| Consent's two grant paths (§30.15 carry note) | Onboarding consents are still created `GRANTED`. `GRANTED` is declared re-enterable (the kernel rule added in Sprint 1.5), so a transfer consent's `CAPTURED → GRANTED` is legal. No new kernel rule |
+| Holder sessions | An opaque 256-bit token in an `HttpOnly; Secure; SameSite=Strict` cookie, stored as SHA-256. Bound to one transfer; scope grows `ENGAGED → SELECTED → VERIFIED_HOLDER`; 30 minutes idle, bounded by the transfer |
+| Codes | 128-bit random, stored hashed, with a 10-character human form. Request codes last 15 minutes and share codes 10; each is single-use, with 5 redemption attempts per code. A wrong or used code is a uniform 404 |
+| Presentation receipts | Signed by the platform's `presentation_binding` key: root-certified like `trust_log`, held by the trust agent, and signed only under the `ukyc/presentation-receipt/v1` schema. It is a platform-trust mechanism (01 §5.3), replaced by a holder device key in Phase 2 |
+| The platform's own verifier | Transfer validation runs `internal/verifier` over a snapshot that `trust.SnapshotProvider` reads through the `ukyc_verifier` role (`VERIFIER_DSN`), a pool that can read the registry and status lists and nothing of any institution's. This resolves Sprint 1.5's deferral |
+| Rate limits | Valkey holds counters only, and fails closed on code redemption and captures (I13). Single-use state lives in PostgreSQL |
+| `LINK_ONLY` | The transfer carries it (empty claims, `LINK_ONLY` action, no claims delivered). Linking the blocks is P1.11 (Sprint 1.7) |
+| Liveness | Stand-in only. Before P1.12, ask the product owner for the engine path |
+
+## Definition of Done (Sprint 1.6)
+
+- [ ] Every batch merged with CI green
+- [ ] Transfer, token, authorization and delivery machines, and consent's transfer rows, in the conformance suite
+- [ ] T-TR-01…18, T-TR-20…23, T-CN-01…04, T-CN-06, T-AZ-03, T-AZ-04, T-CA-01…04 green
+- [ ] A reviewed pass against the design before the sprint is called done: 04 §15–18, 07 §22.11, 08 §23–24, 09 §28 (transfer), 10 §30.14–30.17 and §30.21, 11 §33 (transfer), 12 §34.2 D–F. The pass also covers every other machine's effects on the new aggregates
+- [ ] `docs/phase-status.md` and this plan updated as built
+
+## Out of Scope
+
+- Reuse onboarding, intake and reliance links (P1.11, Sprint 1.7): T-TR-19, T-CN-05, the link part of
+  T-TR-24, links to `RETENTION_ONLY` on withdrawal, reliance challenges.
+- Notices, including the holder's lineage-throttle notice through the issuer channel (P1.11).
+- KYC change propagation (P1.14, Sprint 1.7).
+- The liveness engine adapter and Provider Contract v1 conformance (P1.12, Sprint 1.8).
+- HPKE delivery, WebAuthn holder keys and holder-signed consent (Phase 2).
