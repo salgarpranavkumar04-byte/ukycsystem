@@ -112,6 +112,9 @@ type Service struct {
 	Checkpoints   *checkpoint.Issuer
 	// Agents reaches each institution's own signing agent.
 	Agents *agentclient.Directory
+	// Receipts logs issued credentials and signs their receipts with the
+	// trust agent's trust_log key; nil unless institutions issue.
+	Receipts *trust.Receipts
 
 	pool   *pgxpool.Pool
 	worker *outbox.Worker
@@ -304,6 +307,17 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, err
 	}
+	var receipts *trust.Receipts
+	if len(s.InstitutionAgents) > 0 {
+		trustLogSigner, err := trustAgent.Signer(ctx, signing.PurposeTrustLog)
+		if err != nil {
+			return nil, fmt.Errorf("%w (issuance receipts are signed by the trust agent's trust_log key: "+
+				"trustctl keyring platform --purpose trust_log, then trustctl root certify --purpose trust_log)", err)
+		}
+		if receipts, err = trust.NewReceipts(trustLog, trustLogSigner); err != nil {
+			return nil, err
+		}
+	}
 	authn, err := auth.NewStore(pool)
 	if err != nil {
 		return nil, err
@@ -338,7 +352,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			Blocks: blocks, Checkpoints: checkpoints, Source: s.Source,
 			Governance: gov, Registry: trustLog,
 		}),
-		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints, Agents: agents,
+		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints, Agents: agents, Receipts: receipts,
 		pool: pool, worker: worker, logger: s.Logger,
 	}
 	svc.jobs = jobs(s.JobInterval, sweeps{

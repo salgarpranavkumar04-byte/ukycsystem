@@ -293,6 +293,32 @@ deterministically from entries. The log is the source of truth.
 - **Two-pass verification.** Certifications are collected before entries are verified, so a later revocation
   applies to entries already appended after its cutoff.
 
+**Phase 1B implementation notes (Sprint 1.5 batches 2–3)** (`internal/domain/trust/receipts.go`, migration
+000022, `internal/agent/schemas.go`).
+
+- **Agent schemas.** An institution agent signs `ukyc/credential/v1` and `ukyc/status-list/v1`; a trust agent
+  signs `ukyc/issuance-receipt/v1`. Each is checked against its schema. An institution agent is bound to its
+  environment (`AGENT_ENVIRONMENT`) and refuses a credential for another.
+- **Logging a credential.** Under the registry head lock, the registry checks, in order:
+  - the credential is canonical and a strict PortableCredential v1;
+  - its key is the issuer's `credential_signing` key;
+  - the signature verifies under that key;
+  - for a credential not yet logged: the key is ACTIVE, within its `valid_until` and in the credential's
+    environment, and the issuer is ACTIVE and `can_issue`.
+  - Only then does it append `CREDENTIAL_LOGGED` with exactly the four fields above.
+- **The receipt.** It is signed by the trust agent's `trust_log` key, which must be root-certified at the
+  entry's position.
+  - Its payload names `registry_id`, beyond the example in 04 §14.2, so a receipt cannot stand in for another
+    deployment's.
+  - `logged_at` is the entry's database time.
+- **Replays.** Receipts are kept in `registry_receipts`, beside their entry: one per digest, and only for a
+  `CREDENTIAL_LOGGED` entry that logged that digest (trigger). Logging the same credential again returns the
+  same receipt, even after its key is revoked, because its position is already fixed.
+- **Projection.** It re-checks every `CREDENTIAL_LOGGED` from the log alone: a digest logged once, under the
+  issuer's ACTIVE `credential_signing` key while the issuer is ACTIVE and may issue. The issuer's signature is
+  not in the log (the credential never is), so it is the one check a replay cannot repeat.
+- **Reconciliation.** The trust agent's receipt signatures are reconciled like its entries and checkpoints.
+
 ### 21.3 Checkpoints and Consistency
 
 - The trust signer issues a **checkpoint** every 100 entries or 60 seconds (whichever first):

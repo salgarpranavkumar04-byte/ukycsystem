@@ -452,18 +452,26 @@ func TestTheGatewaySignsCheckpointsThroughTheTrustAgent(t *testing.T) {
 
 // trustAgent starts a trust-mode agent over mTLS for a registry, and returns
 // how the gateway reaches it and the key it holds.
-func trustAgent(t *testing.T, registryID string) (*service.TrustAgent, *signing.LocalSigner) {
+func trustAgent(t *testing.T, registryID string, more ...signing.Purpose) (*service.TrustAgent, *signing.LocalSigner) {
 	t.Helper()
 	pki := t.TempDir()
 	must(t, agent.DevPKI(pki, []string{"trust"}, time.Hour))
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
-	must(t, err)
-	held, err := signing.NewLocalSigner("platform/registry_ops/v1", signing.PurposeRegistryOps, priv)
-	must(t, err)
+	platformKey := func(p signing.Purpose) *signing.LocalSigner {
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		must(t, err)
+		k, err := signing.NewLocalSigner("platform/"+string(p)+"/v1", p, priv)
+		must(t, err)
+		return k
+	}
+	held := platformKey(signing.PurposeRegistryOps)
+	keys := []agent.Key{held}
+	for _, p := range more {
+		keys = append(keys, platformKey(p))
+	}
 	signLog, err := agent.OpenSigningLog(filepath.Join(t.TempDir(), "signing-log.jsonl"))
 	must(t, err)
 	a, err := agent.New(agent.Config{Mode: agent.ModeTrust, RegistryID: registryID, PerMinute: 1000, PerDay: 10000},
-		[]agent.Key{held}, signLog)
+		keys, signLog)
 	must(t, err)
 	tlsConfig, err := agent.ServerTLS(filepath.Join(pki, "agent-trust.pem"), filepath.Join(pki, "agent-trust.key"), filepath.Join(pki, "ca.pem"))
 	must(t, err)
@@ -573,6 +581,38 @@ func TestARegistryRequiresTheTrustAgent(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "TRUST_REGISTRY_ID") {
 		t.Fatalf("a gateway routed issuance with no registry: %v", err)
+	}
+}
+
+// Issuance is receipted by the trust agent's trust_log key: a gateway routing
+// institutions to their agents does not start without one, and with one it
+// has a receipt service.
+func TestIssuanceNeedsTheTrustLogKey(t *testing.T) {
+	ctx := context.Background()
+	pool := connect(t, "APP_DSN")
+	secrets := t.TempDir()
+	keys, err := keyprovider.NewLocalKeyring(secrets, "dev", noUnwrap{})
+	must(t, err)
+	_, err = keys.GenerateDigestKeys()
+	must(t, err)
+	settings := func(ta *service.TrustAgent, registryID string) service.Settings {
+		return service.Settings{
+			Env: "dev", SecretsPath: secrets, BlobPath: t.TempDir(), PolicyPath: t.TempDir(), Name: "issuance-" + uuid.NewString()[:8],
+			RegistryID: registryID, Roots: []trust.Root{{KeyID: "r", Public: make([]byte, 32)}}, TrustAgent: *ta,
+			InstitutionAgents: []agentclient.Route{{InstitutionID: uuid.New(), Name: "bank-a", URL: "https://localhost:9101"}},
+		}
+	}
+	registryID := "test-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	ta, _ := trustAgent(t, registryID)
+	if _, err := service.Build(ctx, pool, settings(ta, registryID)); err == nil || !strings.Contains(err.Error(), "trust_log") {
+		t.Fatalf("a gateway issued with no trust_log key: %v", err)
+	}
+	registryID = "test-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	ta, _ = trustAgent(t, registryID, signing.PurposeTrustLog)
+	svc, err := service.Build(ctx, pool, settings(ta, registryID))
+	must(t, err)
+	if svc.Receipts == nil || svc.Agents == nil {
+		t.Fatal("a gateway with a trust_log key and institution agents has no receipt service")
 	}
 }
 

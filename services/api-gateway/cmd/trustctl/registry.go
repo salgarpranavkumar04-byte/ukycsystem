@@ -327,6 +327,10 @@ func registryReconcile(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	receipts, err := trust.StoredReceipts(ctx, pool, *registry)
+	if err != nil {
+		return err
+	}
 	readAt := time.Now()
 	var records []agent.LogRecord
 	if *logFile != "" {
@@ -347,8 +351,8 @@ func registryReconcile(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("read the signing log: %w", err)
 	}
-	snapshot := reconcile.Snapshot{Entries: entries, Checkpoints: checkpoints, RegistryReadAt: readAt, Log: records,
-		Settle: reconcile.DefaultSettle}
+	snapshot := reconcile.Snapshot{Entries: entries, Checkpoints: checkpoints, Receipts: receipts, RegistryReadAt: readAt,
+		Log: records, Settle: reconcile.DefaultSettle}
 	var report reconcile.Report
 	if *institution == "" {
 		report = reconcile.TrustAgent(snapshot)

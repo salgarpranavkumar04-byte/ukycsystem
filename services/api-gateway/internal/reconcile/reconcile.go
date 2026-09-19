@@ -9,9 +9,8 @@
 // the registry is either a unit that failed after signing or a signature used
 // for something else; either way someone should look.
 //
-// Issuance receipts join the comparison with P1.7; until then the registry's
-// own entries and checkpoints, and an institution's co-signatures, are what
-// is reconciled.
+// A trust agent is reconciled against the registry's entries, checkpoints and
+// issuance receipts; an institution's agent against its co-signatures.
 package reconcile
 
 import (
@@ -113,6 +112,7 @@ func (r Report) Critical() []Finding {
 type Snapshot struct {
 	Entries        []trust.Entry
 	Checkpoints    []trust.Checkpoint
+	Receipts       []trust.StoredReceipt
 	RegistryReadAt time.Time
 	Log            []agent.LogRecord
 	Settle         time.Duration
@@ -143,13 +143,15 @@ func sorted(fs []Finding) []Finding {
 }
 
 // TrustAgent reconciles a trust agent's log with the registry objects it signs:
-// entries and checkpoints. A deployment signs its registry through one trust
+// entries, checkpoints and issuance receipts. A deployment signs its registry through one trust
 // agent, so every registry signature — whichever key made it, whether or not
 // the agent still holds that key — must be in that agent's log. Judging only
 // the keys the log names would let a truncated log shrink the check to
 // nothing.
 func TrustAgent(s Snapshot) Report {
-	registryCtx := map[string]bool{string(signing.CtxRegistryEntry): true, string(signing.CtxRegistryCheckpoint): true}
+	registryCtx := map[string]bool{
+		string(signing.CtxRegistryEntry): true, string(signing.CtxRegistryCheckpoint): true, string(signing.CtxIssuanceReceipt): true,
+	}
 	logged := map[string]agent.LogRecord{}
 	for _, r := range s.Log {
 		if registryCtx[r.Ctx] {
@@ -173,6 +175,9 @@ func TrustAgent(s Snapshot) Report {
 	}
 	for _, cp := range s.Checkpoints {
 		check(signing.CtxRegistryCheckpoint, cp.SignedBytes, cp.SignerKeyID, cp.TreeSize, fmt.Sprintf("registry checkpoint %d", cp.Seq))
+	}
+	for _, rc := range s.Receipts {
+		check(signing.CtxIssuanceReceipt, rc.SignedBytes, rc.SignerKeyID, rc.LogSeq, fmt.Sprintf("the receipt for entry %d", rc.LogSeq))
 	}
 	for _, r := range s.Log {
 		if !registryCtx[r.Ctx] {

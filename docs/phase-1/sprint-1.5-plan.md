@@ -27,7 +27,7 @@ freshness. By the end of the sprint:
 |---|---|---|
 | 1 | T-SM-11, T-TR-25 | ✅ **Credential foundations.** The Issuance Job (§30.12) and Credential (§30.13) machines, in the conformance suite. Migration: `issuance_jobs`, `credentials` (signed columns immutable; a credential only from a job in `RECEIPT_PENDING`, invariant I1), `credential_status_events` (append-only), `credential_disclosures`, `credential_documents`, `credential_evidence`, `status_lists`, `status_list_allocations`. The PortableCredential v1 payload types and salted commitments (§14.3), with a test that the schema has no score, tier, decision, block id or subject reference |
 | 2 | Gate 1B item 2 | ✅ **Signing through each bank's agent.** The core reaches each institution's own agent (`INSTITUTION_AGENTS`), accepting only that institution's certificate. Agent schemas for `ukyc/credential/v1` and `ukyc/status-list/v1` in institution mode, and `ukyc/issuance-receipt/v1` in trust mode, so none is a generic signer. The `trust_log` key certified by the root, like `registry_ops` |
-| 3 | Gate 1B item 2; I1 | **Receipts.** The trust signer checks Bank A's signature against Bank A's ACTIVE `credential_signing` key in the registry, appends `CREDENTIAL_LOGGED` (a digest, never content), and returns a receipt signed by `trust_log` naming its `log_seq`. It refuses a signature it cannot verify |
+| 3 | Gate 1B item 2; I1 | ✅ **Receipts.** The trust signer checks Bank A's signature against Bank A's ACTIVE `credential_signing` key in the registry, appends `CREDENTIAL_LOGGED` (a digest, never content), and returns a receipt signed by `trust_log` naming its `log_seq`. It refuses a signature it cannot verify |
 | 4 | Gate 1B item 2; T-FR-08…10 | **The issuance pipeline.** Policy gains an `issuance` section. Steps: request on a VERIFIED session (idempotent per block version); assemble (portable claims, fresh salts, commitments, disclosure encryption, a random status index, `valid_until` per §14.4); sign; receipt; complete, inserting the credential and its first status event in one unit. A worker drives it with leases and backoff. Failures leave no credential and record an orphan signature digest; cancellation follows the block |
 | 5 | Gate 1B item 2 | **Credential status and lists.** Suspend, reinstate, revoke, supersede, expire, and block cascades — as events, with a projection. Status lists: 2 bits per entry, ≥ 131,072 entries, gzip, uniformly random indexes, a new list at 80%. Published within 5 minutes of a change and every 15 minutes regardless, signed by the bank's `status_signing` key, anchored as `STATUS_LIST_PUBLISHED` |
 | 6 | Gate 1B item 2 | **API.** `GET /api/v1/credentials/{credential_id}` and `/suspend · /reinstate · /revoke` for the issuer; `GET /api/v1/trust/status-lists/{issuer_institution_id}/{list_id}` for everyone (the full list, never an index). Signing-log reconciliation joins issuance receipts: a credential signature with no receipt, or a receipt with no signature, is a key-compromise indicator (T-SIG-15 complete) |
@@ -125,6 +125,38 @@ freshness. By the end of the sprint:
   - the environment being required;
   - the `trust` name and shared agent names or addresses;
   - a directory that falls back to another institution's agent.
+
+**Practical note on Batch 3 (receipts).**
+
+- **`trust.Receipts.LogCredential(signed, sig)`.** Under the registry head lock (key state cannot change
+  underneath), it refuses with a reason code:
+  - bytes that are not a canonical, strict PortableCredential v1: `CREDENTIAL_MALFORMED`;
+  - a key not in the registry: `KEY_UNKNOWN`;
+  - a key that is not the issuer's `credential_signing` key: `KEY_WRONG_PURPOSE`;
+  - a signature that does not verify: `SIGNATURE_INVALID`;
+  - a key that is not ACTIVE or is past `valid_until`: `KEY_NOT_ACTIVE`;
+  - a credential outside the key's environment: `KEY_ENV_MISMATCH`;
+  - an issuer that is not ACTIVE or cannot issue: `ISSUER_NOT_TRUSTED`.
+  - Only then does it append `CREDENTIAL_LOGGED` and sign the receipt with the root-certified `trust_log` key.
+    A refusal leaves the log unchanged.
+- **Replays.** Receipts are kept in `registry_receipts` (migration 000022), one per digest. Its trigger admits
+  a receipt only beside the `CREDENTIAL_LOGGED` entry for its digest.
+  - A retried request, or four at once, gets the same receipt and one entry.
+  - That holds even after the key is revoked, because the position is already fixed.
+- **Checks re-run from the log.** The projection re-checks every `CREDENTIAL_LOGGED`: logged once, under an
+  ACTIVE key of the issuer's, while the issuer may issue.
+- **Reconciliation.** The trust agent's receipt signatures join reconciliation now, not in batch 6. Otherwise
+  every receipt the service signs would be reported as a signature the registry does not hold. The
+  institution side (a credential signature with no receipt) remains batch 6.
+- **Wiring.** A gateway with `INSTITUTION_AGENTS` requires the trust agent's `trust_log` key at start, and
+  names the `trustctl` commands that create and certify it.
+- **Mutation checks.** Nineteen, all caught in the end:
+  - sixteen against the Go code;
+  - two against the SQL trigger, each re-applying the migration;
+  - one more after splitting an ambiguous pattern.
+  - Two survived at first and gained tests:
+    - the projection's key-state check (a forged entry naming a key not yet active);
+    - the trigger's entry-type check (an entry of another type that carries a `credential_digest`).
 
 ## Decisions Recorded Up Front
 

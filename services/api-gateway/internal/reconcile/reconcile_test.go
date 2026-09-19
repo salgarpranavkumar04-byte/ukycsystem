@@ -95,6 +95,36 @@ func TestReconciliationFlagsBothDirections(t *testing.T) {
 	}
 }
 
+// Issuance receipts are the trust agent's signatures too: one it logged
+// matches, one signed elsewhere is a compromise indicator, and one it signed
+// that the registry never kept is flagged for a look.
+func TestReceiptsAreReconciledWithTheTrustAgent(t *testing.T) {
+	readAt := time.Now()
+	old := readAt.Add(-time.Hour)
+	logged := trust.StoredReceipt{LogSeq: 5, SignerKeyID: "trust_log.v1", SignedBytes: []byte("receipt-5")}
+	forged := trust.StoredReceipt{LogSeq: 6, SignerKeyID: "trust_log.v1", SignedBytes: []byte("receipt-6")}
+	orphan := []byte("receipt-signed-never-kept")
+	report := reconcile.TrustAgent(reconcile.Snapshot{
+		Receipts: []trust.StoredReceipt{logged, forged}, RegistryReadAt: readAt, Settle: reconcile.DefaultSettle,
+		Log: []agent.LogRecord{
+			line(1, signing.CtxIssuanceReceipt, "trust_log.v1", logged.SignedBytes, old),
+			line(2, signing.CtxIssuanceReceipt, "trust_log.v1", orphan, old),
+		},
+	})
+	if len(report.Findings) != 2 || report.Compared != 4 {
+		t.Fatalf("findings %+v, compared %d", report.Findings, report.Compared)
+	}
+	for _, f := range report.Findings {
+		switch {
+		case f.Kind == reconcile.RecordWithoutSignature && f.LogSeq == 6 && f.Severity == reconcile.Critical &&
+			f.Ctx == string(signing.CtxIssuanceReceipt) && f.ObjectHash == hashOf(forged.SignedBytes):
+		case f.Kind == reconcile.SignatureWithoutRecord && f.AgentCounter == 2 && f.ObjectHash == hashOf(orphan):
+		default:
+			t.Errorf("unexpected finding %+v", f)
+		}
+	}
+}
+
 // agentSigner signs registry objects through an in-process trust agent, so
 // every signature is in the agent's log exactly as it would be over mTLS.
 type agentSigner struct {

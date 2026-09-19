@@ -63,13 +63,18 @@ func (r *Runner) Run(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	receipts, err := trust.StoredReceipts(ctx, r.db, r.registryID)
+	if err != nil {
+		return 0, err
+	}
 	readAt := time.Now()
 	// Only now the log: everything in the registry snapshot was logged first.
 	records, err := r.source.SigningLog(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("reconcile: read the trust agent's signing log: %w", err)
 	}
-	report := TrustAgent(Snapshot{Entries: entries, Checkpoints: checkpoints, RegistryReadAt: readAt, Log: records, Settle: r.settle})
+	report := TrustAgent(Snapshot{Entries: entries, Checkpoints: checkpoints, Receipts: receipts, RegistryReadAt: readAt,
+		Log: records, Settle: r.settle})
 
 	var n int
 	for _, f := range report.Findings {
