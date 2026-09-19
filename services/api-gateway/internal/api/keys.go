@@ -60,6 +60,7 @@ func keyView(k trust.KeyRow) generated.SigningKeyJSONResponse {
 		RegisteredLogSeq: k.RegisteredLogSeq, ActivatedLogSeq: seqOrNil(k.ActivatedLogSeq),
 		RetiringLogSeq: seqOrNil(k.RetiringLogSeq), RetiredLogSeq: seqOrNil(k.RetiredLogSeq),
 		RejectedLogSeq: seqOrNil(k.RejectedLogSeq), RevokedLogSeq: seqOrNil(k.RevokedLogSeq), LastLogSeq: k.LastLogSeq,
+		EmergencyPath: k.EmergencyPath, LastEntryHash: b64(k.LastEntryHash),
 	}
 }
 
@@ -222,4 +223,30 @@ func (h *Handlers) DeclareSigningKeyCompromise(ctx context.Context, req generate
 		return nil, err
 	}
 	return generated.DeclareSigningKeyCompromise200JSONResponse{SigningKeyJSONResponse: v}, nil
+}
+
+// SuspendOwnInstitution implements the generated interface: an institution
+// suspends itself on its admin key's co-signature (§30.1).
+func (h *Handlers) SuspendOwnInstitution(ctx context.Context, req generated.SuspendOwnInstitutionRequestObject) (generated.SuspendOwnInstitutionResponseObject, error) {
+	p, inst, err := h.registrant(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sig, err := signatureField("admin_signature", req.Body.AdminSignature)
+	if err != nil {
+		return nil, err
+	}
+	if err := h.deps.Governance.SuspendSelf(ctx, trust.SelfSuspensionRequest{
+		Record: trust.SuspensionRecord{RegistryID: h.deps.Registry.RegistryID(), InstitutionID: inst.String(),
+			ReasonCode: req.Body.ReasonCode, AfterLogSeq: req.Body.AfterLogSeq},
+		AdminSignature: sig, InstitutionID: inst, Principal: p.AuditID(),
+		CommandID: governanceCommand(p, req.Params.IdempotencyKey, "suspend-own-institution"),
+	}); err != nil {
+		return nil, trustError(err)
+	}
+	v, err := h.institutionView(ctx, inst)
+	if err != nil {
+		return nil, err
+	}
+	return generated.SuspendOwnInstitution200JSONResponse{InstitutionJSONResponse: generated.InstitutionJSONResponse(v)}, nil
 }

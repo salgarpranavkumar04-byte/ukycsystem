@@ -437,6 +437,20 @@ paths:
         '201': { $ref: '#/components/responses/SigningKey' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/trust/suspensions:
+    post:
+      summary: The caller's own institution suspends itself, co-signed by its institution_admin key; governance reinstates
+      operationId: SuspendOwnInstitution
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SelfSuspensionRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/Institution' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/trust/keys/{key_id}:
     get:
       summary: One institution key and its lifecycle positions (any authenticated tenant)
@@ -704,7 +718,7 @@ components:
         registry_id: { type: string }
         institution_id: { description: The caller's institution id in lowercase — exactly as signed, type: string }
         key_id: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' }
-        purpose: { type: string, enum: [credential_signing, status_signing] }
+        purpose: { description: institution_admin replaces the current admin key; previous_key_id names it, type: string, enum: [credential_signing, status_signing, institution_admin] }
         alg: { type: string, enum: [Ed25519] }
         public_key: { description: base64url Ed25519 public key, type: string }
         environment: { type: string, enum: [dev, test, prod] }
@@ -721,6 +735,18 @@ components:
         pop_signature: { description: base64url signature by the new key, type: string }
         admin_signature: { description: base64url signature by the institution_admin key, type: string }
         continuity_signature: { description: base64url signature by previous_key_id; required when that key is ACTIVE, type: string }
+
+    SelfSuspensionRequest:
+      description: >
+        Co-signed as the record {registry_id, institution_id, reason_code, after_log_seq}. after_log_seq is the
+        institution's latest registry position when the request was signed; a request naming an older position is refused.
+      type: object
+      additionalProperties: false
+      required: [reason_code, after_log_seq, admin_signature]
+      properties:
+        reason_code: { type: string, pattern: '^[A-Z][A-Z0-9_]{1,63}$' }
+        after_log_seq: { type: integer, format: int64, minimum: 1 }
+        admin_signature: { description: base64url co-signature over the suspension record, type: string }
 
     KeyRevocationRequest:
       type: object
@@ -746,7 +772,7 @@ components:
 
     SigningKeyView:
       type: object
-      required: [key_id, institution_id, purpose, alg, public_key, environment, state, valid_until, registered_log_seq, last_log_seq]
+      required: [key_id, institution_id, purpose, alg, public_key, environment, state, valid_until, registered_log_seq, last_log_seq, emergency_path, last_entry_hash]
       properties:
         key_id: { type: string }
         institution_id: { type: string, format: uuid }
@@ -767,6 +793,8 @@ components:
         rejected_log_seq: { type: integer, format: int64 }
         revoked_log_seq: { type: integer, format: int64 }
         last_log_seq: { type: integer, format: int64 }
+        emergency_path: { description: Replaces a key that worked without its continuity signature; the registry's own finding, type: boolean }
+        last_entry_hash: { description: base64url hash of the latest registry entry about the key, type: string }
 
     # ------------------------------------------------------------ Phase 1A API
     CreateVerificationSessionRequest:

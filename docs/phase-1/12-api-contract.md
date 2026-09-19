@@ -189,6 +189,13 @@ The baseline's `POST /api/v1/consents` and `POST /api/v1/consents/{id}/revoke` f
     bytes the admin key co-signed pass through unchanged.
   - Revoking another institution's key answers 404, exactly as for a key that does not exist, and before
     any signature is checked. The BOLA suite covers it.
+- **Batch 8 additions.**
+  - `POST /api/v1/trust/suspensions`: the caller's own institution suspends itself, co-signed by its
+    admin key over its latest registry position (§30.1). It is not in the group tables above; only
+    governance reinstates.
+  - A key registration may have purpose `institution_admin`, to replace the current admin key (§26.2).
+  - `SigningKeyView` carries `emergency_path` and `last_entry_hash`.
+  - A weak public key, or one already in the registry, is `422 PRECONDITION_FAILED` with its reason.
 - **Per-institution key listing withdrawn.** `GET /api/v1/trust/institutions/{institution_id}/keys`
   matches the §34.3 pattern `GET …/institutions/…`, and the lint stays as strict as it is. Participants
   learn an institution's keys from the registry log, which they verify anyway.

@@ -50,6 +50,9 @@ const (
 	// UninitiatedKeyRevocation: an institution-initiated revocation whose
 	// co-signature its agent never made.
 	UninitiatedKeyRevocation Kind = "UNINITIATED_KEY_REVOCATION"
+	// UninitiatedSuspension: a suspension in the institution's own name whose
+	// co-signature its agent never made.
+	UninitiatedSuspension Kind = "UNINITIATED_SUSPENSION"
 )
 
 // Severity is how urgently a finding needs a person.
@@ -266,6 +269,21 @@ func Institution(s Snapshot, institutionID string) (Report, error) {
 				out.Findings = append(out.Findings, Finding{Kind: UninitiatedKeyActivation, Severity: Critical,
 					KeyID: b.KeyID, LogSeq: e.LogSeq,
 					Detail: "key " + b.KeyID + " was activated in this institution's name; its agent never registered it"})
+			}
+		case trust.EntryInstitutionStatusChanged:
+			var b trust.InstitutionStatusChangedBody
+			if err := json.Unmarshal(e.Body, &b); err != nil {
+				return Report{}, fmt.Errorf("reconcile: entry %d: %w", e.LogSeq, err)
+			}
+			if b.InstitutionID != institutionID || b.InitiatedBy != trust.InitiatedByInstitution {
+				continue
+			}
+			record := trust.SuspensionRecord{RegistryID: e.RegistryID, InstitutionID: institutionID, ReasonCode: b.ReasonCode,
+				AfterLogSeq: b.AfterLogSeq}
+			if h, ok := expect(record.Cosign(b.AdminKeyID)); !ok {
+				out.Findings = append(out.Findings, Finding{Kind: UninitiatedSuspension, Severity: Critical,
+					Ctx: string(signing.CtxInstitutionCosign), ObjectHash: h, KeyID: b.AdminKeyID, LogSeq: e.LogSeq,
+					Detail: "the institution was suspended in its own name with a co-signature its agent never made"})
 			}
 		case trust.EntryKeyRevoked:
 			var b trust.KeyRevokedBody

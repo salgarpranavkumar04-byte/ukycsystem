@@ -3,7 +3,10 @@ package trust_test
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -69,7 +72,7 @@ func (e *env) governance(t *testing.T) (*trust.Log, *trust.Governance) {
 func register(t *testing.T, g *trust.Governance, name string) (trust.Registration, *bank) {
 	t.Helper()
 	// The admin key exists before registration: the institution brings it.
-	pending := newBank(t, uuid.Nil)
+	pending := newBank(t, uuid.New())
 	reg, err := g.Register(context.Background(), trust.RegisterRequest{
 		LegalEntityRef: "LEI-" + name + "-" + uuid.NewString()[:8], DisplayName: name, Environment: "dev",
 		AdminKeyID: pending.admin.KeyID(), AdminPublicKey: pending.admin.PublicKey(), CanIssue: true, CanRely: true,
@@ -226,7 +229,7 @@ func TestALegalEntityIsRegisteredOnce(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
 	_, g := e.governance(t)
-	b := newBank(t, uuid.Nil)
+	b := newBank(t, uuid.New())
 	req := trust.RegisterRequest{LegalEntityRef: "LEI-ONCE-" + uuid.NewString()[:8], DisplayName: "Once", Environment: "dev",
 		AdminKeyID: b.admin.KeyID(), AdminPublicKey: b.admin.PublicKey(), Principal: gov, CommandID: uuid.NewString()}
 	first, err := g.Register(ctx, req)
@@ -238,7 +241,8 @@ func TestALegalEntityIsRegisteredOnce(t *testing.T) {
 		t.Fatalf("the same command twice: %+v then %+v", first, replay)
 	}
 	req.CommandID = uuid.NewString()
-	if _, err := g.Register(ctx, req); !fsm.IsCode(err, fsm.CodeConflict) {
+	req.AdminKeyID, req.AdminPublicKey = "other."+req.AdminKeyID, newBank(t, uuid.New()).admin.PublicKey()
+	if _, err := g.Register(ctx, req); !fsm.IsCode(err, fsm.CodePreconditionFailed) {
 		t.Fatalf("the same legal entity under a new command: %v", err)
 	}
 	var registered int
@@ -282,5 +286,64 @@ func TestTheProjectionRefusesAnInconsistentLog(t *testing.T) {
 		Body: []byte(`{"institution_id":"` + reg.InstitutionID.String() + `","from":"ACTIVE","to":"SUSPENDED","reason_code":"X","decided_by":"p"}`)}
 	if _, err := trust.ProjectInstitutions(append(entries, jump)); err == nil {
 		t.Fatal("a status change from a state the institution was never in was projected")
+	}
+}
+
+// §30.1: an institution may suspend itself, on its admin key's co-signature —
+// a bank that suspects its keys are misused stops itself at once. The request
+// names the institution's latest registry position, so it cannot be replayed
+// after governance reinstates the bank.
+func TestAnInstitutionSuspendsItself(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	l, g := e.governance(t)
+	b := activeBank(t, l, g, "Cautious Bank")
+	other := activeBank(t, l, g, "Other Cautious Bank")
+	rec := trust.SuspensionRecord{RegistryID: l.RegistryID(), InstitutionID: b.id.String(), ReasonCode: "SUSPECTED_KEY_MISUSE",
+		AfterLogSeq: e.institutionRow(t, b.id).LastLogSeq}
+	signed, err := rec.Cosign(b.admin.KeyID())
+	must(t, err)
+	suspend := func(r trust.SuspensionRecord, sig []byte) error {
+		return g.SuspendSelf(ctx, trust.SelfSuspensionRequest{Record: r, AdminSignature: sig, InstitutionID: b.id,
+			Principal: "prin_bank-admin", CommandID: uuid.NewString()})
+	}
+	byOther, err := other.admin.Sign(signed)
+	must(t, err)
+	if err := suspend(rec, byOther); !fsm.IsCode(err, fsm.CodePreconditionFailed) {
+		t.Fatalf("a suspension co-signed by another bank's admin key: %v", err)
+	}
+	stale := rec
+	stale.AfterLogSeq--
+	staleSigned, err := stale.Cosign(b.admin.KeyID())
+	must(t, err)
+	if err := suspend(stale, b.cosign(t, staleSigned)); !strings.Contains(fmt.Sprint(err), trust.ReasonStaleRequest) {
+		t.Fatalf("a suspension naming a past position: %v", err)
+	}
+	sig := b.cosign(t, signed)
+	must(t, suspend(rec, sig))
+	if v := e.institutionRow(t, b.id); v.State != institution.StateSuspended {
+		t.Fatalf("after its own suspension the bank is %s", v.State)
+	}
+	must(t, g.Reinstate(ctx, decision(b.id, "INVESTIGATION_CLOSED")))
+	if err := suspend(rec, sig); !strings.Contains(fmt.Sprint(err), trust.ReasonStaleRequest) {
+		t.Fatalf("the same signed request replayed after reinstatement: %v", err)
+	}
+
+	entries := e.entries(t, l)
+	projected, err := trust.ProjectInstitutions(entries)
+	must(t, err)
+	if row := e.institutionRow(t, b.id); projected[b.id].State != row.State || projected[b.id].LastLogSeq != row.LastLogSeq {
+		t.Fatalf("the log says %+v, the table %+v", projected[b.id], row)
+	}
+	// A self-suspension in the log with a signature the admin key did not make
+	// does not project.
+	forged := trust.InstitutionStatusChangedBody{InstitutionID: other.id.String(), From: "ACTIVE", To: "SUSPENDED",
+		ReasonCode: "FORGED", DecidedBy: "prin_operator", InitiatedBy: trust.InitiatedByInstitution,
+		AfterLogSeq: e.institutionRow(t, other.id).LastLogSeq, AdminKeyID: other.admin.KeyID(), AdminSignature: b64(byOther)}
+	raw, err := json.Marshal(forged)
+	must(t, err)
+	if _, err := trust.Project(append(entries, trust.Entry{RegistryID: l.RegistryID(), LogSeq: int64(len(entries) + 1),
+		Type: trust.EntryInstitutionStatusChanged, Body: raw})); err == nil || !strings.Contains(err.Error(), "suspension co-signature") {
+		t.Fatalf("a forged self-suspension: %v", err)
 	}
 }

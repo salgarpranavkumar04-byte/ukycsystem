@@ -344,12 +344,22 @@ func TestAnInstitutionSeesWhatWasDoneInItsName(t *testing.T) {
 	cu, err := unsent.Cosign(admin.KeyID())
 	must(t, err)
 	viaAgent(cu)
+	// And suspends the bank in its own name.
+	var last int64
+	must(t, w.stack.Pool.QueryRow(ctx, `SELECT last_log_seq FROM institutions WHERE institution_id = $1`, reg.InstitutionID).Scan(&last))
+	suspension := trust.SuspensionRecord{RegistryID: w.registry, InstitutionID: inst, ReasonCode: "ROGUE", AfterLogSeq: last}
+	sc, err := suspension.Cosign(admin.KeyID())
+	must(t, err)
+	suspSig, err := admin.Sign(sc)
+	must(t, err)
+	must(t, w.gov.SuspendSelf(ctx, trust.SelfSuspensionRequest{Record: suspension, AdminSignature: suspSig, InstitutionID: reg.InstitutionID,
+		Principal: "prin_intruder", CommandID: uuid.NewString()}))
 
 	report := snapshot()
 	got := kinds(report)
 	want := map[reconcile.Kind]int{
 		reconcile.UninitiatedKeyRegistration: 1, reconcile.UninitiatedKeyActivation: 1, reconcile.UninitiatedKeyRevocation: 1,
-		reconcile.RecordWithoutSignature: 2, reconcile.SignatureWithoutRecord: 1,
+		reconcile.UninitiatedSuspension: 1, reconcile.RecordWithoutSignature: 2, reconcile.SignatureWithoutRecord: 1,
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("findings %v, want %v:\n%+v", got, want, report.Findings)
@@ -359,12 +369,12 @@ func TestAnInstitutionSeesWhatWasDoneInItsName(t *testing.T) {
 		critical[string(f.Kind)+":"+f.KeyID] = true
 	}
 	for _, k := range []string{"UNINITIATED_KEY_REGISTRATION:" + v2.KeyID(), "UNINITIATED_KEY_ACTIVATION:" + v2.KeyID(),
-		"UNINITIATED_KEY_REVOCATION:" + v1.KeyID(), "RECORD_WITHOUT_SIGNATURE:" + v1.KeyID()} {
+		"UNINITIATED_KEY_REVOCATION:" + v1.KeyID(), "RECORD_WITHOUT_SIGNATURE:" + v1.KeyID(), "UNINITIATED_SUSPENSION:" + admin.KeyID()} {
 		if !critical[k] {
 			t.Errorf("no critical finding %s in %v", k, critical)
 		}
 	}
-	if len(critical) != 4 {
+	if len(critical) != 5 {
 		t.Errorf("critical findings %v", critical)
 	}
 	if _, err := reconcile.Institution(reconcile.Snapshot{}, uuid.NewString()); err == nil {

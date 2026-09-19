@@ -2,8 +2,10 @@ package trust_test
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -280,7 +282,7 @@ func TestAKeyNeedsEverySignatureAndAnUnusedNonce(t *testing.T) {
 	adminReq := b.signed(t, adminAsKey, status, nil)
 	adminReq.PoPSignature, err = b.admin.Sign(adminPoP)
 	must(t, err)
-	refused("the admin public key as a signing key", adminReq, fsm.CodeConflict)
+	refused("the admin public key as a signing key", adminReq, fsm.CodePreconditionFailed)
 
 	// The same key again is a replay; a new id for the same public key, or the
 	// same id for a new key, is a conflict.
@@ -290,9 +292,9 @@ func TestAKeyNeedsEverySignatureAndAnUnusedNonce(t *testing.T) {
 	}
 	twin := b.registration(t, l, g, v1, nil)
 	twin.Record.KeyID = b.id.String() + ".credential_signing.v7"
-	refused("the same public key under a new id", b.signed(t, twin.Record, v1, nil), fsm.CodeConflict)
+	refused("the same public key under a new id", b.signed(t, twin.Record, v1, nil), fsm.CodePreconditionFailed)
 	impostor := b.registration(t, l, g, b.signingKey(t, signing.PurposeCredentialSigning, 1), nil)
-	refused("a new key under a registered id", impostor, fsm.CodeConflict)
+	refused("a new key under a registered id", impostor, fsm.CodePreconditionFailed)
 	e.agrees(t, l)
 }
 
@@ -359,7 +361,7 @@ func TestActivationRules(t *testing.T) {
 	_, _, err = g.RegisterKey(ctx, b.registration(t, l, g, v3, v1))
 	must(t, err)
 	activate(t, g, v2.KeyID())
-	if err := g.ActivateKey(ctx, trust.KeyDecisionRequest{KeyID: v3.KeyID(), Principal: gov, CommandID: uuid.NewString()}); !fsm.IsCode(err, fsm.CodeConflict) {
+	if err := g.ActivateKey(ctx, trust.KeyDecisionRequest{KeyID: v3.KeyID(), Principal: gov, CommandID: uuid.NewString()}); !fsm.IsCode(err, fsm.CodePreconditionFailed) {
 		t.Fatalf("activating a key that replaces a retired one: %v", err)
 	}
 	must(t, g.RejectKey(ctx, trust.KeyDecisionRequest{KeyID: v3.KeyID(), ReasonCode: "SUPERSEDED_REQUEST", Principal: gov, CommandID: uuid.NewString()}))
@@ -616,7 +618,7 @@ func TestANonceIsIssuedOnce(t *testing.T) {
 	cmd := uuid.NewString()
 	first, _, err := g.IssueKeyNonce(ctx, b.id, cmd)
 	must(t, err)
-	if again, _, err := g.IssueKeyNonce(ctx, b.id, cmd); !fsm.IsCode(err, fsm.CodeConflict) || again != "" {
+	if again, _, err := g.IssueKeyNonce(ctx, b.id, cmd); !fsm.IsCode(err, fsm.CodePreconditionFailed) || again != "" {
 		t.Fatalf("the same command again: %q, %v", again, err)
 	}
 	var issued int
@@ -624,4 +626,309 @@ func TestANonceIsIssuedOnce(t *testing.T) {
 	if issued != 1 || first == "" {
 		t.Fatalf("%d nonces stored for one command", issued)
 	}
+}
+
+// One key, one owner, one purpose: a public key or key id already in the
+// registry — as an admin key or a signing key — is refused wherever it comes
+// back, even from two registrations racing each other.
+func TestKeyMaterialIsUniqueAcrossTheRegistry(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	l, g := e.governance(t)
+	b := activeBank(t, l, g, "First Bank")
+	register := func(keyID string, pub ed25519.PublicKey) error {
+		_, err := g.Register(ctx, trust.RegisterRequest{LegalEntityRef: "LEI-U-" + uuid.NewString()[:8], DisplayName: "Second Bank",
+			Environment: "dev", AdminKeyID: keyID, AdminPublicKey: pub, Principal: gov, CommandID: uuid.NewString()})
+		return err
+	}
+	fresh := newBank(t, uuid.New()).admin
+	if err := register(fresh.KeyID(), b.admin.PublicKey()); !fsm.IsCode(err, fsm.CodePreconditionFailed) {
+		t.Errorf("another institution's admin public key: %v", err)
+	}
+	if err := register(b.admin.KeyID(), fresh.PublicKey()); !fsm.IsCode(err, fsm.CodePreconditionFailed) {
+		t.Errorf("another institution's admin key id: %v", err)
+	}
+	v1 := b.signingKey(t, signing.PurposeCredentialSigning, 1)
+	_, _, err := g.RegisterKey(ctx, b.registration(t, l, g, v1, nil))
+	must(t, err)
+	if err := register(fresh.KeyID(), v1.PublicKey()); !fsm.IsCode(err, fsm.CodePreconditionFailed) {
+		t.Errorf("a signing key's public key as an admin key: %v", err)
+	}
+	if err := register(v1.KeyID(), fresh.PublicKey()); !fsm.IsCode(err, fsm.CodePreconditionFailed) {
+		t.Errorf("a signing key's id as an admin key id: %v", err)
+	}
+	other := activeBank(t, l, g, "Third Bank")
+	clash := other.registration(t, l, g, other.signingKey(t, signing.PurposeStatusSigning, 1), nil)
+	clash.Record.KeyID = b.admin.KeyID()
+	if _, _, err := g.RegisterKey(ctx, other.signed(t, clash.Record, other.signingKey(t, signing.PurposeStatusSigning, 1), nil)); !fsm.IsCode(err, fsm.CodePreconditionFailed) {
+		t.Errorf("a signing key under another institution's admin key id: %v", err)
+	}
+
+	// Two registrations of one admin key, racing: exactly one lands.
+	contested := newBank(t, uuid.New()).admin
+	errs := make(chan error, 4)
+	for range 4 {
+		go func() { errs <- register(contested.KeyID(), contested.PublicKey()) }()
+	}
+	var landed int
+	for range 4 {
+		if err := <-errs; err == nil {
+			landed++
+		} else if !fsm.IsCode(err, fsm.CodePreconditionFailed) {
+			t.Errorf("a losing registration: %v", err)
+		}
+	}
+	if landed != 1 {
+		t.Fatalf("%d registrations of one admin key landed", landed)
+	}
+
+	// The same key id with different public keys: no index holds key ids, so
+	// only checking under the registry head lock keeps them apart. The gap
+	// between check and insert is widened to make the race certain.
+	defer trust.SetAfterKeyMaterialChecked(func() { time.Sleep(100 * time.Millisecond) })()
+	sharedID := "shared-" + uuid.NewString()[:8] + ".institution_admin.v1"
+	for range 4 {
+		go func() { errs <- register(sharedID, newBank(t, uuid.New()).admin.PublicKey()) }()
+	}
+	landed = 0
+	for range 4 {
+		if err := <-errs; err == nil {
+			landed++
+		} else if !fsm.IsCode(err, fsm.CodePreconditionFailed) {
+			t.Errorf("a losing registration: %v", err)
+		}
+	}
+	if landed != 1 {
+		t.Fatalf("%d registrations under one admin key id landed", landed)
+	}
+	e.agrees(t, l)
+}
+
+// A key no one should be able to register — the identity point, under which
+// one forged signature verifies for every message — is refused, although its
+// forged proof of possession would verify.
+func TestAWeakKeyIsRefusedThoughItsForgedProofVerifies(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	l, g := e.governance(t)
+	b := activeBank(t, l, g, "Weak-Key Bank")
+	identity := make([]byte, 32)
+	identity[0] = 1
+	forged := make([]byte, ed25519.SignatureSize)
+	copy(forged, identity)
+
+	req := b.registration(t, l, g, b.signingKey(t, signing.PurposeCredentialSigning, 1), nil)
+	req.Record.PublicKey = base64.RawURLEncoding.EncodeToString(identity)
+	pop, err := req.Record.PoP()
+	must(t, err)
+	if !ed25519.Verify(identity, pop, forged) {
+		t.Fatal("the forged proof does not verify; the premise of this test has changed")
+	}
+	req = b.signed(t, req.Record, b.signingKey(t, signing.PurposeCredentialSigning, 1), nil)
+	req.PoPSignature = forged
+	if _, _, err := g.RegisterKey(ctx, req); !fsm.IsCode(err, fsm.CodePreconditionFailed) {
+		t.Fatalf("an identity-point signing key: %v", err)
+	}
+	_, err = g.Register(ctx, trust.RegisterRequest{LegalEntityRef: "LEI-W-" + uuid.NewString()[:8], DisplayName: "Weak",
+		Environment: "dev", AdminKeyID: "weak.institution_admin.v1", AdminPublicKey: identity, Principal: gov, CommandID: uuid.NewString()})
+	if !fsm.IsCode(err, fsm.CodePreconditionFailed) {
+		t.Fatalf("an identity-point admin key: %v", err)
+	}
+	// The projection refuses a log that holds one, however it got there.
+	entries := e.entries(t, l)
+	body := trust.InstitutionRegisteredBody{InstitutionID: uuid.NewString(), LegalEntityRef: "LEI-X", DisplayName: "X", Environment: "dev",
+		AdminKeyID: "x.institution_admin.v1", AdminPublicKey: base64.RawURLEncoding.EncodeToString(identity), DecidedBy: gov}
+	raw, err := json.Marshal(body)
+	must(t, err)
+	if _, err := trust.Project(append(entries, trust.Entry{RegistryID: l.RegistryID(), LogSeq: int64(len(entries) + 1),
+		Type: trust.EntryInstitutionRegistered, Body: raw})); err == nil || !strings.Contains(err.Error(), "admin key") {
+		t.Fatalf("a log with an identity-point admin key: %v", err)
+	}
+	reused := body
+	reused.InstitutionID, reused.AdminKeyID, reused.AdminPublicKey = uuid.NewString(), "y.institution_admin.v1", base64.RawURLEncoding.EncodeToString(b.admin.PublicKey())
+	raw, err = json.Marshal(reused)
+	must(t, err)
+	if _, err := trust.Project(append(entries, trust.Entry{RegistryID: l.RegistryID(), LogSeq: int64(len(entries) + 1),
+		Type: trust.EntryInstitutionRegistered, Body: raw})); err == nil || !strings.Contains(err.Error(), "reuses the public key") {
+		t.Fatalf("a log reusing an admin key: %v", err)
+	}
+}
+
+// Rejecting an institution rejects the keys it registered while it was being
+// verified: none of them could ever be activated.
+func TestRejectingAnInstitutionRejectsItsPendingKeys(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	l, g := e.governance(t)
+	reg, b := register(t, g, "Rejected Bank")
+	must(t, g.SubmitAdminProof(ctx, trust.AdminProofRequest{InstitutionID: reg.InstitutionID, Nonce: reg.Nonce,
+		Signature: b.prove(t, l.RegistryID(), reg.Nonce), Principal: gov, CommandID: uuid.NewString()}))
+	pending := b.signingKey(t, signing.PurposeCredentialSigning, 1)
+	_, _, err := g.RegisterKey(ctx, b.registration(t, l, g, pending, nil))
+	must(t, err)
+	must(t, g.Reject(ctx, decision(reg.InstitutionID, "DUE_DILIGENCE_FAILED")))
+	if k := e.key(t, l, pending.KeyID()); k.State != signingkey.StateRejected {
+		t.Fatalf("a rejected institution's pending key is %s", k.State)
+	}
+	e.agrees(t, l)
+}
+
+// §26.2: an institution replaces its admin key with the old key's consent —
+// its co-signature — and governance's approval. From activation on, only the
+// new key co-signs for the institution; the key it co-signs with cannot be
+// revoked out from under it.
+func TestAnAdminKeyIsRotatedWithTheOldKeysConsent(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	l, g := e.governance(t)
+	b := activeBank(t, l, g, "Rotating Admin Bank")
+	old := b.admin
+	next := key(t, b.id.String()+".institution_admin.v2", signing.PurposeInstitutionAdmin)
+	must(t, b.agent.Reload([]agent.Key{old, next}))
+
+	refused := func(name string, req trust.KeyRegistrationRequest, reason string) {
+		t.Helper()
+		_, _, err := g.RegisterKey(ctx, req)
+		var fe *fsm.Error
+		if !errors.As(err, &fe) || fe.Reason != reason {
+			t.Errorf("%s: %v, want %s", name, err, reason)
+		}
+	}
+	unnamed := b.registration(t, l, g, next, nil)
+	refused("a new admin key replacing nothing", unnamed, trust.ReasonSuccessionMismatch)
+	rec := b.registration(t, l, g, next, nil).Record
+	rec.PreviousKeyID = old.KeyID()
+	byItself := b.signed(t, rec, next, nil)
+	cosign, err := rec.Cosign(old.KeyID())
+	must(t, err)
+	byItself.AdminSignature, err = next.Sign(cosign)
+	must(t, err)
+	refused("a new admin key co-signing for itself", byItself, trust.ReasonCosignInvalid)
+	withContinuity := b.signed(t, rec, next, nil)
+	cont, err := rec.Continuity()
+	must(t, err)
+	withContinuity.ContinuitySignature, err = old.Sign(cont)
+	must(t, err)
+	refused("an admin key with a continuity signature", withContinuity, trust.ReasonContinuityInvalid)
+
+	_, _, err = g.RegisterKey(ctx, b.signed(t, rec, next, nil))
+	must(t, err)
+	if v := e.institutionRow(t, b.id); v.AdminKeyID != old.KeyID() {
+		t.Fatalf("the admin key changed on registration, before approval: %s", v.AdminKeyID)
+	}
+	activate(t, g, next.KeyID())
+	if v := e.institutionRow(t, b.id); v.AdminKeyID != next.KeyID() || !v.AdminPublicKey.Equal(next.PublicKey()) {
+		t.Fatalf("after activation the institution's admin key is %s", v.AdminKeyID)
+	}
+
+	// The old key no longer co-signs for the institution; the new one does.
+	v1 := b.signingKey(t, signing.PurposeCredentialSigning, 1)
+	stale := b.registration(t, l, g, v1, nil)
+	staleCosign, err := stale.Record.Cosign(old.KeyID())
+	must(t, err)
+	stale.AdminSignature, err = old.Sign(staleCosign)
+	must(t, err)
+	refused("a registration co-signed by the replaced admin key", stale, trust.ReasonCosignInvalid)
+	b.admin = next
+	_, _, err = g.RegisterKey(ctx, b.registration(t, l, g, v1, nil))
+	must(t, err)
+
+	// The current admin key is replaced, never revoked.
+	current := trust.RevocationRecord{RegistryID: l.RegistryID(), InstitutionID: b.id.String(), KeyID: next.KeyID(),
+		RevocationReason: trust.RevocationAdministrative}
+	signed, err := current.Cosign(next.KeyID())
+	must(t, err)
+	err = g.RevokeKey(ctx, trust.KeyRevocationRequest{Record: current, AdminSignature: b.cosign(t, signed), InstitutionID: b.id,
+		Principal: "prin_bank-admin", CommandID: uuid.NewString()})
+	if !fsm.IsCode(err, fsm.CodePreconditionFailed) || !strings.Contains(err.Error(), trust.ReasonKeyIsCurrentAdmin) {
+		t.Fatalf("revoking the current admin key: %v", err)
+	}
+	err = g.DeclareKeyCompromise(ctx, trust.KeyCompromiseRequest{KeyID: next.KeyID(), CompromisedSinceLogSeq: e.key(t, l, next.KeyID()).RegisteredLogSeq,
+		Principal: gov, CommandID: uuid.NewString()})
+	if !strings.Contains(fmt.Sprint(err), trust.ReasonKeyIsCurrentAdmin) {
+		t.Fatalf("declaring the current admin key compromised: %v", err)
+	}
+
+	// A second rotation retires the first rotated-in key, which may then go.
+	third := key(t, b.id.String()+".institution_admin.v3", signing.PurposeInstitutionAdmin)
+	must(t, b.agent.Reload([]agent.Key{old, next, third}))
+	rec3 := b.registration(t, l, g, third, nil).Record
+	rec3.PreviousKeyID = next.KeyID()
+	_, _, err = g.RegisterKey(ctx, b.signed(t, rec3, third, nil))
+	must(t, err)
+	activate(t, g, third.KeyID())
+	if k := e.key(t, l, next.KeyID()); k.State != signingkey.StateRetiring || k.SuccessorKeyID != third.KeyID() {
+		t.Fatalf("the replaced admin key is %s (successor %q)", k.State, k.SuccessorKeyID)
+	}
+	b.admin = third
+	retired := trust.RevocationRecord{RegistryID: l.RegistryID(), InstitutionID: b.id.String(), KeyID: next.KeyID(),
+		RevocationReason: trust.RevocationSuperseded}
+	signed, err = retired.Cosign(third.KeyID())
+	must(t, err)
+	must(t, g.RevokeKey(ctx, trust.KeyRevocationRequest{Record: retired, AdminSignature: b.cosign(t, signed), InstitutionID: b.id,
+		Principal: "prin_bank-admin", CommandID: uuid.NewString()}))
+
+	p := e.agrees(t, l)
+	if got := p.Institutions[b.id]; got.AdminKeyID != third.KeyID() || !got.AdminPublicKey.Equal(third.PublicKey()) {
+		t.Fatalf("the log says the admin key is %s", got.AdminKeyID)
+	}
+}
+
+// §21.4 step 5: a key replacing one that worked, with no continuity signature,
+// is on the emergency path. The registry records that itself, and its
+// activation waits the rotation delay — zero in Phase 1, modelled here.
+func TestTheEmergencyPathIsRecordedAndItsDelayModelled(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	l, g := e.governance(t)
+	b := activeBank(t, l, g, "Emergency Bank")
+	v1 := b.signingKey(t, signing.PurposeCredentialSigning, 1)
+	_, _, err := g.RegisterKey(ctx, b.registration(t, l, g, v1, nil))
+	must(t, err)
+	activate(t, g, v1.KeyID())
+	if e.key(t, l, v1.KeyID()).EmergencyPath {
+		t.Fatal("an institution's first key is on the emergency path")
+	}
+	must(t, g.DeclareKeyCompromise(ctx, trust.KeyCompromiseRequest{KeyID: v1.KeyID(), CompromisedSinceLogSeq: e.key(t, l, v1.KeyID()).RegisteredLogSeq,
+		Principal: gov, CommandID: uuid.NewString()}))
+	v2 := b.signingKey(t, signing.PurposeCredentialSigning, 2)
+	lineage := b.registration(t, l, g, v2, nil).Record
+	lineage.PreviousKeyID = v1.KeyID()
+	_, _, err = g.RegisterKey(ctx, b.signed(t, lineage, v2, nil))
+	must(t, err)
+	if k := e.key(t, l, v2.KeyID()); !k.EmergencyPath || k.PreviousKeyID != v1.KeyID() {
+		t.Fatalf("the replacement of a compromised key: emergency %v, previous %q", k.EmergencyPath, k.PreviousKeyID)
+	}
+
+	defer trust.SetEmergencyRotationDelay(4)()
+	err = g.ActivateKey(ctx, trust.KeyDecisionRequest{KeyID: v2.KeyID(), Principal: gov, CommandID: uuid.NewString()})
+	if !strings.Contains(fmt.Sprint(err), trust.ReasonRotationDelay) {
+		t.Fatalf("activating inside the delay: %v", err)
+	}
+	e.append(t, l, 4)
+	activate(t, g, v2.KeyID())
+
+	// A log that hides the emergency path does not project.
+	entries := e.entries(t, l)
+	forgedOne := false
+	for i, entry := range entries {
+		if entry.Type != trust.EntryKeyRegistered || !strings.Contains(string(entry.Body), v2.KeyID()) {
+			continue
+		}
+		forgedOne = true
+		var body trust.KeyRegisteredBody
+		must(t, json.Unmarshal(entry.Body, &body))
+		body.EmergencyPath = false
+		raw, err := json.Marshal(body)
+		must(t, err)
+		forged := append([]trust.Entry(nil), entries[:i]...)
+		entry.Body = raw
+		if _, err := trust.Project(append(forged, entry)); err == nil || !strings.Contains(err.Error(), "emergency_path") {
+			t.Fatalf("a log hiding the emergency path: %v", err)
+		}
+	}
+	if !forgedOne {
+		t.Fatal("no registration of the replacement key to forge")
+	}
+	e.agrees(t, l)
 }

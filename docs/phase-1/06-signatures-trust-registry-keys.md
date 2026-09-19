@@ -356,6 +356,23 @@ registration log). This detects a rogue registration even though co-signature sh
   Only the key the co-signed record replaces can be retired this way.
 - **Monitoring rule.** Not built yet; batch 6.
 
+**Phase 1B implementation notes (Sprint 1.4 batch 8, correctness pass).**
+
+- **Weak keys are refused.** Every public key that enters the registry is checked: admin keys, key
+  records, root certifications and pinned roots, and again by the projection. Non-canonical encodings
+  and every point of small order are refused. Under the identity point one fixed signature verifies for
+  every message, so such a key would let anyone co-sign for its institution.
+- **One key, one owner, one purpose.** A public key or key id appears once in a registry, whether as an
+  admin key or a signing key. The check runs under the registry head lock.
+- **The emergency path is recorded.** The registry's own finding, not the institution's claim:
+  `emergency_path` on a key that replaces a working key without that key's continuity signature.
+  Activation waits `EmergencyRotationDelay` positions: modelled at zero in Phase 1, set in Phase 2.
+- **Certification renewal.** A platform key may hold several certifications. The registry signs while any
+  one covers the position and has not reached `not_after`.
+- **`registry_ops` rotation.** The gateway's signer, found by purpose, follows the trust agent's current
+  key. After the agent reloads a new key, one append fails and the next is signed with the new key. The
+  new key must be root-certified first (`trustctl root certify`, `registry certify`).
+
 ### 21.5 Resolution Contract
 
 ```go
@@ -416,7 +433,7 @@ credential unverifiable (baseline requirement preserved).
 | Key | Rotation rule |
 |---|---|
 | `status_signing` | Same as credential signing; status lists are re-signed and republished under the new key at the next publication. |
-| `institution_admin` | New admin key co-signed by the old admin key plus governance approval; loss of the admin key uses the governance-only emergency path with delay (Phase 2 enforced). |
+| `institution_admin` | New admin key co-signed by the old admin key plus governance approval; loss of the admin key uses the governance-only emergency path with delay (Phase 2 enforced). *As built (Sprint 1.4 batch 8):* `KEY_REGISTERED` with purpose `institution_admin` and `previous_key_id` naming the current admin key, whose co-signature is the consent (no continuity signature); `KEY_ACTIVATED` by governance switches the institution's admin key in the same unit. The current admin key cannot be revoked; if it is lost or compromised, governance suspends the institution until the Phase 2 emergency path exists. |
 | `registry_ops`, `trust_log`, `presentation_binding` | Root certifies the new key; overlap window; old certification expires by `not_after`. |
 | `trust_root` | Config rollover. `TRUST_ROOT_PUBKEYS` accepts both old and new during transition; the new root cross-certifies. |
 | KEKs and DEKs | See [07 §22](07-encryption.md#22-aes-encryption) (rewrap without re-encrypting data). |

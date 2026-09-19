@@ -109,7 +109,7 @@ func (l *Log) issueNonceIn(ctx context.Context, u *applier.Unit, institutionID u
 	// Only the nonce's hash is stored, so a replayed command cannot be given
 	// its nonce again — and must not be handed a fresh one that was never kept.
 	if res.Replayed {
-		return "", time.Time{}, fsm.Conflict("%s: this command's nonce was already issued, and is returned only once", ReasonNonceNotUsable)
+		return "", time.Time{}, fsm.PreconditionFailed(ReasonNonceNotUsable, "this command's nonce was already issued, and is returned only once")
 	}
 	return nonce, expires, nil
 }

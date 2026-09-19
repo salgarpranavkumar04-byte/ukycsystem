@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -128,7 +129,12 @@ func (c *Client) Signer(ctx context.Context, purpose signing.Purpose) (*Signer, 
 	case 0:
 		return nil, fmt.Errorf("agentclient: the agent holds no %s key", purpose)
 	case 1:
-		return c.signerOf(found[0])
+		s, err := c.signerOf(found[0])
+		if err != nil {
+			return nil, err
+		}
+		s.follow = true
+		return s, nil
 	}
 	return nil, fmt.Errorf("agentclient: the agent holds %d %s keys; name one", len(found), purpose)
 }
@@ -156,11 +162,37 @@ func (c *Client) signerOf(k agent.PublicKey) (*Signer, error) {
 }
 
 // Signer signs through the agent. It implements signing.Signer.
+//
+// A signer found by purpose follows the agent's key of that purpose. When the
+// agent has replaced it — a platform key rotated in its keyring — the agent
+// refuses the old key id, and the signer takes up the new key for the next
+// call. The refused call still fails: what it asked to sign named the old key.
 type Signer struct {
 	c       *Client
-	keyID   string
 	purpose signing.Purpose
-	public  ed25519.PublicKey
+	follow  bool
+
+	mu     sync.RWMutex
+	keyID  string
+	public ed25519.PublicKey
+}
+
+func (s *Signer) current() (string, ed25519.PublicKey) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.keyID, s.public
+}
+
+// refresh takes up the agent's current key of the signer's purpose.
+func (s *Signer) refresh(ctx context.Context) {
+	next, err := s.c.Signer(ctx, s.purpose)
+	if err != nil {
+		return
+	}
+	keyID, public := next.current()
+	s.mu.Lock()
+	s.keyID, s.public = keyID, public
+	s.mu.Unlock()
 }
 
 // Sign implements signing.Signer. The job id is the object's digest, so the
@@ -205,6 +237,9 @@ func (s *Signer) SignFor(ctx context.Context, signed []byte, az agent.Authorizat
 			Code string `json:"code"`
 		}
 		_ = json.Unmarshal(raw, &e)
+		if e.Code == agent.ReasonWrongKey && s.follow {
+			s.refresh(ctx)
+		}
 		return nil, &ErrRefused{Status: res.StatusCode, Code: e.Code}
 	}
 	var out agent.SignResponse
@@ -217,14 +252,15 @@ func (s *Signer) SignFor(ctx context.Context, signed []byte, az agent.Authorizat
 	}
 	// Trust nothing on the wire: the signature must verify under the key the
 	// agent advertised, over exactly the bytes sent.
-	if out.KeyID != s.keyID || !ed25519.Verify(s.public, signed, sig) {
+	keyID, public := s.current()
+	if out.KeyID != keyID || !ed25519.Verify(public, signed, sig) {
 		return nil, errors.New("agentclient: the agent's signature does not verify under its advertised key")
 	}
 	return sig, nil
 }
 
 // KeyID implements signing.Signer.
-func (s *Signer) KeyID() string { return s.keyID }
+func (s *Signer) KeyID() string { id, _ := s.current(); return id }
 
 // Purpose implements signing.Signer.
 func (s *Signer) Purpose() signing.Purpose { return s.purpose }
@@ -233,4 +269,4 @@ func (s *Signer) Purpose() signing.Purpose { return s.purpose }
 func (s *Signer) Algorithm() signing.Algorithm { return signing.Ed25519 }
 
 // PublicKey is the agent's public key for this purpose.
-func (s *Signer) PublicKey() ed25519.PublicKey { return s.public }
+func (s *Signer) PublicKey() ed25519.PublicKey { _, pub := s.current(); return pub }

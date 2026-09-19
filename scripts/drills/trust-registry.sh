@@ -131,8 +131,8 @@ for b in bank-a bank-b; do
   check "$b's credential key is ACTIVE" test "$(key_state "$b.credential_signing.v1" .state)" = ACTIVE
 done
 
-bank() { # bank <name> <port>: flags to reach a bank's agent as itself
-  echo "--agent-url https://127.0.0.1:$2 --agent-name $1 --institution $(inst_id "$1") --admin-key-id $1.institution_admin.v1"
+bank() { # bank <name> <port> [admin key version]: flags to reach a bank's agent as itself
+  echo "--agent-url https://127.0.0.1:$2 --agent-name $1 --institution $(inst_id "$1") --admin-key-id $1.institution_admin.v${3:-1}"
 }
 
 echo "== a planned rotation at bank A (§26.1)"
@@ -150,6 +150,26 @@ UKYC_API_KEY=$(cat "$DIR/keys/bank-a.key") "$T" key revoke --gateway "$GW" $(ban
   --key-id bank-a.credential_signing.v1 --reason SUPERSEDED > /dev/null
 check "bank A revokes its old key on its own co-signature" test "$(key_state bank-a.credential_signing.v1 .revocation_reason)" = SUPERSEDED
 
+echo "== bank A replaces its admin key (§26.2), then suspends itself (§30.1)"
+"$T" agent keygen --name bank-a --path "$DIR/bank-a" --purposes institution_admin,status_signing > /dev/null
+kill -HUP "$(cat "$DIR/bank-a-agent.pid")"; sleep 1
+# shellcheck disable=SC2046
+UKYC_API_KEY=$(cat "$DIR/keys/bank-a.key") "$T" key register --gateway "$GW" $(bank bank-a $A_PORT) \
+  --key-id bank-a.institution_admin.v2 --previous bank-a.institution_admin.v1 > /dev/null
+gov POST /api/v1/admin/trust/keys/bank-a.institution_admin.v2/activate '{"reason_code":"PLANNED_ROTATION"}' > /dev/null
+check "the new admin key is ACTIVE, replacing the first" test "$(key_state bank-a.institution_admin.v2 '.state + " " + .previous_key_id')" = "ACTIVE bank-a.institution_admin.v1"
+# shellcheck disable=SC2046
+check "the replaced admin key no longer co-signs" fails_with 'co-signature does not verify' env UKYC_API_KEY="$(cat "$DIR/keys/bank-a.key")" \
+  "$T" key register --gateway "$GW" $(bank bank-a $A_PORT 1) --key-id bank-a.status_signing.v1
+# shellcheck disable=SC2046
+UKYC_API_KEY=$(cat "$DIR/keys/bank-a.key") "$T" key register --gateway "$GW" $(bank bank-a $A_PORT 2) --key-id bank-a.status_signing.v1 > /dev/null
+check "the new admin key co-signs" test "$(key_state bank-a.status_signing.v1 .state)" = REGISTERED
+# shellcheck disable=SC2046
+check "bank A suspends itself, co-signed in its agent" env UKYC_API_KEY="$(cat "$DIR/keys/bank-a.key")" \
+  "$T" institution suspend --gateway "$GW" $(bank bank-a $A_PORT 2 | sed 's/ --admin-key-id [^ ]*//') --reason SUSPECTED_KEY_MISUSE
+check "... and governance reinstates it" test "$(gov POST "/api/v1/admin/institutions/$(inst_id bank-a)/reinstate" \
+  '{"reason_code":"INVESTIGATION_CLOSED"}' | jq -r .state)" = ACTIVE
+
 echo "== a key compromise at bank B"
 "$T" agent disable-key --name bank-b --purpose credential_signing --version 1 --path "$DIR/bank-b" > /dev/null 2>&1
 "$T" agent keygen --name bank-b --path "$DIR/bank-b" --purposes credential_signing > /dev/null
@@ -165,6 +185,7 @@ UKYC_API_KEY=$(cat "$DIR/keys/bank-b.key") "$T" key register --gateway "$GW" $(b
 gov POST /api/v1/admin/trust/keys/bank-b.credential_signing.v2/activate '{"reason_code":"EMERGENCY_REPLACEMENT"}' > /dev/null
 check "the compromised key is REVOKED from its registration" test "$(key_state bank-b.credential_signing.v1 '.revocation_reason + " " + (.compromised_since_log_seq|tostring)')" = "COMPROMISED $since"
 check "the replacement is ACTIVE, naming its revoked predecessor" test "$(key_state bank-b.credential_signing.v2 '.state + " " + .previous_key_id')" = "ACTIVE bank-b.credential_signing.v1"
+check "... on the emergency path, as the registry itself records" test "$(key_state bank-b.credential_signing.v2 .emergency_path)" = true
 
 echo "== verified and reconciled from outside"
 check "the registry verifies against the pinned root" "$T" registry verify --registry $REGISTRY

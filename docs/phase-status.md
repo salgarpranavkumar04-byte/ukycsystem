@@ -1,8 +1,8 @@
 # uKYC — Project Phase Status
 
 _Last updated: 2026-09-18 — **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** by product-owner acceptance.
-**Phase 1B IN PROGRESS: Sprint 1.4 (P1.6, trust registry and signing agents) complete locally, all seven
-batches; branch not yet pushed**, plan and review in `docs/phase-1/sprint-1.4-plan.md`. Next: push and
+**Phase 1B IN PROGRESS: Sprint 1.4 (P1.6, trust registry and signing agents) complete locally, seven
+batches plus a correctness pass (batch 8); branch not yet pushed**, plan and review in `docs/phase-1/sprint-1.4-plan.md`. Next: push and
 CI, then Sprint 1.5 (P1.7 issuance). Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness
 adapter), ask the product owner for the current liveness engine path._
 
@@ -225,6 +225,13 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
           rotation, compromise, verification, reconciliation and two attacks. 19 checks, all passing.
         - Institution tooling: `trustctl agent prove-admin`, `key register`, `key revoke`.
         - Two defects the drill found are fixed: lineage after a compromise, and the signature order.
+  - [x] Batch 8 (2026-09-19): correctness pass against the design, at the product owner's request.
+        - Fixed: certificate renewal, weak public keys (security), duplicate key material, rejected
+          institutions' pending keys, retryable refusals, the gateway's signer across a `registry_ops`
+          rotation.
+        - Completed: admin key rotation (§26.2), self-suspension (§30.1), the emergency path recorded
+          with its delay modelled, each key's latest-entry hash.
+        - Migration 000020. `verify.sh` green: 597 + 36 tests; drill 25/25; 21 mutations.
 - [ ] Next: push the branch, open the PR, CI green. Then Sprint 1.5 — P1.7 issuance (credentials,
       receipts, status lists), which joins issuance receipts to reconciliation. Before P1.12 (liveness
       adapter), ask the product owner for the liveness engine's current path.

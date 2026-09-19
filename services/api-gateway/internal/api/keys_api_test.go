@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,14 +72,21 @@ func (b *apiBank) newKey(t *testing.T, purpose string, version int) apiKey {
 // key and, on a rotation, the key it replaces.
 func (b *apiBank) registration(t *testing.T, registryID string, k apiKey, purpose string, prev *apiKey) map[string]any {
 	t.Helper()
+	previous := ""
+	if prev != nil {
+		previous = prev.id
+	}
+	return b.registrationOf(t, registryID, k, purpose, previous, prev)
+}
+
+// registrationOf names previous, and has continuity sign when it is not nil.
+func (b *apiBank) registrationOf(t *testing.T, registryID string, k apiKey, purpose, previous string, continuity *apiKey) map[string]any {
+	t.Helper()
 	nonce := b.c.post("/api/v1/trust/registry/nonces", nil).must(t, http.StatusCreated).str("nonce")
 	r := trust.KeyRecord{
 		RegistryID: registryID, InstitutionID: b.id, KeyID: k.id, Purpose: purpose, Alg: "Ed25519",
 		PublicKey: base64.RawURLEncoding.EncodeToString(k.private.Public().(ed25519.PublicKey)), Environment: "dev",
-		ValidUntil: time.Now().Add(90 * 24 * time.Hour).UTC().Format(time.RFC3339), RegistryNonce: nonce,
-	}
-	if prev != nil {
-		r.PreviousKeyID = prev.id
+		ValidUntil: time.Now().Add(90 * 24 * time.Hour).UTC().Format(time.RFC3339), RegistryNonce: nonce, PreviousKeyID: previous,
 	}
 	pop, err := r.PoP()
 	if err != nil {
@@ -97,12 +105,12 @@ func (b *apiBank) registration(t *testing.T, registryID string, k apiKey, purpos
 		"pop_signature":   base64.RawURLEncoding.EncodeToString(ed25519.Sign(k.private, pop)),
 		"admin_signature": base64.RawURLEncoding.EncodeToString(ed25519.Sign(b.admin, cosign)),
 	}
-	if prev != nil {
+	if continuity != nil {
 		cont, err := r.Continuity()
 		if err != nil {
 			t.Fatal(err)
 		}
-		body["continuity_signature"] = base64.RawURLEncoding.EncodeToString(ed25519.Sign(prev.private, cont))
+		body["continuity_signature"] = base64.RawURLEncoding.EncodeToString(ed25519.Sign(continuity.private, cont))
 	}
 	return body
 }
@@ -246,5 +254,57 @@ func TestKeyRoutesRefuseTheWrongCaller(t *testing.T) {
 	w.reviewer.get("/api/v1/trust/keys/"+uuid.NewString()+".status_signing.v1").must(t, http.StatusNotFound)
 	if v := w.reviewer.get("/api/v1/trust/keys/"+k.id).must(t, http.StatusOK); v.str("state") != "REGISTERED" {
 		t.Fatalf("the key after the refusals: %s", v.raw)
+	}
+}
+
+// An institution replaces its admin key over the API — co-signed by the old
+// key, activated by governance — and from then on co-signs with the new one.
+// It can also suspend itself, co-signed, from the position it read in the
+// registry; the same request cannot be replayed once governance reinstates it.
+func TestAnInstitutionRotatesItsAdminKeyAndSuspendsItself(t *testing.T) {
+	w := newWorld(t)
+	governor := client{t, w.srv, w.stack.PlatformKey(t, auth.RoleGovernance)}
+	registry := w.stack.Registry.RegistryID()
+	b := newAPIBank(t, w, governor, "Admin Rotating Bank")
+
+	next := b.newKey(t, "institution_admin", 2)
+	reg := b.c.post("/api/v1/trust/key-registrations", b.registrationOf(t, registry, next, "institution_admin", b.adminID, nil)).
+		must(t, http.StatusCreated)
+	if reg.str("purpose") != "institution_admin" || reg.str("previous_key_id") != b.adminID {
+		t.Fatalf("the admin key registration: %s", reg.raw)
+	}
+	governor.post("/api/v1/admin/trust/keys/"+next.id+"/activate", map[string]any{}).must(t, http.StatusOK)
+	// The old admin key no longer co-signs for the bank.
+	v1 := b.newKey(t, "credential_signing", 1)
+	b.c.post("/api/v1/trust/key-registrations", b.registration(t, registry, v1, "credential_signing", nil)).
+		must(t, http.StatusUnprocessableEntity)
+	b.adminID, b.admin = next.id, next.private
+	b.c.post("/api/v1/trust/key-registrations", b.registration(t, registry, v1, "credential_signing", nil)).must(t, http.StatusCreated)
+
+	_, entries := entriesFromAPI(t, w.onboarding)
+	projected, err := trust.ProjectInstitutions(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := projected[uuid.MustParse(b.id)]; got.AdminKeyID != next.id {
+		t.Fatalf("the log says the admin key is %s", got.AdminKeyID)
+	}
+	rec := trust.SuspensionRecord{RegistryID: registry, InstitutionID: b.id, ReasonCode: "SUSPECTED_KEY_MISUSE",
+		AfterLogSeq: projected[uuid.MustParse(b.id)].LastLogSeq}
+	signed, err := rec.Cosign(b.adminID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]any{"reason_code": rec.ReasonCode, "after_log_seq": rec.AfterLogSeq,
+		"admin_signature": base64.RawURLEncoding.EncodeToString(ed25519.Sign(b.admin, signed))}
+	if res := governor.post("/api/v1/trust/suspensions", body); res.status != http.StatusForbidden {
+		t.Fatalf("the platform suspending as an institution: %d %s", res.status, res.raw)
+	}
+	if res := b.c.post("/api/v1/trust/suspensions", body).must(t, http.StatusOK); res.str("state") != "SUSPENDED" {
+		t.Fatalf("after suspending itself: %s", res.raw)
+	}
+	governor.post("/api/v1/admin/institutions/"+b.id+"/reinstate", map[string]any{"reason_code": "INVESTIGATION_CLOSED"}).must(t, http.StatusOK)
+	if res := b.c.post("/api/v1/trust/suspensions", body); res.status != http.StatusUnprocessableEntity || !strings.Contains(string(res.raw), trust.ReasonStaleRequest) {
+		t.Fatalf("the same request replayed after reinstatement: %d %s", res.status, res.raw)
 	}
 }

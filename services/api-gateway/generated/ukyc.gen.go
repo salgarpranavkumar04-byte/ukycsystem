@@ -468,6 +468,7 @@ func (e KeyRecordEnvironment) Valid() bool {
 // Defines values for KeyRecordPurpose.
 const (
 	CredentialSigning KeyRecordPurpose = "credential_signing"
+	InstitutionAdmin  KeyRecordPurpose = "institution_admin"
 	StatusSigning     KeyRecordPurpose = "status_signing"
 )
 
@@ -475,6 +476,8 @@ const (
 func (e KeyRecordPurpose) Valid() bool {
 	switch e {
 	case CredentialSigning:
+		return true
+	case InstitutionAdmin:
 		return true
 	case StatusSigning:
 		return true
@@ -1238,7 +1241,9 @@ type KeyRecord struct {
 	PreviousKeyId string `json:"previous_key_id"`
 
 	// PublicKey base64url Ed25519 public key
-	PublicKey     string           `json:"public_key"`
+	PublicKey string `json:"public_key"`
+
+	// Purpose institution_admin replaces the current admin key; previous_key_id names it
 	Purpose       KeyRecordPurpose `json:"purpose"`
 	RegistryId    string           `json:"registry_id"`
 	RegistryNonce string           `json:"registry_nonce"`
@@ -1253,7 +1258,7 @@ type KeyRecordAlg string
 // KeyRecordEnvironment defines model for KeyRecord.Environment.
 type KeyRecordEnvironment string
 
-// KeyRecordPurpose defines model for KeyRecord.Purpose.
+// KeyRecordPurpose institution_admin replaces the current admin key; previous_key_id names it
 type KeyRecordPurpose string
 
 // KeyRegistrationRequest defines model for KeyRegistrationRequest.
@@ -1471,16 +1476,30 @@ type ScoreResultDecisionCandidate string
 // ERRORED on contract violation or engine failure.
 type ScoreResultStatus string
 
+// SelfSuspensionRequest Co-signed as the record {registry_id, institution_id, reason_code, after_log_seq}. after_log_seq is the institution's latest registry position when the request was signed; a request naming an older position is refused.
+type SelfSuspensionRequest struct {
+	// AdminSignature base64url co-signature over the suspension record
+	AdminSignature string `json:"admin_signature"`
+	AfterLogSeq    int64  `json:"after_log_seq"`
+	ReasonCode     string `json:"reason_code"`
+}
+
 // SigningKeyView defines model for SigningKeyView.
 type SigningKeyView struct {
-	ActivatedLogSeq        *int64             `json:"activated_log_seq,omitempty"`
-	Alg                    string             `json:"alg"`
-	CompromisedSinceLogSeq *int64             `json:"compromised_since_log_seq,omitempty"`
-	Environment            string             `json:"environment"`
-	InstitutionId          openapi_types.UUID `json:"institution_id"`
-	KeyId                  string             `json:"key_id"`
-	LastLogSeq             int64              `json:"last_log_seq"`
-	PreviousKeyId          *string            `json:"previous_key_id,omitempty"`
+	ActivatedLogSeq        *int64 `json:"activated_log_seq,omitempty"`
+	Alg                    string `json:"alg"`
+	CompromisedSinceLogSeq *int64 `json:"compromised_since_log_seq,omitempty"`
+
+	// EmergencyPath Replaces a key that worked without its continuity signature; the registry's own finding
+	EmergencyPath bool               `json:"emergency_path"`
+	Environment   string             `json:"environment"`
+	InstitutionId openapi_types.UUID `json:"institution_id"`
+	KeyId         string             `json:"key_id"`
+
+	// LastEntryHash base64url hash of the latest registry entry about the key
+	LastEntryHash string  `json:"last_entry_hash"`
+	LastLogSeq    int64   `json:"last_log_seq"`
+	PreviousKeyId *string `json:"previous_key_id,omitempty"`
 
 	// PublicKey base64url
 	PublicKey        string    `json:"public_key"`
@@ -1722,6 +1741,11 @@ type IssueRegistryNonceParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// SuspendOwnInstitutionParams defines parameters for SuspendOwnInstitution.
+type SuspendOwnInstitutionParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
 // CreateVerificationSessionParams defines parameters for CreateVerificationSession.
 type CreateVerificationSessionParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
@@ -1808,6 +1832,9 @@ type RegisterSigningKeyJSONRequestBody = KeyRegistrationRequest
 
 // RevokeSigningKeyJSONRequestBody defines body for RevokeSigningKey for application/json ContentType.
 type RevokeSigningKeyJSONRequestBody = KeyRevocationRequest
+
+// SuspendOwnInstitutionJSONRequestBody defines body for SuspendOwnInstitution for application/json ContentType.
+type SuspendOwnInstitutionJSONRequestBody = SelfSuspensionRequest
 
 // CreateVerificationSessionJSONRequestBody defines body for CreateVerificationSession for application/json ContentType.
 type CreateVerificationSessionJSONRequestBody = CreateVerificationSessionRequest
@@ -1907,6 +1934,9 @@ type ServerInterface interface {
 	// IssueRegistryNonce Issue a single-use registry nonce for a new key's proof of possession (the caller's own institution)
 	// (POST /api/v1/trust/registry/nonces)
 	IssueRegistryNonce(w http.ResponseWriter, r *http.Request, params IssueRegistryNonceParams)
+	// SuspendOwnInstitution The caller's own institution suspends itself, co-signed by its institution_admin key; governance reinstates
+	// (POST /api/v1/trust/suspensions)
+	SuspendOwnInstitution(w http.ResponseWriter, r *http.Request, params SuspendOwnInstitutionParams)
 	// CreateVerificationSession Open an onboarding session (INITIAL, or CDD_REFRESH of an owned block)
 	// (POST /api/v1/verification-sessions)
 	CreateVerificationSession(w http.ResponseWriter, r *http.Request, params CreateVerificationSessionParams)
@@ -3196,6 +3226,51 @@ func (siw *ServerInterfaceWrapper) IssueRegistryNonce(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// SuspendOwnInstitution operation middleware
+func (siw *ServerInterfaceWrapper) SuspendOwnInstitution(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SuspendOwnInstitutionParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SuspendOwnInstitution(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CreateVerificationSession operation middleware
 func (siw *ServerInterfaceWrapper) CreateVerificationSession(w http.ResponseWriter, r *http.Request) {
 
@@ -3726,6 +3801,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/admin/institutions/{institution_id}/revoke", wrapper.RevokeInstitution)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/trust/registry/nonces", wrapper.IssueRegistryNonce)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/trust/key-registrations", wrapper.RegisterSigningKey)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/trust/suspensions", wrapper.SuspendOwnInstitution)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/trust/keys/{key_id}", wrapper.GetSigningKey)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/trust/keys/{key_id}/revoke", wrapper.RevokeSigningKey)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/admin/trust/keys/{key_id}/activate", wrapper.ActivateSigningKey)
@@ -4832,6 +4908,46 @@ func (response IssueRegistryNoncedefaultJSONResponse) VisitIssueRegistryNonceRes
 	return err
 }
 
+type SuspendOwnInstitutionRequestObject struct {
+	Params SuspendOwnInstitutionParams
+	Body   *SuspendOwnInstitutionJSONRequestBody
+}
+
+type SuspendOwnInstitutionResponseObject interface {
+	VisitSuspendOwnInstitutionResponse(w http.ResponseWriter) error
+}
+
+type SuspendOwnInstitution200JSONResponse struct{ InstitutionJSONResponse }
+
+func (response SuspendOwnInstitution200JSONResponse) VisitSuspendOwnInstitutionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuspendOwnInstitutiondefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response SuspendOwnInstitutiondefaultJSONResponse) VisitSuspendOwnInstitutionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateVerificationSessionRequestObject struct {
 	Params CreateVerificationSessionParams
 	Body   *CreateVerificationSessionJSONRequestBody
@@ -5272,6 +5388,9 @@ type StrictServerInterface interface {
 	// IssueRegistryNonce Issue a single-use registry nonce for a new key's proof of possession (the caller's own institution)
 	// (POST /api/v1/trust/registry/nonces)
 	IssueRegistryNonce(ctx context.Context, request IssueRegistryNonceRequestObject) (IssueRegistryNonceResponseObject, error)
+	// SuspendOwnInstitution The caller's own institution suspends itself, co-signed by its institution_admin key; governance reinstates
+	// (POST /api/v1/trust/suspensions)
+	SuspendOwnInstitution(ctx context.Context, request SuspendOwnInstitutionRequestObject) (SuspendOwnInstitutionResponseObject, error)
 	// CreateVerificationSession Open an onboarding session (INITIAL, or CDD_REFRESH of an owned block)
 	// (POST /api/v1/verification-sessions)
 	CreateVerificationSession(ctx context.Context, request CreateVerificationSessionRequestObject) (CreateVerificationSessionResponseObject, error)
@@ -6181,6 +6300,39 @@ func (sh *strictHandler) IssueRegistryNonce(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(IssueRegistryNonceResponseObject); ok {
 		if err := validResponse.VisitIssueRegistryNonceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SuspendOwnInstitution operation middleware
+func (sh *strictHandler) SuspendOwnInstitution(w http.ResponseWriter, r *http.Request, params SuspendOwnInstitutionParams) {
+	var request SuspendOwnInstitutionRequestObject
+
+	request.Params = params
+
+	var body SuspendOwnInstitutionJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SuspendOwnInstitution(ctx, request.(SuspendOwnInstitutionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SuspendOwnInstitution")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SuspendOwnInstitutionResponseObject); ok {
+		if err := validResponse.VisitSuspendOwnInstitutionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

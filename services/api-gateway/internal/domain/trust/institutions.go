@@ -37,13 +37,98 @@ type InstitutionRegisteredBody struct {
 	DecidedBy         string `json:"decided_by"`
 }
 
-// InstitutionStatusChangedBody records a lifecycle transition.
+// InstitutionStatusChangedBody records a lifecycle transition. Governance
+// decides every transition but one: an institution may suspend itself, with its
+// admin key's co-signature over a SuspensionRecord (§30.1, §21.2).
 type InstitutionStatusChangedBody struct {
 	InstitutionID string `json:"institution_id"`
 	From          string `json:"from"`
 	To            string `json:"to"`
 	ReasonCode    string `json:"reason_code"`
 	DecidedBy     string `json:"decided_by"`
+	// Set only when the institution initiated the change.
+	InitiatedBy    string `json:"initiated_by,omitempty"`
+	AfterLogSeq    int64  `json:"after_log_seq,omitempty"`
+	AdminKeyID     string `json:"admin_key_id,omitempty"`
+	AdminSignature string `json:"admin_signature,omitempty"`
+}
+
+// SuspensionRecord is an institution asking to be suspended, co-signed by its
+// admin key. AfterLogSeq is the institution's latest registry position when it
+// signed: the request holds only while nothing about the institution has
+// changed since, so it cannot be replayed after a reinstatement.
+type SuspensionRecord struct {
+	RegistryID    string `json:"registry_id"`
+	InstitutionID string `json:"institution_id"`
+	ReasonCode    string `json:"reason_code"`
+	AfterLogSeq   int64  `json:"after_log_seq"`
+}
+
+// Cosign is the signing object the institution's admin key signs.
+func (r SuspensionRecord) Cosign(adminKeyID string) ([]byte, error) {
+	_, digest, err := canonicalBody(r)
+	if err != nil {
+		return nil, err
+	}
+	return CosignFor(r.RegistryID, r.InstitutionID, adminKeyID, EntryInstitutionStatusChanged, digest)
+}
+
+// ReasonStaleRequest means a co-signed request names a position the
+// institution has moved past.
+const ReasonStaleRequest = "REQUEST_STALE"
+
+// SelfSuspensionRequest is an institution suspending itself.
+type SelfSuspensionRequest struct {
+	Record         SuspensionRecord
+	AdminSignature []byte
+	// InstitutionID is the caller's own institution.
+	InstitutionID uuid.UUID
+	Principal     string
+	CommandID     string
+}
+
+// SuspendSelf suspends the caller's own institution on its admin key's
+// co-signature: a bank that suspects its keys are misused can stop itself at
+// once. Reinstatement stays governance's decision.
+func (g *Governance) SuspendSelf(ctx context.Context, req SelfSuspensionRequest) error {
+	r := req.Record
+	switch {
+	case r.RegistryID != g.log.registryID || r.InstitutionID != req.InstitutionID.String():
+		return fsm.PreconditionFailed(ReasonKeyRecordInvalid, "the request names another registry or institution")
+	case !reasonPattern.MatchString(r.ReasonCode):
+		return fsm.PreconditionFailed(ReasonInvalidReasonCode, "a suspension names its reason code")
+	}
+	v, err := g.load(ctx, req.InstitutionID)
+	if err != nil {
+		return err
+	}
+	signed, err := r.Cosign(v.AdminKeyID)
+	if err != nil {
+		return err
+	}
+	if err := verifyWith(v.AdminKeyID, signing.PurposeInstitutionAdmin, v.AdminPublicKey, signing.CtxInstitutionCosign,
+		signed, req.AdminSignature, ReasonCosignInvalid, "institution_admin co-signature"); err != nil {
+		return err
+	}
+	actor := applier.Actor{Kind: fsm.ActorInstitution, ID: req.Principal}
+	return g.transition(ctx, v, institution.TriggerSuspend, req.Principal, req.CommandID, r.ReasonCode, step{
+		cols:  map[string]any{"suspended_at": applier.Now},
+		actor: &actor,
+		before: func(ctx context.Context, u *applier.Unit) error {
+			cur, _, err := LoadInstitution(ctx, u.Tx(), v.ID)
+			if err != nil {
+				return err
+			}
+			if cur.LastLogSeq != r.AfterLogSeq || cur.AdminKeyID != v.AdminKeyID {
+				return fsm.PreconditionFailed(ReasonStaleRequest, "the institution is at registry position %d, not %d; sign again",
+					cur.LastLogSeq, r.AfterLogSeq)
+			}
+			return nil
+		},
+		annotate: func(b *InstitutionStatusChangedBody) {
+			b.InitiatedBy, b.AfterLogSeq, b.AdminKeyID, b.AdminSignature = InitiatedByInstitution, r.AfterLogSeq, v.AdminKeyID, b64(req.AdminSignature)
+		},
+	})
 }
 
 // InstitutionCapabilityChangedBody records what governance trusts the
@@ -64,6 +149,8 @@ const (
 	ReasonApproved           = "DUE_DILIGENCE_COMPLETE"
 	ReasonInvalidReasonCode  = "REASON_CODE_INVALID"
 	ReasonInvalidEnvironment = "ENVIRONMENT_INVALID"
+	// ReasonInstitutionRejected is why the keys of a rejected institution are.
+	ReasonInstitutionRejected = "INSTITUTION_REJECTED"
 )
 
 var reasonPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,63}$`)
@@ -124,6 +211,8 @@ func (g *Governance) Register(ctx context.Context, req RegisterRequest) (Registr
 		return Registration{}, errors.New("trust: an institution registers with its institution_admin key")
 	case !ValidKeyID(req.AdminKeyID):
 		return Registration{}, fsm.PreconditionFailed(ReasonKeyRecordInvalid, "admin_key_id is not a path-safe key id")
+	case signing.CheckPublicKey(req.AdminPublicKey) != nil:
+		return Registration{}, fsm.PreconditionFailed(ReasonKeyRecordInvalid, "admin_public_key: %v", signing.CheckPublicKey(req.AdminPublicKey))
 	case strings.TrimSpace(req.Principal) == "" || req.CommandID == "":
 		return Registration{}, errors.New("trust: a registration names its governance principal and command")
 	}
@@ -148,14 +237,25 @@ func (g *Governance) Register(ctx context.Context, req RegisterRequest) (Registr
 		if err := u.Lock(ctx); err != nil {
 			return err
 		}
+		// Under the registry head lock, so two registrations cannot both find
+		// the same key free.
+		if err := g.log.lockHead(ctx, u); err != nil {
+			return err
+		}
 		res, err := applier.CreateIn(ctx, u, applier.Creation[institution.State]{
 			Machine: institution.Machine, Table: "institutions", IDColumn: "institution_id",
 			ID: out.InstitutionID, TenantID: out.TenantID, InstitutionID: &out.InstitutionID,
 			Command: applier.Command{Trigger: institution.TriggerRegister, Actor: governance(req.Principal), CommandID: req.CommandID},
 			Insert: func(ctx context.Context, tx pgx.Tx, state institution.State) error {
 				if taken {
-					return fsm.Conflict("%s: legal entity %s is already registered", ReasonLegalEntityTaken, req.LegalEntityRef)
+					return fsm.PreconditionFailed(ReasonLegalEntityTaken, "legal entity %s is already registered", req.LegalEntityRef)
 				}
+				// Checked only for a new registration: a replayed command finds
+				// its own key registered.
+				if err := g.keyMaterialFree(ctx, tx, req.AdminKeyID, req.AdminPublicKey); err != nil {
+					return err
+				}
+				afterKeyMaterialChecked()
 				if _, err := tx.Exec(ctx, `INSERT INTO tenants (tenant_id, kind, status, display_name) VALUES ($1,'INSTITUTION','ACTIVE',$2)`,
 					out.TenantID, req.DisplayName); err != nil {
 					return fmt.Errorf("trust: create tenant: %w", err)
@@ -166,10 +266,14 @@ func (g *Governance) Register(ctx context.Context, req RegisterRequest) (Registr
 					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
 					out.InstitutionID, out.TenantID, req.LegalEntityRef, req.DisplayName, string(state), req.Environment,
 					g.log.registryID, req.AdminKeyID, []byte(req.AdminPublicKey))
-				if isUniqueViolation(err) {
-					return fsm.Conflict("%s: legal entity %s is already registered", ReasonLegalEntityTaken, req.LegalEntityRef)
+				switch constraint := uniqueViolation(err); {
+				case constraint == "":
+					return err
+				case strings.HasPrefix(constraint, "institutions_admin_"):
+					return fsm.PreconditionFailed(ReasonKeyTaken, "key %s, or its public key, is already in the registry", req.AdminKeyID)
+				default:
+					return fsm.PreconditionFailed(ReasonLegalEntityTaken, "legal entity %s is already registered", req.LegalEntityRef)
 				}
-				return err
 			},
 		})
 		if err != nil {
@@ -290,9 +394,10 @@ func (g *Governance) Approve(ctx context.Context, req DecisionRequest) error {
 	})
 }
 
-// Reject refuses a registration.
+// Reject refuses a registration. Keys the institution registered while being
+// verified are rejected with it, in the same unit: none can ever be activated.
 func (g *Governance) Reject(ctx context.Context, req DecisionRequest) error {
-	return g.decide(ctx, req, institution.TriggerReject, step{})
+	return g.closeWithKeys(ctx, req, institution.TriggerReject, nil, ReasonInstitutionRejected)
 }
 
 // Suspend bars an institution from issuing and relying. Its keys are left as
@@ -311,6 +416,14 @@ func (g *Governance) Reinstate(ctx context.Context, req DecisionRequest) error {
 // in the same unit (§30.1): every key it could still sign with is revoked with
 // INSTITUTION_REVOKED, and every key still awaiting approval is rejected.
 func (g *Governance) Revoke(ctx context.Context, req DecisionRequest) error {
+	return g.closeWithKeys(ctx, req, institution.TriggerRevoke,
+		map[string]any{"revoked_at": applier.Now, "can_issue": false, "can_rely": false}, RevocationInstitutionRevoked)
+}
+
+// closeWithKeys moves an institution to a terminal state and every key it
+// still has with it: keys awaiting approval are rejected, and keys that could
+// sign are revoked, all with keyReason.
+func (g *Governance) closeWithKeys(ctx context.Context, req DecisionRequest, t fsm.Trigger, cols map[string]any, keyReason string) error {
 	if !reasonPattern.MatchString(req.ReasonCode) {
 		return fsm.PreconditionFailed(ReasonInvalidReasonCode, "a decision names its reason code")
 	}
@@ -319,7 +432,7 @@ func (g *Governance) Revoke(ctx context.Context, req DecisionRequest) error {
 		return err
 	}
 	// The keys are locked with the institution, so they are read first. A key
-	// registered in between is caught inside the unit, and the whole revocation
+	// registered in between is caught inside the unit, and the whole decision
 	// runs again with it included.
 	for attempt := 1; ; attempt++ {
 		open, err := openKeys(ctx, g.log.db, g.log.registryID, v.ID)
@@ -327,11 +440,11 @@ func (g *Governance) Revoke(ctx context.Context, req DecisionRequest) error {
 			return err
 		}
 		afterKeysRead()
-		err = g.transition(ctx, v, institution.TriggerRevoke, req.Principal, req.CommandID, req.ReasonCode, step{
-			cols:  map[string]any{"revoked_at": applier.Now, "can_issue": false, "can_rely": false},
+		err = g.transition(ctx, v, t, req.Principal, req.CommandID, req.ReasonCode, step{
+			cols:  cols,
 			locks: keyLocks(open),
 			after: func(ctx context.Context, u *applier.Unit) ([]pendingEntry, error) {
-				return g.cascadeKeys(ctx, u, v, open, req.Principal, req.CommandID)
+				return g.cascadeKeys(ctx, u, v, open, keyReason, req.Principal, req.CommandID)
 			},
 		})
 		if errors.Is(err, errKeysChanged) && attempt < 3 {
@@ -344,6 +457,10 @@ func (g *Governance) Revoke(ctx context.Context, req DecisionRequest) error {
 // afterKeysRead lets a test register a key between a revocation reading the
 // institution's keys and locking them.
 var afterKeysRead = func() {}
+
+// afterKeyMaterialChecked lets a test widen the gap between a registration
+// finding its key free and inserting it.
+var afterKeyMaterialChecked = func() {}
 
 func (g *Governance) decide(ctx context.Context, req DecisionRequest, t fsm.Trigger, s step) error {
 	if !reasonPattern.MatchString(req.ReasonCode) {
@@ -394,6 +511,10 @@ type step struct {
 	// after runs once the institution has moved; its entries — about other
 	// aggregates — are appended last.
 	after func(context.Context, *applier.Unit) ([]pendingEntry, error)
+	// actor is who moves the institution; governance unless set.
+	actor *applier.Actor
+	// annotate completes the status entry, for a change the institution made.
+	annotate func(*InstitutionStatusChangedBody)
 }
 
 // transition applies one institution transition and appends its entries, last,
@@ -415,10 +536,14 @@ func (g *Governance) transition(ctx context.Context, v InstitutionRow, t fsm.Tri
 				return err
 			}
 		}
+		actor := governance(principal)
+		if s.actor != nil {
+			actor = *s.actor
+		}
 		res, err := applier.ApplyIn(ctx, u, applier.Change[institution.State]{
 			Machine: institution.Machine, Table: "institutions", IDColumn: "institution_id",
 			ID: v.ID, TenantID: v.TenantID, InstitutionID: &v.ID, Columns: s.cols,
-			Command: applier.Command{Trigger: t, Actor: governance(principal), CommandID: commandID, ReasonCodes: []string{reason}},
+			Command: applier.Command{Trigger: t, Actor: actor, CommandID: commandID, ReasonCodes: []string{reason}},
 		})
 		if err != nil || res.Replayed {
 			return err
@@ -429,9 +554,13 @@ func (g *Governance) transition(ctx context.Context, v InstitutionRow, t fsm.Tri
 				return err
 			}
 		}
-		own, err := g.log.appendAll(ctx, u, append([]pendingEntry{{t: EntryInstitutionStatusChanged, body: InstitutionStatusChangedBody{
+		status := InstitutionStatusChangedBody{
 			InstitutionID: v.ID.String(), From: string(v.State), To: string(tr.To), ReasonCode: reason, DecidedBy: principal,
-		}}}, s.extra...))
+		}
+		if s.annotate != nil {
+			s.annotate(&status)
+		}
+		own, err := g.log.appendAll(ctx, u, append([]pendingEntry{{t: EntryInstitutionStatusChanged, body: status}}, s.extra...))
 		if err != nil {
 			return err
 		}

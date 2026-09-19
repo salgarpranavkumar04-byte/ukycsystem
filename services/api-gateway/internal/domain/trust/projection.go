@@ -37,14 +37,16 @@ type Projection struct {
 // just unapproved: the log that contains it does not project.
 func Project(entries []Entry) (Projection, error) {
 	p := Projection{Institutions: map[uuid.UUID]InstitutionRow{}, Keys: map[string]KeyRow{}}
-	publicKeys := map[string]string{} // base64url public key → key id, admin keys included
+	// Every key the registry holds, admin keys included, by public key and by
+	// key id: one key, one owner, one purpose.
+	held := keyMaterial{publicKeys: map[string]string{}, keyIDs: map[string]bool{}}
 	for _, e := range entries {
 		var err error
 		switch e.Type {
 		case EntryInstitutionRegistered, EntryInstitutionStatusChanged, EntryInstitutionCapabilityChanged:
-			err = p.institutionEntry(e, publicKeys)
+			err = p.institutionEntry(e, held)
 		case EntryKeyRegistered:
-			err = p.keyRegistered(e, publicKeys)
+			err = p.keyRegistered(e, held)
 		case EntryKeyActivated, EntryKeyRejected, EntryKeyRetiring, EntryKeyRetired, EntryKeyRevoked:
 			err = p.keyTransition(e)
 		}
@@ -68,7 +70,24 @@ func ProjectKeys(entries []Entry) (map[string]KeyRow, error) {
 	return p.Keys, err
 }
 
-func (p *Projection) institutionEntry(e Entry, publicKeys map[string]string) error {
+// keyMaterial is every key id and public key a log has registered so far.
+type keyMaterial struct {
+	publicKeys map[string]string // base64url public key → key id
+	keyIDs     map[string]bool
+}
+
+func (m keyMaterial) claim(seq int64, keyID, public string) error {
+	if m.keyIDs[keyID] {
+		return fmt.Errorf("entry %d: key id %s is already registered", seq, keyID)
+	}
+	if other, dup := m.publicKeys[public]; dup {
+		return fmt.Errorf("entry %d: key %s reuses the public key of %s", seq, keyID, other)
+	}
+	m.keyIDs[keyID], m.publicKeys[public] = true, keyID
+	return nil
+}
+
+func (p *Projection) institutionEntry(e Entry, held keyMaterial) error {
 	switch e.Type {
 	case EntryInstitutionRegistered:
 		var b InstitutionRegisteredBody
@@ -82,11 +101,16 @@ func (p *Projection) institutionEntry(e Entry, publicKeys map[string]string) err
 		if _, dup := p.Institutions[id]; dup {
 			return fmt.Errorf("entry %d: institution %s registered twice", e.LogSeq, id)
 		}
+		if err := held.claim(e.LogSeq, b.AdminKeyID, b.AdminPublicKey); err != nil {
+			return err
+		}
 		pub, _ := base64.RawURLEncoding.DecodeString(b.AdminPublicKey)
+		if err := signing.CheckPublicKey(pub); err != nil {
+			return fmt.Errorf("entry %d: institution %s's admin key: %w", e.LogSeq, id, err)
+		}
 		p.Institutions[id] = InstitutionRow{ID: id, State: institution.StateRegistered, Environment: b.Environment,
 			LegalEntityRef: b.LegalEntityRef, DisplayName: b.DisplayName, AdminKeyID: b.AdminKeyID, AdminPublicKey: pub,
 			RegisteredLogSeq: e.LogSeq, LastLogSeq: e.LogSeq}
-		publicKeys[b.AdminPublicKey] = b.AdminKeyID
 	case EntryInstitutionStatusChanged:
 		var b InstitutionStatusChangedBody
 		if err := strictBody(e, &b); err != nil {
@@ -99,6 +123,9 @@ func (p *Projection) institutionEntry(e Entry, publicKeys map[string]string) err
 		}
 		if string(v.State) != b.From {
 			return fmt.Errorf("entry %d: institution %s moves from %s, but the log has it %s", e.LogSeq, id, b.From, v.State)
+		}
+		if err := selfSuspensionAllowed(e, b, v); err != nil {
+			return fmt.Errorf("entry %d: institution %s: %w", e.LogSeq, id, err)
 		}
 		v.State, v.LastLogSeq = institution.State(b.To), e.LogSeq
 		if v.State == institution.StateRevoked {
@@ -132,7 +159,7 @@ func (p *Projection) active(institutionID uuid.UUID, purpose signing.Purpose) *K
 	return nil
 }
 
-func (p *Projection) keyRegistered(e Entry, publicKeys map[string]string) error {
+func (p *Projection) keyRegistered(e Entry, held keyMaterial) error {
 	var b KeyRegisteredBody
 	if err := strictBody(e, &b); err != nil {
 		return err
@@ -152,29 +179,50 @@ func (p *Projection) keyRegistered(e Entry, publicKeys map[string]string) error 
 	case r.Environment != v.Environment:
 		return fmt.Errorf("entry %d: a %s key for a %s institution", e.LogSeq, r.Environment, v.Environment)
 	}
-	if _, dup := p.Keys[r.KeyID]; dup {
-		return fmt.Errorf("entry %d: key %s registered twice", e.LogSeq, r.KeyID)
+	if err := held.claim(e.LogSeq, r.KeyID, r.PublicKey); err != nil {
+		return err
 	}
-	if other, dup := publicKeys[r.PublicKey]; dup {
-		return fmt.Errorf("entry %d: key %s reuses the public key of %s", e.LogSeq, r.KeyID, other)
+	purpose := signing.Purpose(r.Purpose)
+	// An admin key is vouched for by the current admin key's co-signature,
+	// which verifyRegistration checks; other purposes by their ACTIVE key.
+	var predecessor *KeyRow
+	if purpose != signing.PurposeInstitutionAdmin {
+		predecessor = p.active(instID, purpose)
 	}
-	if err := verifyRegistration(b, v.AdminKeyID, v.AdminPublicKey, p.active(instID, signing.Purpose(r.Purpose)), true); err != nil {
+	if err := verifyRegistration(b, v.AdminKeyID, v.AdminPublicKey, predecessor, true); err != nil {
 		return fmt.Errorf("entry %d: key %s: %w", e.LogSeq, r.KeyID, err)
 	}
-	if r.PreviousKeyID != "" {
-		prev, ok := p.Keys[r.PreviousKeyID]
-		if !ok || prev.InstitutionID != instID || string(prev.Purpose) != r.Purpose {
-			return fmt.Errorf("entry %d: key %s replaces %s, which is not its institution's %s key", e.LogSeq, r.KeyID, r.PreviousKeyID, r.Purpose)
+	emergency := false
+	if purpose != signing.PurposeInstitutionAdmin {
+		if r.PreviousKeyID != "" {
+			prev, ok := p.Keys[r.PreviousKeyID]
+			if !ok || prev.InstitutionID != instID || string(prev.Purpose) != r.Purpose {
+				return fmt.Errorf("entry %d: key %s replaces %s, which is not its institution's %s key", e.LogSeq, r.KeyID, r.PreviousKeyID, r.Purpose)
+			}
 		}
+		emergency = predecessor == nil && p.hadWorkingKey(instID, purpose)
+	}
+	if b.EmergencyPath != emergency {
+		return fmt.Errorf("entry %d: key %s records emergency_path %v, but the log says %v", e.LogSeq, r.KeyID, b.EmergencyPath, emergency)
 	}
 	validUntil, _ := time.Parse(time.RFC3339, r.ValidUntil)
 	p.Keys[r.KeyID] = KeyRow{
-		ID: keyRowID(e.RegistryID, r.KeyID), InstitutionID: instID, KeyID: r.KeyID, Purpose: signing.Purpose(r.Purpose),
+		ID: keyRowID(e.RegistryID, r.KeyID), InstitutionID: instID, KeyID: r.KeyID, Purpose: purpose,
 		PublicKey: pub, Environment: r.Environment, State: signingkey.StateRegistered, PreviousKeyID: r.PreviousKeyID,
-		ValidUntil: validUntil, RegisteredLogSeq: e.LogSeq, LastLogSeq: e.LogSeq,
+		ValidUntil: validUntil, RegisteredLogSeq: e.LogSeq, LastLogSeq: e.LogSeq, EmergencyPath: emergency, LastEntryHash: e.EntryHash,
 	}
-	publicKeys[r.PublicKey] = r.KeyID
 	return nil
+}
+
+// hadWorkingKey reports whether an institution has had an activated key of a
+// purpose at this point in the log.
+func (p *Projection) hadWorkingKey(institutionID uuid.UUID, purpose signing.Purpose) bool {
+	for _, k := range p.Keys {
+		if k.InstitutionID == institutionID && k.Purpose == purpose && k.ActivatedLogSeq != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // keyTransition applies one lifecycle entry to a key, through the §30.2
@@ -200,6 +248,18 @@ func (p *Projection) keyTransition(e Entry) error {
 				}
 				if a := p.active(k.InstitutionID, k.Purpose); a != nil {
 					return fmt.Errorf("activated while %s is still ACTIVE", a.KeyID)
+				}
+				if k.EmergencyPath && e.LogSeq < k.RegisteredLogSeq+EmergencyRotationDelay {
+					return fmt.Errorf("activated at %d, on the emergency path, before position %d", e.LogSeq, k.RegisteredLogSeq+EmergencyRotationDelay)
+				}
+				if k.Purpose == signing.PurposeInstitutionAdmin {
+					// The institution's co-signatures are this key's from here.
+					v := p.Institutions[k.InstitutionID]
+					if k.PreviousKeyID != v.AdminKeyID {
+						return fmt.Errorf("activated as admin key replacing %s, but the institution's admin key is %s", k.PreviousKeyID, v.AdminKeyID)
+					}
+					v.AdminKeyID, v.AdminPublicKey = k.KeyID, k.PublicKey
+					p.Institutions[k.InstitutionID] = v
 				}
 				k.ActivatedLogSeq = e.LogSeq
 				return nil
@@ -261,7 +321,7 @@ func (p *Projection) keyTransition(e Entry) error {
 	if err := apply(&k); err != nil {
 		return fmt.Errorf("entry %d: key %s %w", e.LogSeq, keyID, err)
 	}
-	k.State, k.LastLogSeq = tr.To, e.LogSeq
+	k.State, k.LastLogSeq, k.LastEntryHash = tr.To, e.LogSeq, e.EntryHash
 	p.Keys[keyID] = k
 	return nil
 }
@@ -280,6 +340,9 @@ func (p *Projection) revocationAllowed(e Entry, b KeyRevokedBody, k KeyRow) erro
 		return fmt.Errorf("compromised from %d, outside its registration (%d) and revocation (%d)", r.CompromisedSinceLogSeq, k.RegisteredLogSeq, e.LogSeq)
 	}
 	v := p.Institutions[k.InstitutionID]
+	if k.Purpose == signing.PurposeInstitutionAdmin && k.KeyID == v.AdminKeyID && r.RevocationReason != RevocationInstitutionRevoked {
+		return fmt.Errorf("revoked while it is the institution's admin key")
+	}
 	switch b.InitiatedBy {
 	case InitiatedByInstitution:
 		switch r.RevocationReason {
@@ -310,4 +373,35 @@ func (p *Projection) revocationAllowed(e Entry, b KeyRevokedBody, k KeyRow) erro
 		return nil
 	}
 	return fmt.Errorf("revoked by %q", b.InitiatedBy)
+}
+
+// selfSuspensionAllowed checks a status change the institution made itself: a
+// suspension only, from the position it names, co-signed by its admin key.
+func selfSuspensionAllowed(e Entry, b InstitutionStatusChangedBody, v InstitutionRow) error {
+	switch b.InitiatedBy {
+	case "":
+		if b.AdminSignature != "" || b.AdminKeyID != "" || b.AfterLogSeq != 0 {
+			return fmt.Errorf("a governance decision carries an institution's co-signature")
+		}
+		return nil
+	case InitiatedByInstitution:
+	default:
+		return fmt.Errorf("status changed by %q", b.InitiatedBy)
+	}
+	switch {
+	case b.From != string(institution.StateActive) || b.To != string(institution.StateSuspended):
+		return fmt.Errorf("an institution may only suspend itself, not move %s to %s", b.From, b.To)
+	case b.AfterLogSeq != v.LastLogSeq:
+		return fmt.Errorf("its suspension request names position %d, but its latest is %d", b.AfterLogSeq, v.LastLogSeq)
+	case b.AdminKeyID != v.AdminKeyID:
+		return fmt.Errorf("its suspension is co-signed by %q, not its admin key", b.AdminKeyID)
+	}
+	signed, err := SuspensionRecord{RegistryID: e.RegistryID, InstitutionID: b.InstitutionID, ReasonCode: b.ReasonCode,
+		AfterLogSeq: b.AfterLogSeq}.Cosign(v.AdminKeyID)
+	if err != nil {
+		return err
+	}
+	sig, _ := base64.RawURLEncoding.DecodeString(b.AdminSignature)
+	return verifyWith(v.AdminKeyID, signing.PurposeInstitutionAdmin, v.AdminPublicKey, signing.CtxInstitutionCosign,
+		signed, sig, ReasonCosignInvalid, "suspension co-signature")
 }

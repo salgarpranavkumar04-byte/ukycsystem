@@ -38,6 +38,9 @@ func ParseRoots(s string) ([]Root, error) {
 		if err != nil || len(key) != ed25519.PublicKeySize {
 			return nil, fmt.Errorf("trust: root %s: not a base64url Ed25519 public key", id)
 		}
+		if err := signing.CheckPublicKey(key); err != nil {
+			return nil, fmt.Errorf("trust: root %s: %w", id, err)
+		}
 		roots = append(roots, Root{KeyID: strings.TrimSpace(id), Public: key})
 	}
 	if len(roots) == 0 {
@@ -98,6 +101,8 @@ func (c Certification) Validate() error {
 		return fmt.Errorf("trust: algorithm %q is not allowed", c.Alg)
 	case err != nil || len(key) != ed25519.PublicKeySize:
 		return errors.New("trust: the certified public key is not base64url Ed25519")
+	case signing.CheckPublicKey(key) != nil:
+		return fmt.Errorf("trust: the certified public key: %w", signing.CheckPublicKey(key))
 	case c.NotBeforeSeq < 1:
 		return errors.New("trust: not_before_seq starts at 1")
 	case c.RevokedFromSeq != 0 && c.RevokedFromSeq < c.NotBeforeSeq:
@@ -260,8 +265,11 @@ func (k *RootedKeys) Key(keyID string, purpose signing.Purpose, atSeq int64) (ed
 }
 
 // SigningAllowed reports whether a key may make a new signature now at a log
-// position: certified there, and within its certification's not_after.
+// position: certified there, and within its certification's not_after. A key
+// can hold several certifications — a renewal before the first ends — and any
+// one that covers the position and has not ended is enough.
 func (k *RootedKeys) SigningAllowed(keyID string, public ed25519.PublicKey, purpose signing.Purpose, atSeq int64, now time.Time) error {
+	refusal := fmt.Errorf("%w: %s at entry %d", ErrUncertified, keyID, atSeq)
 	for _, w := range k.windows[keyID] {
 		if w.purpose != purpose || atSeq < w.from || (w.until != 0 && atSeq >= w.until) {
 			continue
@@ -270,11 +278,12 @@ func (k *RootedKeys) SigningAllowed(keyID string, public ed25519.PublicKey, purp
 			return fmt.Errorf("%w: %s is certified for a different public key", ErrUncertified, keyID)
 		}
 		if now.After(w.notAfter) {
-			return fmt.Errorf("%w: %s's certification ended at %s", ErrUncertified, keyID, w.notAfter.Format(time.RFC3339))
+			refusal = fmt.Errorf("%w: %s's certification ended at %s", ErrUncertified, keyID, w.notAfter.Format(time.RFC3339))
+			continue
 		}
 		return nil
 	}
-	return fmt.Errorf("%w: %s at entry %d", ErrUncertified, keyID, atSeq)
+	return refusal
 }
 
 // RegistryOpsKey implements RegistryKeys.

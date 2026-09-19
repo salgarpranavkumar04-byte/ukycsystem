@@ -128,6 +128,32 @@ func TestAnExpiredCertificationStopsNewSignatures(t *testing.T) {
 	}
 }
 
+// A platform key's certification lasts at most 90 days, and is renewed by a
+// fresh certification of the same key before it ends. The registry keeps
+// signing on the renewal after the first one has ended; the ended one must not
+// shadow it.
+func TestARenewedCertificationKeepsTheRegistrySigning(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	l, err := trust.NewLog(e.app, e.pool, e.signer, e.roots, newRegistryID(), e.platform, "svc_trust")
+	must(t, err)
+	shortLived := e.certify(t, l.RegistryID(), e.signer, func(c *trust.Certification) {
+		c.NotAfter = time.Now().Add(2 * time.Second).UTC().Format(time.RFC3339)
+	})
+	_, err = l.Append(ctx, trust.EntryRootCertification, shortLived)
+	must(t, err)
+	_, err = l.Append(ctx, trust.EntryRootCertification, e.certify(t, l.RegistryID(), e.signer))
+	must(t, err)
+	time.Sleep(2500 * time.Millisecond)
+	if _, err := l.Append(ctx, trust.EntryKeyRetired, testBody{Note: "after the first certification ended"}); err != nil {
+		t.Fatalf("the renewed key no longer appends: %v", err)
+	}
+	if _, did, err := l.IssueCheckpoint(ctx); err != nil || !did {
+		t.Fatalf("the renewed key no longer checkpoints: %v", err)
+	}
+	must(t, e.verify(t, l, e.entries(t, l)))
+}
+
 // A certification speaks for one trust domain.
 func TestACertificationIsBoundToItsRegistry(t *testing.T) {
 	ctx := context.Background()

@@ -124,7 +124,8 @@ go run ./cmd/trustctl registry certify --registry <id> --in cert.json    # signe
 # an institution: keys in its own agent, every signature made there
 go run ./cmd/trustctl agent keygen --name bank-a --path <bank agent keyring>
 go run ./cmd/trustctl agent prove-admin ...                              # the admin key's proof, for governance
-UKYC_API_KEY=... go run ./cmd/trustctl key register ...                  # proof, co-signature, continuity
+UKYC_API_KEY=... go run ./cmd/trustctl key register ...                  # proof, co-signature, continuity; also a new admin key
+UKYC_API_KEY=... go run ./cmd/trustctl institution suspend ...           # the institution suspends itself, co-signed
 go run ./cmd/trustctl registry verify --registry <id>                    # against the pinned root
 go run ./cmd/trustctl registry reconcile --registry <id> ...             # an agent's log against the registry
 ```

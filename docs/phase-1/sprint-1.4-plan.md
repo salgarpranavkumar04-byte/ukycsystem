@@ -360,6 +360,66 @@ Each batch names the Gate 1B item or test it serves.
     and by the gateway's job;
   - a rewritten entry failed verification.
 
+**Practical note on Batch 8 (correctness pass, 2026-09-19).**
+
+The product owner asked for the sprint to be made correct before it was pushed. Every part was reviewed again
+against the design (06 §20–§21, §26; 10 §30.1–§30.3; 12 §34). The pass found defects in code already committed,
+and design items the sprint had skipped without good reason.
+
+- **Defects fixed.**
+  - **Certificate renewal.** A platform key's certification lasts at most 90 days. Once the first
+    one ended, a renewal could not keep the registry signing: `SigningAllowed` stopped at the first window
+    covering the position. It now accepts any window that has not ended.
+  - **Weak public keys** (a security defect). Under the identity point, one fixed signature verifies for
+    every message. The registry accepted such a key as an institution's admin key, or as a signing key,
+    and the forged proof of possession would verify. `signing.CheckPublicKey` now refuses non-canonical
+    encodings and every point of small order, using the standard library only.
+    - It applies to admin keys, key records, root certifications, pinned roots and the projection.
+    - A test fixture had registered an all-zero admin key, which is how this came to light.
+  - **Duplicate key material.** An admin key's public key or id could be reused by another institution,
+    or as a signing key.
+    - Both are now checked under the registry head lock, so racing registrations cannot both pass.
+    - A per-registry unique index backs admin public keys.
+    - The projection refuses a log that reuses one.
+  - **Rejected institutions.** Rejecting an institution left its pending keys REGISTERED forever. They are
+    now rejected in the same unit, like a revocation's cascade.
+  - **Retryable refusals.** "Key already registered", "legal entity taken" and a succession mismatch were
+    answered as retryable version conflicts. They are now `PRECONDITION_FAILED` with their reason; only
+    genuine races stay retryable.
+  - **`registry_ops` rotation.** After the trust agent reloaded a new key, the gateway kept naming the old
+    one until it restarted. A signer found by purpose now follows the agent's key. One append fails; the
+    next uses the new key.
+- **Design items completed.**
+  - **Admin key rotation (§26.2).** A new `institution_admin` key is registered naming the current one,
+    co-signed by it (its consent), and activated by governance; the institution's admin key switches in the
+    same unit.
+    - A rotated-in admin key that is replaced goes RETIRING, like any key.
+    - The current admin key cannot be revoked. If it is lost or compromised, governance suspends the
+      institution; replacing it without its consent is the emergency path, which Phase 2 adds with its
+      delay.
+  - **Self-suspension (§30.1, §21.2, §21.6).** An institution suspends itself on its admin key's
+    co-signature. The request names its latest registry position, so it cannot be replayed after a
+    reinstatement. Only governance reinstates. Reconciliation reports a self-suspension its agent never
+    co-signed.
+  - **The emergency path is recorded and its delay modelled (§21.4 step 5).** The registry itself records
+    `emergency_path` on a key that replaces a working one without that key's continuity signature, and the
+    projection checks it. Activation waits `EmergencyRotationDelay` positions: zero in Phase 1, set in
+    Phase 2.
+  - **Latest-entry hash on every key (§21.2).**
+- **Surface.**
+  - Migration 000020.
+  - `POST /api/v1/trust/suspensions`, and `institution_admin` as a key-registration purpose.
+  - `trustctl institution suspend`.
+  - The drill adds admin rotation, self-suspension and the emergency path: 25 checks.
+- **Tests and mutation checks.**
+  - Nine new tests, including a key-id race widened by a test hook, and the identity-key forgery that
+    explains why weak keys matter.
+  - 21 mutations. The first run left two survivors.
+    - One exposed a race test that the unique index answered instead of the lock; it now races key ids,
+      which no index holds.
+    - The other is the projection's admin-succession check. It is fully covered by the "one ACTIVE key"
+      rule, and is recorded as a second layer.
+
 ## Decisions and Deviations Recorded Up Front
 
 | Topic | Decision |
@@ -378,7 +438,11 @@ Each batch names the Gate 1B item or test it serves.
 | Multiple keys per purpose (batch 5) | Batch 3's "one key per purpose" now holds for trust agents only. An institution agent holds every usable version and signs with the one a request names |
 | Reconciliation scope (batch 6) | A trust agent's log is checked against every registry signature, not only its current keys'. A registry has one trust signer, and a key-scoped check could be emptied by truncating the log |
 | Reconciliation findings (batch 6) | Reported once per gateway process: logged, and audited as `SIGNING_LOG_MISMATCH`. A restarted gateway reports open findings again. There is no findings table; that is Phase 2 observability |
-| `institution_admin` rotation (§26.2) | Not in Sprint 1.4. It needs the governance-only emergency path that §21.4 defers to Phase 2. Backlog |
+| `institution_admin` rotation (§26.2) | Built in batch 8 through the key lifecycle: registered naming the current admin key and co-signed by it, then activated by governance. Replacing an admin key without its consent (loss or compromise) is the emergency path, and comes with its enforced delay in Phase 2. Until then governance suspends the institution |
+| Duplicate registrations (batch 8) | Answered `422 PRECONDITION_FAILED` with the reason (`LEGAL_ENTITY_ALREADY_REGISTERED`, `KEY_ALREADY_REGISTERED`), not 409 as §30.1's table says. §34.5's 409 codes are a retryable version conflict and `ALREADY_CONSUMED`, and a duplicate is neither |
+| Self-suspension freshness (batch 8) | The co-signed request names the institution's latest registry position rather than a nonce: no extra round trip, and it goes stale the moment anything about the institution changes |
+| Emergency-path delay (batch 8) | Modelled as `EmergencyRotationDelay` registry positions, zero in Phase 1. The check runs; Phase 2 sets the value |
+| Weak public keys (batch 8) | Refused wherever a key enters the registry. Mixed-order keys pass: with cofactorless verification they do not allow a universal forgery |
 
 ## Definition of Done (Sprint 1.4)
 
@@ -392,8 +456,9 @@ Each batch names the Gate 1B item or test it serves.
 
 ## Sprint Review
 
-**Delivered (2026-09-18):** all seven batches. Commits `ae7d651` (plan), `6c697a3`, `4ec1bcc`, `20fdbc8`,
-`e8db8dc`, `05badaf`, `9d3c188`, `bf9b606`, `e766e16`, and the batch 7 commit.
+**Delivered (2026-09-18; correctness pass 2026-09-19):** all seven batches, then batch 8. Commits `ae7d651`
+(plan), `6c697a3`, `4ec1bcc`, `20fdbc8`, `e8db8dc`, `05badaf`, `9d3c188`, `bf9b606`, `e766e16`, `2f4ad03`, and
+the batch 8 commit.
 
 - **The sprint goal is met.**
   - An offline root certifies the online key.
@@ -401,15 +466,17 @@ Each batch names the Gate 1B item or test it serves.
   - Every institution key is held by the institution's own agent process.
   - A rewritten registry is detected by verification. A registry signature made outside the agent is
     detected by reconciliation.
-- **What an institution can do now.** Be registered, prove its admin key, and register, rotate and revoke
-  its keys: all through its own agent, over the API, with `trustctl`. It can also check, from its agent's
-  log, that nothing was done in its name without it.
+- **What an institution can do now.**
+  - Be registered and prove its admin key.
+  - Register, rotate and revoke its keys, including the admin key, and suspend itself.
+  - All of it through its own agent, over the API, with `trustctl`.
+  - Check from its agent's log that nothing was done in its name without it.
 - **Scale.**
-  - 19 migrations; 35 API routes.
+  - 20 migrations; 36 API routes.
   - 13 state machines in the conformance suite.
-  - 41 packages in the standard run (585 tests) and 36 tests under the dev tag.
-  - A 19-check process drill.
-- **Mutation checks this sprint.** 84 across the batches. The survivors were each either a
+  - 41 packages in the standard run (597 tests) and 36 tests under the dev tag.
+  - A 25-check process drill.
+- **Mutation checks this sprint.** 105 across the batches. The survivors were each either a
   missing test, now written, or a second layer of the same control, recorded.
 - **Defects found in code already committed.**
   - `registry certify` signed outside the trust agent (batch 6).
@@ -418,9 +485,12 @@ Each batch names the Gate 1B item or test it serves.
   - The institution key-id format could not appear in a URL (batch 5a).
   - Batch 4b first drafted its routes against the wrong prefix, and the forbidden-endpoint lint refused
     them.
+  - Found by the correctness pass (batch 8): certificate renewal, weak public keys, duplicate key material,
+    rejected institutions' pending keys, retryable refusals, and the gateway's signer across a
+    `registry_ops` rotation.
 - **Carried forward, recorded rather than hidden.**
-  - `institution_admin` rotation (§26.2).
-  - The emergency path's rotation delay (Phase 2).
+  - Replacing a lost or compromised admin key (the emergency path), and the rotation delay's value
+    (Phase 2).
   - Reconciliation findings are held per process, not in a table (Phase 2 observability).
   - Issuance receipts join reconciliation in P1.7.
   - `trustctl` has no unit tests of its own; the drill covers its wiring.
@@ -437,6 +507,10 @@ Each batch names the Gate 1B item or test it serves.
     time was to go back to the design, not to weaken the lint.
   - Mutations whose first form did not compile were rewritten until they did, not counted as caught.
 - **What went badly.**
+  - I declared the sprint done before reviewing it against the design. The product owner's "make it
+    correct" pass then found six defects in committed code, one of them a security defect (weak keys),
+    and four design items I had deferred or skipped without good reason. The tests were thorough about
+    what I had built and silent about what I had not.
   - During the manual drill I printed a throwaway governance API key to the session transcript. My
     pattern for capturing it (`uk_…`) did not match the real format (`ukyc_dev_…`), so neither the
     capture nor the redaction worked. The key was valid only for the drill's own database. I revoked it at
@@ -448,6 +522,9 @@ Each batch names the Gate 1B item or test it serves.
   - The branch has still not been pushed. The Sprint 1.3 retrospective asked for CI once mid-sprint, and
     it has not happened.
 - **Change for the next sprint.**
+  - Before calling a sprint done, review it against the design, section by section: every row of each
+    state table and every field of each record, built or explicitly deferred with a reason.
+  - Where keys enter the system, test with hostile keys, not only generated ones.
   - Push and run CI before Sprint 1.5 starts.
   - Treat a secret's printed form as unknown until tested: a capture pattern gets a test on a real value
     first.

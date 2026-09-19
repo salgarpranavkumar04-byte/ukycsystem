@@ -110,6 +110,16 @@ stateDiagram-v2
 - **Scope.** Governance acts only on institutions its registry recorded.
 - **Nothing waits.** Registry actions arrive with their signatures and are appended in one unit, or refused:
   there is no persisted `PROPOSED` state (§30.3).
+- **Self-suspension** (batch 8). `ACTIVE → SUSPENDED` by the institution itself.
+  - Its `INSTITUTION_STATUS_CHANGED` carries `initiated_by: INSTITUTION`, the admin key's co-signature over
+    `{registry_id, institution_id, reason_code, after_log_seq}`, and that position.
+  - A request naming a position the institution has moved past is refused (`REQUEST_STALE`), so it
+    cannot be replayed after a reinstatement.
+  - Only governance reinstates.
+- **Rejection cascades** (batch 8). Keys registered while the institution was being verified are rejected
+  with it (`INSTITUTION_REJECTED`).
+- **Duplicates** (batch 8). A duplicate legal entity or key is `422 PRECONDITION_FAILED` with its reason,
+  not 409: §34.5's 409 codes are a retryable version conflict and `ALREADY_CONSUMED`.
 
 ### 30.2 Signing Key
 
@@ -159,6 +169,10 @@ stateDiagram-v2
   and the registry head.
 - **Not yet enforced.** The in-flight issuance guard on `retire` and the "issuance jobs → FAILED" effect
   of `revoke` wait for P1.7.
+- **Admin keys** (batch 8). An `institution_admin` key goes through the same machine to replace the
+  current admin key (§26.2). The current admin key cannot be revoked (`KEY_IS_CURRENT_ADMIN`).
+- **The emergency path** (batch 8) is recorded on the key at registration (`emergency_path`). `activate`
+  waits `EmergencyRotationDelay` positions: zero in Phase 1, set in Phase 2.
 
 ### 30.3 Trust Registry Entry
 

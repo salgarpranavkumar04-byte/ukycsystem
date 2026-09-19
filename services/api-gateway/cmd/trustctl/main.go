@@ -63,6 +63,8 @@ func run(args []string) error {
 		return keyRegister(ctx, args[2:])
 	case "key revoke":
 		return keyRevoke(ctx, args[2:])
+	case "institution suspend":
+		return institutionSuspend(ctx, args[2:])
 	case "root init":
 		return rootInit(args[2:])
 	case "root certify":
@@ -122,12 +124,18 @@ func usage() {
         Register one of the institution's keys: a registry nonce, then the
         proof of possession, the admin co-signature and — with --previous, a
         rotation — the continuity signature, all made in the institution's
-        agent. The API key is read from UKYC_API_KEY (issuer_admin).
+        agent. A new institution_admin key names the current one as --previous;
+        its co-signature is the consent. The API key is read from UKYC_API_KEY.
 
   trustctl key revoke --gateway <url> --agent-url <url> --agent-name <n> --institution <id>
                       --admin-key-id <id> --key-id <id> --reason <r> [--compromised-since <seq>]
         Revoke one of the institution's keys, co-signed by its admin key in
         the agent. The API key is read from UKYC_API_KEY.
+
+  trustctl institution suspend --gateway <url> --agent-url <url> --agent-name <n> --institution <id> --reason <code>
+        Suspend the institution itself: the request names its latest registry
+        position and is co-signed by its admin key in the agent. Governance
+        reinstates. The API key is read from UKYC_API_KEY.
 
   trustctl root init [--path <offline root dir>]
         Create an offline trust_root key (default $HOME/.ukyc/root, never under

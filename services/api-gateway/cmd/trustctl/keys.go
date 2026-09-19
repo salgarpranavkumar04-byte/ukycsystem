@@ -86,6 +86,17 @@ func publicKeyOf(ctx context.Context, c *agentclient.Client, keyID string) (ed25
 
 // gatewayCall makes one API call as the institution's principal.
 func gatewayCall(ctx context.Context, base, method, path string, body any) (map[string]any, error) {
+	raw, err := gatewayDo(ctx, base, method, path, body)
+	var out map[string]any
+	_ = json.Unmarshal(raw, &out)
+	if err != nil {
+		return out, fmt.Errorf("%w: %v: %v", err, out["code"], out["message"])
+	}
+	return out, nil
+}
+
+// gatewayDo makes one API call and returns the raw response body.
+func gatewayDo(ctx context.Context, base, method, path string, body any) ([]byte, error) {
 	apiKey := os.Getenv("UKYC_API_KEY")
 	if apiKey == "" {
 		return nil, errors.New("set UKYC_API_KEY to the institution's issuer_admin API key")
@@ -114,13 +125,89 @@ func gatewayCall(ctx context.Context, base, method, path string, body any) (map[
 		return nil, fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	defer func() { _ = res.Body.Close() }()
-	raw, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	var out map[string]any
-	_ = json.Unmarshal(raw, &out)
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 16<<20))
 	if res.StatusCode/100 != 2 {
-		return out, fmt.Errorf("%s %s: %d %v: %v", method, path, res.StatusCode, out["code"], out["message"])
+		return raw, fmt.Errorf("%s %s: %d", method, path, res.StatusCode)
 	}
-	return out, nil
+	return raw, nil
+}
+
+// registryFromAPI reads the registry's entries as a participant does, and
+// projects them: what the log says about every institution and key.
+func registryFromAPI(ctx context.Context, base string) (trust.Projection, error) {
+	var entries []trust.Entry
+	for after := int64(0); ; {
+		raw, err := gatewayDo(ctx, base, http.MethodGet, fmt.Sprintf("/api/v1/trust/registry/entries?after_seq=%d&limit=100", after), nil)
+		if err != nil {
+			return trust.Projection{}, err
+		}
+		var page struct {
+			RegistryID string `json:"registry_id"`
+			Entries    []struct {
+				LogSeq    int64           `json:"log_seq"`
+				EntryType string          `json:"entry_type"`
+				Body      json.RawMessage `json:"body"`
+			} `json:"entries"`
+		}
+		if err := json.Unmarshal(raw, &page); err != nil {
+			return trust.Projection{}, fmt.Errorf("read registry entries: %w", err)
+		}
+		for _, e := range page.Entries {
+			entries = append(entries, trust.Entry{RegistryID: page.RegistryID, LogSeq: e.LogSeq, Type: trust.EntryType(e.EntryType), Body: e.Body})
+		}
+		if len(page.Entries) < 100 {
+			break
+		}
+		after = page.Entries[len(page.Entries)-1].LogSeq
+	}
+	return trust.Project(entries)
+}
+
+// institutionSuspend suspends the institution itself (§30.1): the request
+// names the institution's latest registry position, read from the registry,
+// and is co-signed by its admin key in the agent. Governance reinstates.
+func institutionSuspend(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("institution suspend", flag.ContinueOnError)
+	af := addAgentFlags(fs)
+	gateway := fs.String("gateway", "", "the gateway's base URL")
+	registry := fs.String("registry", os.Getenv("TRUST_REGISTRY_ID"), "registry id; defaults to TRUST_REGISTRY_ID")
+	institution := fs.String("institution", "", "the institution id the registry assigned")
+	reason := fs.String("reason", "", "reason code, e.g. SUSPECTED_KEY_MISUSE")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	inst, err := uuid.Parse(*institution)
+	if err != nil || *gateway == "" || *reason == "" {
+		return errors.New("--gateway, --institution and --reason are required")
+	}
+	c, err := af.client()
+	if err != nil {
+		return err
+	}
+	p, err := registryFromAPI(ctx, *gateway)
+	if err != nil {
+		return err
+	}
+	v, ok := p.Institutions[inst]
+	if !ok {
+		return fmt.Errorf("institution %s is not in the registry", inst)
+	}
+	rec := trust.SuspensionRecord{RegistryID: *registry, InstitutionID: inst.String(), ReasonCode: *reason, AfterLogSeq: v.LastLogSeq}
+	signed, err := rec.Cosign(v.AdminKeyID)
+	if err != nil {
+		return err
+	}
+	sig, err := signWith(ctx, c, v.AdminKeyID, signed)
+	if err != nil {
+		return err
+	}
+	out, err := gatewayCall(ctx, *gateway, http.MethodPost, "/api/v1/trust/suspensions",
+		map[string]any{"reason_code": *reason, "after_log_seq": rec.AfterLogSeq, "admin_signature": sig})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("institution %s: %v; governance reinstates it\n", inst, out["state"])
+	return nil
 }
 
 // agentProveAdmin has the institution's agent sign its admin key's proof of
@@ -218,7 +305,9 @@ func keyRegister(ctx context.Context, args []string) error {
 	// The continuity signature first: it is the one the agent may refuse (a
 	// disabled predecessor), and a refusal then leaves no other signature made
 	// for nothing in the agent's log.
-	if *previous != "" {
+	// An admin key names the current admin key as its predecessor; that key's
+	// co-signature is its consent, and there is no continuity signature.
+	if *previous != "" && purpose != signing.PurposeInstitutionAdmin {
 		// The key being replaced vouches for its successor only while it is
 		// ACTIVE. A replacement after a compromise names its predecessor for
 		// the lineage, and has no continuity signature to give: that key is

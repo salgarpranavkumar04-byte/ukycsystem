@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -293,5 +294,54 @@ func TestTheSigningLogIsExportedAndVerified(t *testing.T) {
 	must(t, os.WriteFile(logPath, []byte(altered), 0o600))
 	if _, err := c.SigningLog(ctx); err == nil || !strings.Contains(err.Error(), "does not verify") {
 		t.Fatalf("an altered log: %v", err)
+	}
+}
+
+// A platform key rotated in the trust agent's keyring: the agent reloads it
+// and refuses the old key id. The core's signer, found by purpose, fails that
+// one call and signs the next with the new key — the registry keeps running
+// without a gateway restart.
+func TestASignerFollowsTheAgentsRotatedKey(t *testing.T) {
+	ctx := context.Background()
+	pki := t.TempDir()
+	must(t, agent.DevPKI(pki, []string{"trust"}, time.Hour))
+	v1 := opsKey(t)
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	v2, err := signing.NewLocalSigner("platform/registry_ops/v2", signing.PurposeRegistryOps, priv)
+	must(t, err)
+	signLog, err := agent.OpenSigningLog(filepath.Join(t.TempDir(), "signing-log.jsonl"))
+	must(t, err)
+	a, err := agent.New(agent.Config{Mode: agent.ModeTrust, RegistryID: "test-follow", PerMinute: 1000, PerDay: 10000}, []agent.Key{v1}, signLog)
+	must(t, err)
+	tlsConfig, err := agent.ServerTLS(filepath.Join(pki, "agent-trust.pem"), filepath.Join(pki, "agent-trust.key"), filepath.Join(pki, "ca.pem"))
+	must(t, err)
+	srv := httptest.NewUnstartedServer(a.Handler())
+	srv.TLS = tlsConfig
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	signer, err := client(t, pki, srv.URL).Signer(ctx, signing.PurposeRegistryOps)
+	must(t, err)
+
+	zero := base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	entry := func(seq int) map[string]any {
+		return map[string]any{"registry_id": "test-follow", "log_seq": seq, "prev_entry_hash": zero, "entry_type": "KEY_RETIRED", "body_digest": zero}
+	}
+	if _, err := signing.Sign(signer, signing.CtxRegistryEntry, signing.Header{Typ: "RegistryEntry"}, entry(1)); err != nil {
+		t.Fatal(err)
+	}
+	must(t, a.Reload([]agent.Key{v2}))
+	_, err = signing.Sign(signer, signing.CtxRegistryEntry, signing.Header{Typ: "RegistryEntry"}, entry(2))
+	var refused *agentclient.ErrRefused
+	if !errors.As(err, &refused) || refused.Code != agent.ReasonWrongKey {
+		t.Fatalf("signing with the replaced key: %v", err)
+	}
+	if signer.KeyID() != v2.KeyID() || !signer.PublicKey().Equal(v2.PublicKey()) {
+		t.Fatalf("the signer still names %s", signer.KeyID())
+	}
+	sig, err := signing.Sign(signer, signing.CtxRegistryEntry, signing.Header{Typ: "RegistryEntry"}, entry(2))
+	must(t, err)
+	if sig.KeyID != v2.KeyID() || !ed25519.Verify(v2.PublicKey(), sig.SignedBytes, sig.Bytes) {
+		t.Fatalf("the next signature is not v2's: %s", sig.KeyID)
 	}
 }

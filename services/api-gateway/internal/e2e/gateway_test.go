@@ -568,9 +568,14 @@ func TestARegistryRequiresTheTrustAgent(t *testing.T) {
 }
 
 func registration() map[string]any {
+	// A real key: the registry refuses a weak one, such as all zeros.
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		panic(err)
+	}
 	return map[string]any{
 		"legal_entity_ref": "LEI-GW-" + uuid.NewString()[:8], "display_name": "Gateway Registered Bank", "environment": "dev",
-		"admin_key_id": "gw-bank.institution_admin.v1", "admin_public_key": base64.RawURLEncoding.EncodeToString(make([]byte, 32)),
+		"admin_key_id": "gw-bank-" + uuid.NewString()[:8] + ".institution_admin.v1", "admin_public_key": base64.RawURLEncoding.EncodeToString(pub),
 	}
 }
 

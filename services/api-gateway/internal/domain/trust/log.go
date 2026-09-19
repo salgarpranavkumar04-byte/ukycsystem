@@ -116,8 +116,8 @@ func (l *Log) AppendIn(ctx context.Context, u *applier.Unit, t EntryType, body a
 		return Entry{}, err
 	}
 	tx := u.Tx()
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "ukyc.registry:"+l.registryID); err != nil {
-		return Entry{}, fmt.Errorf("trust: lock the registry head: %w", err)
+	if err := l.lockHead(ctx, u); err != nil {
+		return Entry{}, err
 	}
 
 	e := Entry{RegistryID: l.registryID, Type: t, Body: raw, BodyDigest: digest, PrevHash: Genesis()}
@@ -159,6 +159,21 @@ func (l *Log) AppendIn(ctx context.Context, u *applier.Unit, t EntryType, body a
 		return Entry{}, err
 	}
 	return e, nil
+}
+
+// lockHead takes the registry's head lock for the rest of the unit. A unit
+// takes it after its row locks and before its audit chain heads; taking it
+// again later in the unit is harmless, as the lock is re-entrant. A unit that
+// must check the registry's contents before appending — that a key is not
+// already registered — takes it first, so no concurrent unit can change them.
+func (l *Log) lockHead(ctx context.Context, u *applier.Unit) error {
+	if !u.Locked() {
+		return errors.New("trust: take the unit's row locks before the registry head")
+	}
+	if _, err := u.Tx().Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "ukyc.registry:"+l.registryID); err != nil {
+		return fmt.Errorf("trust: lock the registry head: %w", err)
+	}
+	return nil
 }
 
 // requireCertified refuses to sign at a log position unless the log's key is
@@ -269,7 +284,16 @@ func scanEntries(rows pgx.Rows) ([]Entry, error) {
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
-func isUniqueViolation(err error) bool {
+func isUniqueViolation(err error) bool { return uniqueViolation(err) != "" }
+
+// uniqueViolation names the unique constraint an error violated, or "".
+func uniqueViolation(err error) string {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		if pgErr.ConstraintName == "" {
+			return "unknown"
+		}
+		return pgErr.ConstraintName
+	}
+	return ""
 }

@@ -26,12 +26,20 @@ import (
 // Bank A's keys, and that a rotated key vouched for its successor.
 
 // registrablePurposes are the keys an institution registers through
-// KEY_REGISTERED. Its institution_admin key arrives with the institution
-// itself; hpke_encryption is reserved for Phase 2.
+// KEY_REGISTERED. Its first institution_admin key arrives with the institution
+// itself; each later one replaces the current one through the same lifecycle,
+// co-signed by it (§26.2). hpke_encryption is reserved for Phase 2.
 var registrablePurposes = map[signing.Purpose]bool{
 	signing.PurposeCredentialSigning: true,
 	signing.PurposeStatusSigning:     true,
+	signing.PurposeInstitutionAdmin:  true,
 }
+
+// EmergencyRotationDelay is how many registry positions a key registered on
+// the emergency path — replacing a key that worked, without that key's
+// continuity signature — must wait before activation (§21.4 step 5). Phase 1
+// models the delay at zero; Phase 2 sets it.
+var EmergencyRotationDelay int64
 
 var keyIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
@@ -72,6 +80,8 @@ const (
 	ReasonInstitutionNotActive = "INSTITUTION_NOT_ACTIVE"
 	ReasonRevocationInvalid    = "REVOCATION_REASON_INVALID"
 	ReasonCompromisePosition   = "COMPROMISE_POSITION_INVALID"
+	ReasonKeyIsCurrentAdmin    = "KEY_IS_CURRENT_ADMIN"
+	ReasonRotationDelay        = "ROTATION_DELAY_NOT_ELAPSED"
 	// ReasonKeyApproved is an activation's default reason.
 	ReasonKeyApproved = "KEY_APPROVED"
 )
@@ -118,6 +128,8 @@ func (r KeyRecord) check(registryID string) (ed25519.PublicKey, error) {
 		return nil, fsm.PreconditionFailed(ReasonKeyRecordInvalid, "alg is Ed25519")
 	case err != nil || len(pub) != ed25519.PublicKeySize:
 		return nil, fsm.PreconditionFailed(ReasonKeyRecordInvalid, "public_key is not a base64url Ed25519 public key")
+	case signing.CheckPublicKey(pub) != nil:
+		return nil, fsm.PreconditionFailed(ReasonKeyRecordInvalid, "public_key: %v", signing.CheckPublicKey(pub))
 	case strings.TrimSpace(r.RegistryNonce) == "":
 		return nil, fsm.PreconditionFailed(ReasonKeyRecordInvalid, "a record names its registry nonce")
 	}
@@ -193,6 +205,10 @@ type KeyRegisteredBody struct {
 	// that key was the institution's ACTIVE key of the purpose.
 	ContinuitySignature string `json:"continuity_signature"`
 	SubmittedBy         string `json:"submitted_by"`
+	// EmergencyPath is the registry's own finding, not the institution's
+	// claim: the key replaces one that worked, without its continuity
+	// signature. Its activation waits EmergencyRotationDelay positions.
+	EmergencyPath bool `json:"emergency_path,omitempty"`
 }
 
 // KeyDecisionBody records governance activating or rejecting a key.
@@ -263,6 +279,9 @@ type KeyRow struct {
 	RejectedLogSeq         int64
 	RevokedLogSeq          int64
 	LastLogSeq             int64
+	EmergencyPath          bool
+	// LastEntryHash is the hash of the latest entry about the key (§21.2).
+	LastEntryHash []byte
 }
 
 // keyRowID derives a key's row id from its registry and key id, so a retried
@@ -275,7 +294,7 @@ const keyColumns = `signing_key_id, tenant_id, institution_id, key_id, purpose, 
 	coalesce(previous_key_id, ''), coalesce(successor_key_id, ''), valid_until, coalesce(revocation_reason, ''),
 	coalesce(compromised_since_log_seq, 0), coalesce(registered_log_seq, 0), coalesce(activated_log_seq, 0),
 	coalesce(retiring_log_seq, 0), coalesce(retired_log_seq, 0), coalesce(rejected_log_seq, 0),
-	coalesce(revoked_log_seq, 0), coalesce(last_log_seq, 0)`
+	coalesce(revoked_log_seq, 0), coalesce(last_log_seq, 0), emergency_path, coalesce(last_entry_hash, ''::bytea)`
 
 func scanKey(row pgx.Row) (KeyRow, error) {
 	var (
@@ -286,7 +305,7 @@ func scanKey(row pgx.Row) (KeyRow, error) {
 	err := row.Scan(&k.ID, &k.TenantID, &k.InstitutionID, &k.KeyID, &purpose, &pub, &k.Environment, &state,
 		&k.PreviousKeyID, &k.SuccessorKeyID, &k.ValidUntil, &k.RevocationReason, &k.CompromisedSinceLogSeq,
 		&k.RegisteredLogSeq, &k.ActivatedLogSeq, &k.RetiringLogSeq, &k.RetiredLogSeq, &k.RejectedLogSeq,
-		&k.RevokedLogSeq, &k.LastLogSeq)
+		&k.RevokedLogSeq, &k.LastLogSeq, &k.EmergencyPath, &k.LastEntryHash)
 	k.Purpose, k.State, k.PublicKey = signing.Purpose(purpose), signingkey.State(state), pub
 	return k, err
 }
@@ -353,12 +372,26 @@ func keyLocks(keys []KeyRow) []applier.LockRef {
 }
 
 // recordKeyPosition stores an entry's position in one of a key's log_seq
-// columns, and as its latest.
+// columns, and as its latest, with that entry's hash.
 func recordKeyPosition(id uuid.UUID, column string) func(context.Context, pgx.Tx, Entry) error {
 	return func(ctx context.Context, tx pgx.Tx, e Entry) error {
-		_, err := tx.Exec(ctx, fmt.Sprintf(`UPDATE signing_keys SET %s = $2, last_log_seq = $2 WHERE signing_key_id = $1`, column), id, e.LogSeq)
+		_, err := tx.Exec(ctx, fmt.Sprintf(`UPDATE signing_keys SET %s = $2, last_log_seq = $2, last_entry_hash = $3 WHERE signing_key_id = $1`,
+			column), id, e.LogSeq, e.EntryHash)
 		return err
 	}
+}
+
+// hadWorkingKey reports whether an institution has ever had an activated key
+// of a purpose: whether a key replacing it without a continuity signature is
+// on the emergency path.
+func hadWorkingKey(ctx context.Context, db DB, institutionID uuid.UUID, purpose string) (bool, error) {
+	var had bool
+	err := db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM signing_keys
+		WHERE institution_id = $1 AND purpose = $2 AND activated_log_seq IS NOT NULL)`, institutionID, purpose).Scan(&had)
+	if err != nil {
+		return false, fmt.Errorf("trust: read the institution's keys: %w", err)
+	}
+	return had, nil
 }
 
 // head is the registry's latest position.
@@ -438,7 +471,7 @@ func (g *Governance) RegisterKey(ctx context.Context, req KeyRegistrationRequest
 		if existing.InstitutionID == req.InstitutionID && string(existing.Purpose) == r.Purpose && existing.PublicKey.Equal(pub) {
 			return existing, true, nil
 		}
-		return KeyRow{}, false, fsm.Conflict("%s: key %s is already registered", ReasonKeyTaken, r.KeyID)
+		return KeyRow{}, false, fsm.PreconditionFailed(ReasonKeyTaken, "key %s is already registered", r.KeyID)
 	} else if !fsm.IsCode(err, fsm.CodeNotFound) {
 		return KeyRow{}, false, err
 	}
@@ -467,9 +500,17 @@ func (g *Governance) RegisterKey(ctx context.Context, req KeyRegistrationRequest
 	if err != nil {
 		return KeyRow{}, false, err
 	}
-	pred, hasPred, err := activeKey(ctx, g.log.db, v.ID, r.Purpose)
-	if err != nil {
-		return KeyRow{}, false, err
+	// An admin key's predecessor is the institution's current admin key, which
+	// co-signs; other purposes are vouched for by their ACTIVE key.
+	admin := signing.Purpose(r.Purpose) == signing.PurposeInstitutionAdmin
+	var (
+		pred    KeyRow
+		hasPred bool
+	)
+	if !admin {
+		if pred, hasPred, err = activeKey(ctx, g.log.db, v.ID, r.Purpose); err != nil {
+			return KeyRow{}, false, err
+		}
 	}
 
 	id := keyRowID(g.log.registryID, r.KeyID)
@@ -491,30 +532,46 @@ func (g *Governance) RegisterKey(ctx context.Context, req KeyRegistrationRequest
 		if !registrableInstitution(cur.State) {
 			return fsm.PreconditionFailed(ReasonInstitutionNotActive, "institution %s is %s", v.ID, cur.State)
 		}
-		nowPred, nowHas, err := activeKey(ctx, u.Tx(), v.ID, r.Purpose)
-		if err != nil {
-			return err
-		}
-		if nowHas != hasPred || nowPred.ID != pred.ID {
-			return fsm.Conflict("%s: the institution's active %s key changed; resubmit", ReasonSuccessionMismatch, r.Purpose)
+		if cur.AdminKeyID != v.AdminKeyID {
+			return fsm.Conflict("%s: the institution's admin key changed; sign again", ReasonSuccessionMismatch)
 		}
 		var predecessor *KeyRow
-		if hasPred {
-			predecessor = &pred
+		if !admin {
+			nowPred, nowHas, err := activeKey(ctx, u.Tx(), v.ID, r.Purpose)
+			if err != nil {
+				return err
+			}
+			if nowHas != hasPred || nowPred.ID != pred.ID {
+				return fsm.Conflict("%s: the institution's active %s key changed; resubmit", ReasonSuccessionMismatch, r.Purpose)
+			}
+			if hasPred {
+				predecessor = &pred
+			}
 		}
 		if err := verifyRegistration(body, v.AdminKeyID, v.AdminPublicKey, predecessor, true); err != nil {
 			return err
 		}
-		if err := g.previousIsLineage(ctx, u.Tx(), r); err != nil {
+		if !admin {
+			if err := g.previousIsLineage(ctx, u.Tx(), r); err != nil {
+				return err
+			}
+			// The emergency path: a working key is gone, and nothing vouches
+			// for its replacement but the admin key.
+			if !hasPred {
+				had, err := hadWorkingKey(ctx, u.Tx(), v.ID, r.Purpose)
+				if err != nil {
+					return err
+				}
+				body.EmergencyPath = had
+			}
+		}
+		// Under the registry head lock, so two registrations cannot both find
+		// the same key free.
+		if err := g.log.lockHead(ctx, u); err != nil {
 			return err
 		}
-		var adminKeyTaken bool
-		if err := u.Tx().QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM institutions WHERE admin_public_key = $1)`, []byte(pub)).
-			Scan(&adminKeyTaken); err != nil {
+		if err := g.keyMaterialFree(ctx, u.Tx(), r.KeyID, pub); err != nil {
 			return err
-		}
-		if adminKeyTaken {
-			return fsm.Conflict("%s: that public key is an institution_admin key", ReasonKeyTaken)
 		}
 		if err := g.log.redeemNonceIn(ctx, u, nonceID, req.CommandID+":redeem"); err != nil {
 			return err
@@ -527,12 +584,12 @@ func (g *Governance) RegisterKey(ctx context.Context, req KeyRegistrationRequest
 			Insert: func(ctx context.Context, tx pgx.Tx, state signingkey.State) error {
 				_, err := tx.Exec(ctx, `
 					INSERT INTO signing_keys (signing_key_id, tenant_id, institution_id, registry_id, key_id, purpose, alg,
-						public_key, environment, state, previous_key_id, valid_until)
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11, ''),$12)`,
+						public_key, environment, state, previous_key_id, valid_until, emergency_path)
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11, ''),$12,$13)`,
 					id, v.TenantID, v.ID, g.log.registryID, r.KeyID, r.Purpose, r.Alg, []byte(pub), r.Environment,
-					string(state), r.PreviousKeyID, validUntil)
+					string(state), r.PreviousKeyID, validUntil, body.EmergencyPath)
 				if isUniqueViolation(err) {
-					return fsm.Conflict("%s: key %s, or its public key, is already registered", ReasonKeyTaken, r.KeyID)
+					return fsm.PreconditionFailed(ReasonKeyTaken, "key %s, or its public key, is already registered", r.KeyID)
 				}
 				return err
 			},
@@ -597,6 +654,17 @@ func verifyRegistration(b KeyRegisteredBody, adminKeyID string, adminPub ed25519
 	if err := verifyWith(adminKeyID, signing.PurposeInstitutionAdmin, adminPub, signing.CtxInstitutionCosign, cosign, adminSig,
 		ReasonCosignInvalid, "institution_admin co-signature"); err != nil {
 		return err
+	}
+	if signing.Purpose(r.Purpose) == signing.PurposeInstitutionAdmin {
+		// A new admin key replaces the current one, and the current one's
+		// co-signature is its consent (§26.2): there is no other voucher.
+		if r.PreviousKeyID != adminKeyID {
+			return fsm.PreconditionFailed(ReasonSuccessionMismatch, "a new admin key replaces the current one, %s, not %q", adminKeyID, r.PreviousKeyID)
+		}
+		if b.ContinuitySignature != "" {
+			return fsm.PreconditionFailed(ReasonContinuityInvalid, "an admin key is vouched for by the co-signature, not a continuity signature")
+		}
+		return nil
 	}
 	if !withPredecessor {
 		return nil
@@ -664,8 +732,8 @@ func (g *Governance) ActivateKey(ctx context.Context, req KeyDecisionRequest) er
 			return err
 		}
 		if hasPred && pred.KeyID != k.PreviousKeyID {
-			return fsm.Conflict("%s: activating %s would retire %s, which its registration does not replace",
-				ReasonSuccessionMismatch, k.KeyID, pred.KeyID)
+			return fsm.PreconditionFailed(ReasonSuccessionMismatch, "activating %s would retire %s, which its registration does not replace",
+				k.KeyID, pred.KeyID)
 		}
 	}
 	return g.log.app.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
@@ -682,6 +750,21 @@ func (g *Governance) ActivateKey(ctx context.Context, req KeyDecisionRequest) er
 		}
 		if cur.State != institution.StateActive {
 			return fsm.PreconditionFailed(ReasonInstitutionNotActive, "institution %s is %s", v.ID, cur.State)
+		}
+		admin := k.Purpose == signing.PurposeInstitutionAdmin
+		if admin && k.State == signingkey.StateRegistered && k.PreviousKeyID != cur.AdminKeyID {
+			return fsm.PreconditionFailed(ReasonSuccessionMismatch, "the institution's admin key is now %s; %s replaces %s",
+				cur.AdminKeyID, k.KeyID, k.PreviousKeyID)
+		}
+		if k.EmergencyPath && k.State == signingkey.StateRegistered {
+			head, err := g.log.head(ctx, u.Tx())
+			if err != nil {
+				return err
+			}
+			if head+1 < k.RegisteredLogSeq+EmergencyRotationDelay {
+				return fsm.PreconditionFailed(ReasonRotationDelay, "key %s is on the emergency path and activates from registry position %d",
+					k.KeyID, k.RegisteredLogSeq+EmergencyRotationDelay)
+			}
 		}
 		if k.State == signingkey.StateRegistered {
 			nowPred, nowHas, err := activeKey(ctx, u.Tx(), v.ID, string(k.Purpose))
@@ -718,6 +801,13 @@ func (g *Governance) ActivateKey(ctx context.Context, req KeyDecisionRequest) er
 		})
 		if err != nil || res.Replayed {
 			return err
+		}
+		if admin {
+			// From here the institution's co-signatures are this key's.
+			if _, err := u.Tx().Exec(ctx, `UPDATE institutions SET admin_key_id = $2, admin_public_key = $3 WHERE institution_id = $1`,
+				v.ID, k.KeyID, []byte(k.PublicKey)); err != nil {
+				return err
+			}
 		}
 		entries = append(entries, pendingEntry{t: EntryKeyActivated,
 			body:     KeyDecisionBody{InstitutionID: v.ID.String(), KeyID: k.KeyID, ReasonCode: req.ReasonCode, DecidedBy: req.Principal},
@@ -858,6 +948,9 @@ func (g *Governance) RevokeKey(ctx context.Context, req KeyRevocationRequest) er
 	if err != nil {
 		return err
 	}
+	if err := notCurrentAdmin(k, v); err != nil {
+		return err
+	}
 	signed, err := r.Cosign(v.AdminKeyID)
 	if err != nil {
 		return err
@@ -886,11 +979,31 @@ func (g *Governance) DeclareKeyCompromise(ctx context.Context, req KeyCompromise
 	if err != nil {
 		return err
 	}
+	v, err := g.load(ctx, k.InstitutionID)
+	if err != nil {
+		return err
+	}
+	if err := notCurrentAdmin(k, v); err != nil {
+		return err
+	}
 	return g.revokeKey(ctx, k, KeyRevokedBody{
 		Record: RevocationRecord{RegistryID: g.log.registryID, InstitutionID: k.InstitutionID.String(), KeyID: k.KeyID,
 			RevocationReason: RevocationCompromised, CompromisedSinceLogSeq: req.CompromisedSinceLogSeq},
 		InitiatedBy: InitiatedByGovernance, DecidedBy: req.Principal,
 	}, governance(req.Principal), req.CommandID)
+}
+
+// notCurrentAdmin refuses to revoke the key an institution co-signs with: it
+// would leave the institution unable to act, and still naming a revoked key.
+// A current admin key is replaced by registering its successor. If it is lost
+// or compromised, governance suspends the institution; replacing it without
+// its consent is the emergency path, which Phase 2 adds with its delay.
+func notCurrentAdmin(k KeyRow, v InstitutionRow) error {
+	if k.Purpose == signing.PurposeInstitutionAdmin && k.KeyID == v.AdminKeyID {
+		return fsm.PreconditionFailed(ReasonKeyIsCurrentAdmin,
+			"%s is the institution's current admin key: register its successor, or have governance suspend the institution", k.KeyID)
+	}
+	return nil
 }
 
 func (g *Governance) revokeKey(ctx context.Context, k KeyRow, body KeyRevokedBody, actor applier.Actor, commandID string) error {
@@ -951,13 +1064,31 @@ func revokeKeyIn(ctx context.Context, u *applier.Unit, k KeyRow, body KeyRevoked
 	return &pendingEntry{t: EntryKeyRevoked, body: body, recorded: recordKeyPosition(k.ID, "revoked_log_seq")}, nil
 }
 
-// errKeysChanged means a key was registered while an institution revocation
-// was taking its locks; the revocation runs again with it included.
-var errKeysChanged = errors.New("trust: the institution's keys changed during revocation")
+// keyMaterialFree refuses a key id or a public key the registry already holds,
+// as an institution's admin key or as a signing key: one key, one owner, one
+// purpose.
+func (g *Governance) keyMaterialFree(ctx context.Context, db DB, keyID string, public []byte) error {
+	var taken bool
+	if err := db.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM institutions WHERE registry_id = $1 AND (admin_key_id = $2 OR admin_public_key = $3))
+		    OR EXISTS (SELECT 1 FROM signing_keys WHERE registry_id = $1 AND (key_id = $2 OR public_key = $3))`,
+		g.log.registryID, keyID, public).Scan(&taken); err != nil {
+		return fmt.Errorf("trust: check key material: %w", err)
+	}
+	if taken {
+		return fsm.PreconditionFailed(ReasonKeyTaken, "key %s, or its public key, is already in the registry", keyID)
+	}
+	return nil
+}
+
+// errKeysChanged means a key was registered while an institution was being
+// closed; the decision runs again with it included.
+var errKeysChanged = errors.New("trust: the institution's keys changed while it was being closed")
 
 // cascadeKeys revokes or rejects every open key of an institution being
-// revoked, inside its unit. locked are the keys the unit locked.
-func (g *Governance) cascadeKeys(ctx context.Context, u *applier.Unit, v InstitutionRow, locked []KeyRow, principal, commandID string) ([]pendingEntry, error) {
+// revoked or rejected, inside its unit, for reason. locked are the keys the
+// unit locked.
+func (g *Governance) cascadeKeys(ctx context.Context, u *applier.Unit, v InstitutionRow, locked []KeyRow, reason, principal, commandID string) ([]pendingEntry, error) {
 	now, err := openKeys(ctx, u.Tx(), g.log.registryID, v.ID)
 	if err != nil {
 		return nil, err
@@ -974,11 +1105,11 @@ func (g *Governance) cascadeKeys(ctx context.Context, u *applier.Unit, v Institu
 		cmd := commandID + ":key:" + k.KeyID
 		var pe *pendingEntry
 		if k.State == signingkey.StateRegistered {
-			pe, err = rejectKeyIn(ctx, u, k, governance(principal), RevocationInstitutionRevoked, principal, cmd)
+			pe, err = rejectKeyIn(ctx, u, k, governance(principal), reason, principal, cmd)
 		} else {
 			pe, err = revokeKeyIn(ctx, u, k, KeyRevokedBody{
 				Record: RevocationRecord{RegistryID: g.log.registryID, InstitutionID: v.ID.String(), KeyID: k.KeyID,
-					RevocationReason: RevocationInstitutionRevoked},
+					RevocationReason: reason},
 				InitiatedBy: InitiatedByGovernance, DecidedBy: principal,
 			}, governance(principal), cmd)
 		}
