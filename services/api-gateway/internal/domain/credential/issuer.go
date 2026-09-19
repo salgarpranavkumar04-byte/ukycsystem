@@ -78,7 +78,14 @@ type ClaimReader interface {
 // *AgentRefusal and is not retried; any other error means the agent could not
 // be reached, and is.
 type Signers interface {
-	Sign(ctx context.Context, institutionID uuid.UUID, keyID string, signed []byte, jobID string) ([]byte, error)
+	Sign(ctx context.Context, institutionID uuid.UUID, keyID string, signed []byte, jobID string) (Signature, error)
+}
+
+// Signature is an agent's signature and the counter of the signing-log line
+// that records it, so reconciliation can find that line.
+type Signature struct {
+	Bytes        []byte
+	AgentCounter int64
 }
 
 // AgentRefusal is an agent declining to sign.
@@ -108,10 +115,12 @@ type Options struct {
 	ListSize int
 	ListFill float64
 	// MaxAttempts bounds retries of a step that cannot reach its agent or the
-	// trust signer; BackoffBase doubles per attempt up to BackoffMax.
-	MaxAttempts int
-	BackoffBase time.Duration
-	BackoffMax  time.Duration
+	// trust signer; BackoffBase doubles per attempt up to BackoffMax. Assembly
+	// gets at most AssemblyAttempts (§30.12: WORKER(5)).
+	MaxAttempts      int
+	AssemblyAttempts int
+	BackoffBase      time.Duration
+	BackoffMax       time.Duration
 	// Lease is how long a worker holds a job it is advancing.
 	Lease time.Duration
 }
@@ -124,7 +133,12 @@ func (o *Options) defaults() {
 		o.ListFill = 0.8
 	}
 	if o.MaxAttempts == 0 {
-		o.MaxAttempts = 12
+		// Backing off from 5 s to an hour, about a day of retries (§30.12:
+		// WORKER, backoff ≤ 24 h) while an agent or the trust signer is away.
+		o.MaxAttempts = 33
+	}
+	if o.AssemblyAttempts == 0 {
+		o.AssemblyAttempts = 5
 	}
 	if o.BackoffBase == 0 {
 		o.BackoffBase = 5 * time.Second
@@ -185,11 +199,13 @@ type IssueRequest struct {
 // under the policy the session was decided by. There is one job per block
 // version and policy, so a repeated request returns the job already made.
 //
-// Only what the request itself decides is checked here: the session VERIFIED,
-// its block ACTIVE, its policy one that issues. Whether the issuer may issue, has a
-// key and — when policy requires it — a holder reference is checked at
-// assembly, so an issuance that cannot proceed is a FAILED job with its
-// reason rather than a request silently not made.
+// The request checks the session VERIFIED, its block ACTIVE and its policy one
+// that issues. Whether the issuer may issue, has a key and — when policy
+// requires it — a holder reference, an institution asking is told at once
+// (§30.12: 422 with the reason); the orchestrator's own requests leave them to
+// assembly, which checks them again for every job, so an issuance that cannot
+// proceed is a FAILED job with its reason rather than a request silently not
+// made.
 func (is *Issuer) Request(ctx context.Context, req IssueRequest) (uuid.UUID, error) {
 	if req.TenantID == uuid.Nil || req.SessionID == uuid.Nil || strings.TrimSpace(req.CommandID) == "" || req.Actor.ID == "" {
 		return uuid.Nil, errors.New("credential: an issuance request names its tenant, session, command and actor")
@@ -234,11 +250,22 @@ func (is *Issuer) Request(ctx context.Context, req IssueRequest) (uuid.UUID, err
 	}
 	// An issuance section makes the policy issue; issue_credential makes it
 	// issue on its own. Without it, the issuer asks (§34.2 C).
-	if _, ok := p.Issuance(); !ok {
+	iss, ok := p.Issuance()
+	if !ok {
 		return uuid.Nil, fsm.PreconditionFailed(ReasonIssuanceNotConfigured, "policy %s does not issue credentials", pv)
 	}
 	if id, found, err := is.jobFor(ctx, blockID, version, pv); err != nil || found {
 		return id, err
+	}
+	if req.Actor.Kind == fsm.ActorIssuer {
+		_, _, _, err := is.canIssue(ctx, job{institution: institutionID, tenant: req.TenantID, block: blockID}, iss.RequireHolderBinding)
+		var f *failure
+		if errors.As(err, &f) {
+			return uuid.Nil, fsm.PreconditionFailed(f.reason, "%s", f.detail)
+		}
+		if err != nil {
+			return uuid.Nil, err
+		}
 	}
 
 	id := uuid.Must(uuid.NewV7())
@@ -364,6 +391,8 @@ type job struct {
 	signingObject, digest, signature                  []byte
 	statusIndex                                       int
 	validUntil                                        time.Time
+	// holderReference is the reference the credential is bound to, if any.
+	holderReference *uuid.UUID
 }
 
 func (is *Issuer) load(ctx context.Context, q DB, id uuid.UUID) (job, error) {
@@ -378,11 +407,11 @@ func (is *Issuer) load(ctx context.Context, q DB, id uuid.UUID) (job, error) {
 	err := q.QueryRow(ctx, `
 		SELECT issuance_job_id, tenant_id, institution_id, block_id, block_version, session_id, decision_id, policy_version,
 		       state, attempts, credential_id, lineage_id, supersedes, key_id, signing_object, credential_digest,
-		       status_list_id, status_index, valid_until, signature
+		       status_list_id, status_index, valid_until, signature, holder_reference_id
 		  FROM issuance_jobs WHERE issuance_job_id = $1`, id).Scan(
 		&j.id, &j.tenant, &j.institution, &j.block, &j.blockVersion, &j.session, &j.decision, &j.policyVersion,
 		&state, &j.attempts, &credentialID, &lineageID, &supersedes, &keyID, &j.signingObject, &j.digest,
-		&listID, &index, &validUntil, &j.signature)
+		&listID, &index, &validUntil, &j.signature, &j.holderReference)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return job{}, fsm.NotFound("issuance job %s does not exist", id)
 	}
@@ -535,7 +564,11 @@ func exhausted(s JobState) string {
 
 // retry schedules the job's next attempt, or fails it when the budget is spent.
 func (is *Issuer) retry(ctx context.Context, j job, cause error) error {
-	if j.attempts+1 >= is.opts.MaxAttempts {
+	budget := is.opts.MaxAttempts
+	if j.state == JobRequested {
+		budget = min(budget, is.opts.AssemblyAttempts)
+	}
+	if j.attempts+1 >= budget {
 		if err := is.failJob(ctx, j, exhausted(j.state)); err != nil {
 			return errors.Join(cause, err)
 		}

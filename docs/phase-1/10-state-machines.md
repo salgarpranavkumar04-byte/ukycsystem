@@ -538,10 +538,29 @@ stateDiagram-v2
 - **Revoking consent.** A revoked enrollment consent destroys an ENROLLED reference at once and revokes an
   ACTIVE or SUSPENDED one.
 - **Closing a block.** With no credentials to outlive in Phase 1A, closing a block revokes its reference
-  as revoking the block does. Phase 1B keeps it until the last credential's `valid_until`.
+  as revoking the block does. Phase 1B keeps it until the last credential's `valid_until` (below).
 - **Destruction.** It erases the ciphertext as well as destroying the key; the database refuses a
   destroyed reference that keeps template bytes. The "no in-flight `HOLDER_MATCH` lease" guard arrives
   with holder matching in Phase 1B.
+
+**Phase 1B implementation notes (§30.10, Sprint 1.5 batch 8).**
+
+- **A credential records its binding.** A credential issued with holder binding names its reference
+  (`credentials.holder_reference_id`, taken from its job). K1 requires it to be the job's, and K2 keeps it.
+- **A revoked reference revokes its credentials.** Withdrawing enrollment consent revokes the reference. In
+  the same unit, every ACTIVE or SUSPENDED credential bound to it is REVOKED (`HOLDER_REFERENCE_REVOKED`),
+  through a consent dependent in the credential package.
+  - A SUPERSEDED or EXPIRED credential keeps its state: revoking one of those is the issuer's "later fraud
+    finding" (§30.13).
+  - A block's revocation revokes its credentials through the block cascade (`BLOCK_REVOKED`), and the
+    reference with them.
+- **A closed block keeps the reference its credentials need.** The reference stays ACTIVE while a
+  credential bound to it is live (ACTIVE or SUSPENDED, within validity).
+  - The block is archived only once none is (§30.9's guard), and archiving revokes what remains
+    (`BLOCK_CLOSED`).
+  - A closed block with no live bound credential ends its reference at once, as in Phase 1A.
+- **A lapsed consent** expires the reference and leaves its credentials to run to their validity, which
+  §14.4 already bounds by the reference's expiry.
 
 ### 30.11 Reliance Link
 
@@ -627,6 +646,25 @@ then ends FAILED with its reason (`ISSUER_CANNOT_ISSUE`, `NO_ACTIVE_KEY`, `NO_HO
 than being silently not requested. A job for a block version a refresh has since replaced fails
 `BLOCK_VERSION_SUPERSEDED`. The agent's dedupe on `job_id` is Ed25519's determinism: a retried request
 signs the same bytes to the same signature, logged again under the same job.
+
+**Implementation note (Sprint 1.5 batch 8).**
+
+- **An institution's request is answered at once.** For an explicit request (actor `ISSUER`), each of the
+  following is a 422 with its reason, and no job is made:
+  - an issuer that may not issue;
+  - no ACTIVE `credential_signing` key in this environment;
+  - no ACTIVE holder reference when policy requires one.
+  Asking again for a job that exists returns it. The orchestrator's own requests still leave these checks to
+  assembly.
+- **Budgets.** Assembly is retried at most 5 times (`WORKER(5)`). Signing and receipting back off from 5 s,
+  doubling to an hour, for 33 attempts: about a day (`WORKER(backoff ≤ 24 h)`).
+- **`agent_counter`.** The signed step stores the counter of the agent's signing-log line beside the
+  signature.
+- **The holder binding.**
+  - Assembly records the reference it bound (`holder_reference_id`).
+  - Completion locks that reference and requires it still ACTIVE.
+  - A reference revoked while the job was being signed fails the job `HOLDER_REFERENCE_REVOKED`, keeping the
+    orphan digest.
 
 **Implementation note (Sprint 1.5 batch 1).** `complete` emits `IssuanceCompleted` / `ISSUANCE_COMPLETED`.
 The credential it creates emits `CredentialIssued` in the same unit, and an event name belongs to one

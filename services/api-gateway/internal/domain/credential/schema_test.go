@@ -46,14 +46,19 @@ func TestACredentialExistsOnlyAsAReceiptedJob(t *testing.T) {
 			t.Fatalf("insert job: %v", err)
 		}
 	}
-	insertCredential := func(jobID uuid.UUID, bytes []byte) error {
+	// holder, when given, is the reference the credential claims to be bound to.
+	insertCredential := func(jobID uuid.UUID, bytes []byte, holder ...uuid.UUID) error {
+		var ref any
+		if len(holder) > 0 {
+			ref = holder[0]
+		}
 		_, err := s.Pool.Exec(ctx, `
 			INSERT INTO credentials (credential_id, tenant_id, institution_id, issuance_job_id, lineage_id, block_id, block_version,
 				session_id, decision_id, policy_version, signed_bytes, signature, receipt, credential_digest, key_id, receipt_log_seq,
-				status_list_id, status_index, valid_until, state)
+				status_list_id, status_index, valid_until, state, holder_reference_id)
 			VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8,'policy-v1.0.0',$9,$10,'{"sig":"x"}',$11,'bank.credential_signing.v1',42,$12,7,
-				now() + interval '1 year','ACTIVE')`,
-			credential, tn.ID, tn.InstitutionID, jobID, uuid.New(), block, session, uuid.New(), bytes, make([]byte, 64), digest[:], list)
+				now() + interval '1 year','ACTIVE',$13)`,
+			credential, tn.ID, tn.InstitutionID, jobID, uuid.New(), block, session, uuid.New(), bytes, make([]byte, 64), digest[:], list, ref)
 		return err
 	}
 
@@ -69,6 +74,9 @@ func TestACredentialExistsOnlyAsAReceiptedJob(t *testing.T) {
 	}
 	if err := insertCredential(job, []byte(`{"ctx":"something else"}`)); constraintOf(err) != "credentials_from_a_receipted_job" {
 		t.Fatalf("a credential whose bytes are not its job's: %v", err)
+	}
+	if err := insertCredential(job, signed, uuid.New()); constraintOf(err) != "credentials_from_a_receipted_job" {
+		t.Fatalf("a credential bound to a reference its job did not bind: %v", err)
 	}
 	if err := insertCredential(job, signed); err != nil {
 		t.Fatalf("the job's own credential: %v", err)

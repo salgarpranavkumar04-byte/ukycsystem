@@ -203,10 +203,11 @@ func (p *Publisher) Publish(ctx context.Context, listID string) error {
 	if err != nil {
 		return err
 	}
-	sig, err := p.signers.Sign(ctx, institution, key.KeyID, signed, fmt.Sprintf("status-list:%s:%d", listID, payload.ListVersion))
+	signature, err := p.signers.Sign(ctx, institution, key.KeyID, signed, fmt.Sprintf("status-list:%s:%d", listID, payload.ListVersion))
 	if err != nil {
 		return err
 	}
+	sig := signature.Bytes
 	if _, err := signing.Verify(signing.Key{KeyID: key.KeyID, Purpose: key.Purpose, Algorithm: signing.Ed25519, Public: key.PublicKey},
 		signing.CtxStatusList, signed, sig); err != nil {
 		return fmt.Errorf("credential: the agent's list signature does not verify under registry key %s: %w", key.KeyID, err)

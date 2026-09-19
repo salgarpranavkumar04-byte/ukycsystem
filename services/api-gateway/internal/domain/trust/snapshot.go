@@ -50,14 +50,25 @@ func (p *SnapshotProvider) Latest(ctx context.Context, lastAccepted snapshot.Che
 	if err != nil {
 		return snapshot.Snapshot{}, err
 	}
-	if cp.TreeSize < lastAccepted.TreeSize {
-		return snapshot.Snapshot{}, fmt.Errorf("%w: %d < %d", ErrRegistryBehind, cp.TreeSize, lastAccepted.TreeSize)
-	}
 	entries, err := Entries(ctx, p.db, p.registryID, 1, cp.TreeSize)
 	if err != nil {
 		return snapshot.Snapshot{}, err
 	}
-	keys, err := KeysFromLog(p.registryID, entries, p.roots)
+	return SnapshotAt(p.registryID, p.roots, cp, entries, lastAccepted)
+}
+
+// SnapshotAt builds a snapshot from a checkpoint and the entries it covers,
+// read from wherever the relier reads them — the database, or the registry's
+// API — and verified here, from genesis, against the pinned roots.
+func SnapshotAt(registryID string, roots []Root, cp Checkpoint, entries []Entry, lastAccepted snapshot.Checkpoint) (snapshot.Snapshot, error) {
+	if cp.TreeSize < lastAccepted.TreeSize {
+		return snapshot.Snapshot{}, fmt.Errorf("%w: %d < %d", ErrRegistryBehind, cp.TreeSize, lastAccepted.TreeSize)
+	}
+	if int64(len(entries)) < cp.TreeSize {
+		return snapshot.Snapshot{}, fmt.Errorf("trust: %d entries for a checkpoint of %d", len(entries), cp.TreeSize)
+	}
+	entries = entries[:cp.TreeSize]
+	keys, err := KeysFromLog(registryID, entries, roots)
 	if err != nil {
 		return snapshot.Snapshot{}, err
 	}
@@ -102,14 +113,14 @@ func (p *SnapshotProvider) Latest(ctx context.Context, lastAccepted snapshot.Che
 			if err := json.Unmarshal(e.Body, &b); err != nil {
 				return snapshot.Snapshot{}, fmt.Errorf("entry %d: %w", e.LogSeq, err)
 			}
-			p.capability(s, b.InstitutionID, e.LogSeq, b.CanIssue)
+			capability(s, b.InstitutionID, e.LogSeq, b.CanIssue)
 		case EntryInstitutionStatusChanged:
 			var b InstitutionStatusChangedBody
 			if err := json.Unmarshal(e.Body, &b); err != nil {
 				return snapshot.Snapshot{}, fmt.Errorf("entry %d: %w", e.LogSeq, err)
 			}
 			if b.To == string(institution.StateRevoked) {
-				p.capability(s, b.InstitutionID, e.LogSeq, false)
+				capability(s, b.InstitutionID, e.LogSeq, false)
 				inst := s.Institutions[b.InstitutionID]
 				inst.RevokedLogSeq = e.LogSeq
 				s.Institutions[b.InstitutionID] = inst
@@ -131,7 +142,7 @@ func (p *SnapshotProvider) Latest(ctx context.Context, lastAccepted snapshot.Che
 	return s, nil
 }
 
-func (p *SnapshotProvider) capability(s snapshot.Snapshot, institutionID string, seq int64, canIssue bool) {
+func capability(s snapshot.Snapshot, institutionID string, seq int64, canIssue bool) {
 	if _, err := uuid.Parse(institutionID); err != nil {
 		return
 	}

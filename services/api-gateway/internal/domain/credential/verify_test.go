@@ -153,3 +153,41 @@ func TestTheProviderRefusesToGoBack(t *testing.T) {
 		t.Fatalf("the provider served a registry behind the verifier: %v", err)
 	}
 }
+
+// A verifier reading the registry's API is handed entries past the latest
+// checkpoint. Its snapshot is the checkpoint's: what was logged after it is
+// not in the snapshot, and a credential logged after it is UNKNOWN until a
+// newer checkpoint covers it.
+func TestASnapshotEndsAtItsCheckpoint(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, false)
+	r := f.relier(t)
+	before, _ := f.issued(t)
+	cp, _, err := f.s.Registry.IssueCheckpoint(ctx)
+	must(t, err)
+	after, _ := f.issued(t)
+	entries, err := trust.Entries(ctx, f.s.Pool, f.s.Registry.RegistryID(), 1, 0)
+	must(t, err)
+	if int64(len(entries)) <= cp.TreeSize {
+		t.Fatal("nothing was logged after the checkpoint")
+	}
+	s, err := trust.SnapshotAt(f.s.Registry.RegistryID(), f.s.Roots, cp, entries, snapshot.Checkpoint{})
+	must(t, err)
+	if s.Checkpoint.TreeSize != cp.TreeSize || int64(len(s.Links)) != cp.TreeSize {
+		t.Fatalf("a snapshot of %d entries with %d links, for a checkpoint of %d", s.Checkpoint.TreeSize, len(s.Links), cp.TreeSize)
+	}
+	if res := r.v.Verify(r.envelope(before), s); res.Verdict != verifier.Valid {
+		t.Fatalf("logged before the checkpoint: %+v", res)
+	}
+	if res := r.v.Verify(r.envelope(after), s); res.Verdict != verifier.Unknown || res.ReasonCodes[0] != verifier.ReasonReceiptAhead {
+		t.Fatalf("logged after the checkpoint: %+v", res)
+	}
+	if _, err := trust.SnapshotAt(f.s.Registry.RegistryID(), f.s.Roots, cp, entries[:cp.TreeSize-1], snapshot.Checkpoint{}); err == nil {
+		t.Fatal("a snapshot was taken from fewer entries than its checkpoint covers")
+	}
+	ahead := s.Checkpoint
+	ahead.TreeSize++
+	if _, err := trust.SnapshotAt(f.s.Registry.RegistryID(), f.s.Roots, cp, entries, ahead); !errors.Is(err, trust.ErrRegistryBehind) {
+		t.Fatalf("a snapshot behind what the verifier accepted: %v", err)
+	}
+}

@@ -460,6 +460,24 @@ type SnapshotProvider interface {
   HTTP layer from the verifier or the snapshot. A test refuses one reached through any dependency
   (`go list -deps`). Both were checked by adding such an import.
 
+**Phase 1B implementation notes (Sprint 1.5 batch 8)** (`cmd/trustctl/verify.go`, `trust.SnapshotAt`).
+
+- **A relier's verifier, from outside.** `trustctl credential verify --gateway <url> --credential <file>
+  [--state <file>]` runs Bank B's verifier as a separate process. It reads the credential it was handed and
+  what the registry's API serves every tenant: the entries, the latest checkpoint and the issuer's status
+  list. It verifies the registry from genesis against the pinned roots (`TRUST_ROOT_PUBKEYS`) and prints the
+  verdict, status and validity as JSON.
+- **A snapshot is its checkpoint's.** `trust.SnapshotAt` builds a snapshot from a checkpoint and the entries
+  it covers, wherever they were read. The provider reads them from the database; `trustctl` from the API.
+  - Entries past the checkpoint are left out, so a credential logged after it is `UNKNOWN`
+    (`RECEIPT_AHEAD_OF_SNAPSHOT`) until a newer checkpoint covers it.
+  - Fewer entries than the checkpoint covers is an error, and so is a checkpoint behind the verifier's last.
+- **The verifier's state survives a restart.** `Verifier.State` and `Restore` carry the last accepted
+  checkpoint and the newest version of each list. `--state` keeps them in a 0600 file between runs, so a
+  registry or a list rolled back since the last run is refused. Restoring never moves the verifier back.
+- **How soon a relier sees a compromise.** Once a checkpoint covers it: within the registry's checkpoint
+  interval (60 s, or 100 entries) and the sweep that issues checkpoints. The issuance drill allows 90 s.
+
 ### 21.6 Governance
 
 | Question (BL §33) | Phase 1 answer | Later |

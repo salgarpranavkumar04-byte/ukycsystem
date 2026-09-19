@@ -20,25 +20,26 @@ const issuanceActor = "svc_issuance"
 // reach: a refusal fails the job, and an unreachable agent is retried.
 type agentSigners struct{ agents *agentclient.Directory }
 
-func (a agentSigners) Sign(ctx context.Context, institutionID uuid.UUID, keyID string, signed []byte, jobID string) ([]byte, error) {
+func (a agentSigners) Sign(ctx context.Context, institutionID uuid.UUID, keyID string, signed []byte, jobID string) (credential.Signature, error) {
 	c, err := a.agents.For(institutionID)
 	if errors.Is(err, agentclient.ErrNoAgent) {
-		return nil, &credential.AgentRefusal{Code: "NO_AGENT"}
+		return credential.Signature{}, &credential.AgentRefusal{Code: "NO_AGENT"}
 	}
 	if err != nil {
-		return nil, err
+		return credential.Signature{}, err
 	}
 	signer, err := c.SignerFor(ctx, keyID)
 	if errors.Is(err, agentclient.ErrKeyNotHeld) {
-		return nil, &credential.AgentRefusal{Code: "KEY_NOT_HELD"}
+		return credential.Signature{}, &credential.AgentRefusal{Code: "KEY_NOT_HELD"}
 	}
 	if err != nil {
-		return nil, err
+		return credential.Signature{}, err
 	}
-	sig, err := signer.SignFor(ctx, signed, agent.Authorization{JobID: jobID, RequestID: "req_" + uuid.NewString(), RequestedBy: issuanceActor})
+	sig, counter, err := signer.SignCounted(ctx, signed, agent.Authorization{JobID: jobID, RequestID: "req_" + uuid.NewString(),
+		RequestedBy: issuanceActor})
 	var refused *agentclient.ErrRefused
 	if errors.As(err, &refused) {
-		return nil, &credential.AgentRefusal{Code: refused.Code}
+		return credential.Signature{}, &credential.AgentRefusal{Code: refused.Code}
 	}
-	return sig, err
+	return credential.Signature{Bytes: sig, AgentCounter: counter}, err
 }

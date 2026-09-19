@@ -6,14 +6,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"os"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"ukyc/services/api-gateway/internal/crypto/commit"
 	"ukyc/services/api-gateway/internal/crypto/envelope"
@@ -106,6 +104,7 @@ type jobRow struct {
 	state, failure            string
 	attempts                  int
 	signature, orphan, digest []byte
+	agentCounter              *int64
 	credentialID              *uuid.UUID
 }
 
@@ -114,8 +113,9 @@ func (f *fixture) job(t *testing.T, id uuid.UUID) jobRow {
 	var j jobRow
 	var failure *string
 	must(t, f.s.Pool.QueryRow(context.Background(), `
-		SELECT state, failure_reason, attempts, signature, orphan_signature_digest, credential_digest, credential_id
-		  FROM issuance_jobs WHERE issuance_job_id = $1`, id).Scan(&j.state, &failure, &j.attempts, &j.signature, &j.orphan, &j.digest, &j.credentialID))
+		SELECT state, failure_reason, attempts, signature, orphan_signature_digest, credential_digest, agent_counter, credential_id
+		  FROM issuance_jobs WHERE issuance_job_id = $1`, id).Scan(&j.state, &failure, &j.attempts, &j.signature, &j.orphan, &j.digest,
+		&j.agentCounter, &j.credentialID))
 	if failure != nil {
 		j.failure = *failure
 	}
@@ -179,6 +179,13 @@ func TestAVerifiedSessionIssuesACredential(t *testing.T) {
 	j := f.job(t, id)
 	if j.state != string(credential.JobCompleted) || j.credentialID == nil || j.orphan != nil {
 		t.Fatalf("job %+v", j)
+	}
+	// §30.12: the job keeps the agent's signing-log counter beside the
+	// signature, so reconciliation can find the line; the next is later.
+	_, _, next := f.verified(t)
+	must(t, f.issuer.Advance(ctx, next))
+	if n := f.job(t, next); j.agentCounter == nil || *j.agentCounter < 1 || n.agentCounter == nil || *n.agentCounter <= *j.agentCounter {
+		t.Fatalf("agent counters %v then %v", j.agentCounter, n.agentCounter)
 	}
 
 	var (
@@ -319,6 +326,91 @@ func TestAnIssuanceRequestNeedsAVerifiedSessionAndAnIssuingPolicy(t *testing.T) 
 	if !errors.As(err, &fe) || fe.Reason != credential.ReasonIssuanceNotConfigured {
 		t.Fatalf("a policy without issuance: %v", err)
 	}
+}
+
+// §30.12: an institution asking for issuance it cannot have is told at once,
+// 422 with the reason, and no job is made; asking again for a job it already
+// has returns that job.
+func TestAnInstitutionAskingIsToldWhyAtOnce(t *testing.T) {
+	ctx := context.Background()
+	asks := func(f *fixture, session uuid.UUID) (uuid.UUID, error) {
+		return f.issuer.Request(ctx, credential.IssueRequest{TenantID: f.tn.ID, SessionID: session, CommandID: uuid.NewString(),
+			Actor: applier.Actor{Kind: fsm.ActorIssuer, ID: "prin_bank"}})
+	}
+	refused := func(t *testing.T, f *fixture, session uuid.UUID, reason string) {
+		t.Helper()
+		_, err := asks(f, session)
+		var fe *fsm.Error
+		if !errors.As(err, &fe) || fe.Code != fsm.CodePreconditionFailed || fe.Reason != reason {
+			t.Fatalf("want 422 %s, got %v", reason, err)
+		}
+		if n := f.count(t, `SELECT count(*) FROM issuance_jobs WHERE session_id = $1`, session); n != 0 {
+			t.Fatal("a refused request made a job")
+		}
+	}
+	t.Run("holder binding with no holder reference", func(t *testing.T) {
+		f := newFixture(t, true)
+		session, _ := f.s.Verified(t, f.tn.Tenant, "unbound-"+uuid.NewString()[:8])
+		refused(t, f, session, credential.ReasonNoHolderReference)
+	})
+	t.Run("an issuer that may not issue", func(t *testing.T) {
+		f := newFixture(t, false)
+		session, _ := f.s.Verified(t, f.tn.Tenant, "held-"+uuid.NewString()[:8])
+		must(t, f.s.Governance.Suspend(ctx, trust.DecisionRequest{InstitutionID: f.tn.InstitutionID, ReasonCode: "SUPERVISORY_HOLD",
+			Principal: "prin_gov", CommandID: uuid.NewString()}))
+		refused(t, f, session, credential.ReasonIssuerCannotIssue)
+	})
+	t.Run("no ACTIVE credential key", func(t *testing.T) {
+		f := newFixture(t, false)
+		session, _, id := f.verified(t)
+		f.compromise(t)
+		if again, err := asks(f, session); err != nil || again != id {
+			t.Fatalf("asking again for job %s: %s, %v", id, again, err)
+		}
+		other, _ := f.s.Verified(t, f.tn.Tenant, "keyless-"+uuid.NewString()[:8])
+		refused(t, f, other, credential.ReasonNoActiveKey)
+	})
+	t.Run("what may be issued is made", func(t *testing.T) {
+		f := newFixture(t, false)
+		session, _ := f.s.Verified(t, f.tn.Tenant, "asked-"+uuid.NewString()[:8])
+		id, err := asks(f, session)
+		must(t, err)
+		if j := f.job(t, id); j.state != string(credential.JobRequested) {
+			t.Fatalf("job %+v", j)
+		}
+	})
+}
+
+// failingClaims is a block store that cannot be read.
+type failingClaims struct{}
+
+func (failingClaims) ReadClaims(context.Context, uuid.UUID, uuid.UUID, int, keyprovider.DecryptAuthorization) (identityblock.Claims, error) {
+	return identityblock.Claims{}, errors.New("the block store is not answering")
+}
+
+// §30.12 WORKER(5): assembly that cannot complete is retried within its own
+// budget, smaller than the budget for reaching an agent, then fails.
+func TestAssemblyHasItsOwnBudget(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, false)
+	is, err := credential.NewIssuer(f.s.App, f.s.Pool, f.s.Keys, failingClaims{}, f.s.Policies, f.agents, f.registry,
+		credential.Options{Env: "dev", RegistryID: f.s.Registry.RegistryID(), ActorID: "svc_issuance", Name: "assembly-" + uuid.NewString()[:8],
+			MaxAttempts: 10, AssemblyAttempts: 3, BackoffBase: time.Millisecond, BackoffMax: time.Millisecond})
+	must(t, err)
+	_, _, id := f.verified(t)
+	for attempt := 1; attempt <= 2; attempt++ {
+		if err := is.Advance(ctx, id); err == nil {
+			t.Fatal("an unreadable block reported no error")
+		}
+		if j := f.job(t, id); j.state != string(credential.JobRequested) || j.attempts != attempt {
+			t.Fatalf("attempt %d: %+v", attempt, j)
+		}
+	}
+	_ = is.Advance(ctx, id)
+	if j := f.job(t, id); j.state != "FAILED" || j.failure != credential.ReasonAssemblyFailed {
+		t.Fatalf("after assembly's budget: %+v", j)
+	}
+	f.leftNothing(t, id)
 }
 
 // What the request cannot judge, assembly does: each missing condition ends
@@ -600,36 +692,7 @@ func TestAHolderReferenceBindsTheCredential(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, true)
 	_, block, id := f.verified(t)
-	dsn := os.Getenv("MIGRATE_DSN")
-	if dsn == "" {
-		t.Skip("Skipping: set MIGRATE_DSN")
-	}
-	owner, err := pgx.Connect(ctx, dsn)
-	must(t, err)
-	defer func() { _ = owner.Close(ctx) }()
-	tx, err := owner.Begin(ctx)
-	must(t, err)
-	defer func() { _ = tx.Rollback(ctx) }()
-	// Disabled and re-enabled inside one transaction: no other session ever
-	// sees the table without its admissibility trigger.
-	_, err = tx.Exec(ctx, `ALTER TABLE holder_biometric_references DISABLE TRIGGER trg_holder_biometric_references_admissible`)
-	must(t, err)
-	_, err = tx.Exec(ctx, `
-		INSERT INTO holder_biometric_references (reference_id, tenant_id, institution_id, block_id, session_id, consent_id, capture_id,
-			liveness_evidence_id, match_evidence_id, source, template_ct, template_dek_id, template_format, template_quality_ppm,
-			extractor_model_id, extractor_model_version, provider_class, state, enrolled_at, activated_at, expires_at)
-		SELECT $1, b.tenant_id, b.institution_id, b.block_id, b.created_from_session_id,
-			(SELECT consent_id FROM consents WHERE session_id = b.created_from_session_id LIMIT 1), $2,
-			(SELECT evidence_id FROM evidence WHERE session_id = b.created_from_session_id AND evidence_type = 'LIVENESS' LIMIT 1),
-			(SELECT evidence_id FROM evidence WHERE session_id = b.created_from_session_id AND evidence_type = 'IDENTITY_MATCH' LIMIT 1),
-			'LIVE_CAPTURE', '\x00', v.claims_dek_id, 'standin-template-v1', 900000, 'standin-face', '1', 'STAND_IN', 'ACTIVE',
-			now() - interval '1 minute', now(), now() + interval '30 minutes'
-		  FROM identity_blocks b JOIN identity_block_versions v ON v.block_id = b.block_id AND v.version_no = b.current_version_no
-		 WHERE b.block_id = $3`, uuid.New(), uuid.New(), block)
-	must(t, err)
-	_, err = tx.Exec(ctx, `ALTER TABLE holder_biometric_references ENABLE TRIGGER trg_holder_biometric_references_admissible`)
-	must(t, err)
-	must(t, tx.Commit(ctx))
+	reference, _ := f.bindHolder(t, block)
 
 	must(t, f.issuer.Advance(ctx, id))
 	j := f.job(t, id)
@@ -640,8 +703,16 @@ func TestAHolderReferenceBindsTheCredential(t *testing.T) {
 		signed     []byte
 		validUntil time.Time
 		expires    time.Time
+		boundTo    *uuid.UUID
 	)
-	must(t, f.s.Pool.QueryRow(ctx, `SELECT signed_bytes, valid_until FROM credentials WHERE issuance_job_id = $1`, id).Scan(&signed, &validUntil))
+	must(t, f.s.Pool.QueryRow(ctx, `SELECT signed_bytes, valid_until, holder_reference_id FROM credentials WHERE issuance_job_id = $1`, id).
+		Scan(&signed, &validUntil, &boundTo))
+	if boundTo == nil || *boundTo != reference {
+		t.Fatalf("the credential records its binding to %v, not %s", boundTo, reference)
+	}
+	if _, err := f.s.Pool.Exec(ctx, `UPDATE credentials SET holder_reference_id = NULL WHERE issuance_job_id = $1`, id); err == nil {
+		t.Fatal("a credential's binding was removed")
+	}
 	must(t, f.s.Pool.QueryRow(ctx, `SELECT expires_at FROM holder_biometric_references WHERE block_id = $1`, block).Scan(&expires))
 	var obj signing.Object
 	must(t, json.Unmarshal(signed, &obj))

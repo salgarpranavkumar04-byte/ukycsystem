@@ -32,6 +32,7 @@ import (
 	"ukyc/services/api-gateway/internal/crypto/digest"
 	"ukyc/services/api-gateway/internal/crypto/keyprovider"
 	"ukyc/services/api-gateway/internal/crypto/signing"
+	"ukyc/services/api-gateway/internal/domain/biometricref"
 	"ukyc/services/api-gateway/internal/domain/consent"
 	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/custody"
@@ -60,6 +61,7 @@ type Stack struct {
 	Checks       *verification.Checks
 	Blocks       *identityblock.Blocks
 	Consents     *consent.Consents
+	References   *biometricref.References
 	Decisions    *policy.Decisions
 	Policies     *onboarding.PolicySet
 	Orchestrator *onboarding.Orchestrator
@@ -119,11 +121,18 @@ func New(t testing.TB) *Stack {
 	s.Checks, err = verification.NewChecks(s.App, pool, s.Digests, "svc_orchestrator")
 	must(t, err)
 	hour := time.Hour
+	// Wired as the gateway wires them: a block's and a consent's changes reach
+	// its holder references and its credentials in the same unit.
+	s.References, err = biometricref.NewReferences(s.App, pool, s.Keys, "svc_orchestrator", biometricref.Options{
+		MaxAge: 365 * 24 * hour, MinQualityPPM: 600_000,
+	})
+	must(t, err)
 	s.Blocks, err = identityblock.NewBlocks(s.App, pool, s.Keys, s.Digests, "svc_orchestrator", identityblock.Options{
 		CDDInterval: map[identityblock.RiskCategory]time.Duration{identityblock.RiskLow: hour, identityblock.RiskMedium: hour, identityblock.RiskHigh: hour},
-	}, credential.BlockDependent("svc_issuance"))
+	}, s.References.BlockDependent(), credential.BlockDependent("svc_issuance"))
 	must(t, err)
-	s.Consents, err = consent.NewConsents(s.App, pool, "svc_orchestrator")
+	s.Consents, err = consent.NewConsents(s.App, pool, "svc_orchestrator", s.References.ConsentDependent(),
+		credential.ConsentDependent("svc_issuance"))
 	must(t, err)
 	s.Decisions, err = policy.NewDecisions(s.App)
 	must(t, err)

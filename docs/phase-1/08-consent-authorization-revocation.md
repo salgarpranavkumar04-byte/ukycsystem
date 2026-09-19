@@ -288,7 +288,8 @@ status column is a projection.
 - **Status changes.** An issuer suspends (`INVESTIGATION`, `HOLDER_REQUEST`), reinstates (past validity:
   `EXPIRED` instead) and revokes (`ISSUER_REVOKED`, `KEY_COMPROMISE_REISSUED`, `HOLDER_REFERENCE_REVOKED`,
   `ADMINISTRATIVE`). The block's reasons (`BLOCK_SUSPENDED`, `BLOCK_REVOKED`, `MATERIAL_CHANGE`) are given
-  by its cascade alone. Each change is one unit: the event, the projection and the list marked dirty.
+  by its cascade alone. `HOLDER_REFERENCE_REVOKED` is also given by the enrollment consent's cascade
+  (10 §30.10, batch 8). Each change is one unit: the event, the projection and the list marked dirty.
   Expiry is recorded by a sweep and does not mark the list.
 - **Block cascades (02 §7.4).**
   - Suspension suspends ACTIVE credentials under the block's `suspension_id`; reinstatement restores

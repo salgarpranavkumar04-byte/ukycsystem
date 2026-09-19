@@ -206,8 +206,9 @@ No credential row exists before step 6 (invariant I1).
   - A request checks only what it can judge: the session is VERIFIED, its block ACTIVE and its policy
     issuing.
   - Whether the issuer may issue, has an ACTIVE key, and has a holder reference when policy requires one
-    is checked at assembly. An issuance that cannot proceed is therefore a FAILED job with its reason,
-    never a request silently not made.
+    is checked at assembly, for every job. An issuance that cannot proceed is therefore a FAILED job with
+    its reason, never a request silently not made.
+  - An institution's own request is also answered at once: a 422 with the reason (batch 8).
 - **Claims and levels.** A block does not record which document each claim came from; it derives them
   from its primary document. So every claim takes that document's method:
   - `OVD_SOURCE_SIGNATURE` for a source-signed pull: `AL2` with PASS liveness and identity-match
@@ -227,8 +228,8 @@ No credential row exists before step 6 (invariant I1).
   while the job waited is kept as an orphan, never logged.
 - **Failure.** A failed or cancelled job releases its status index and destroys its disclosure key. If a
   signature was made, the job keeps its digest as `orphan_signature_digest`.
-  - Retries (agent or trust signer unreachable) back off from 5 s, doubling to at most an hour, for 12
-    attempts.
+  - Retries (agent or trust signer unreachable) back off from 5 s, doubling to at most an hour, for 33
+    attempts: about a day (§30.12; 12 until batch 8). Assembly gets 5.
   - A refusal (by the agent or the registry) fails the job at once.
 - **Following the block.**
   - A block suspended, revoked or closed cancels its jobs that have not reached the agent (a block

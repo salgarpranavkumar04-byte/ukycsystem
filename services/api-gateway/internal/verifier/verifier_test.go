@@ -533,3 +533,40 @@ func TestValidityHasAToleranceEitherSide(t *testing.T) {
 		t.Fatalf("expired: %s %v", reason, err)
 	}
 }
+
+// A relier that restarts restores its verifier's state, and with it its
+// rollback protection: it still refuses a registry or list older than it saw.
+func TestRestoredStateKeepsRollbackProtection(t *testing.T) {
+	w := newWorld(t)
+	first := w.verifier("dev")
+	expect(t, "the first snapshot", first.Verify(w.envelope(10), w.snapshotAt(0, 20)), verifier.Valid, "")
+	l2, s2 := w.list(2, 12, nil)
+	if r := first.Status(w.payload(), w.issuer, l2, s2, w.snapshotAt(0, 20)); r.Verdict != verifier.Valid {
+		t.Fatalf("list v2: %+v", r)
+	}
+	l1, s1 := w.list(1, 11, nil)
+
+	restarted := w.verifier("dev")
+	restarted.Restore(first.State())
+	expect(t, "an older registry after a restart", restarted.Verify(w.envelope(10), w.snapshotAt(0, 18)), verifier.Invalid,
+		verifier.ReasonSnapshotRollback)
+	if r := restarted.Status(w.payload(), w.issuer, l1, s1, w.snapshotAt(0, 20)); r.Verdict != verifier.Invalid {
+		t.Fatalf("an older list after a restart: %+v", r)
+	}
+	restarted.Restore(w.verifier("dev").State())
+	if cp, ok := restarted.Accepted(); !ok || cp.TreeSize != 20 {
+		t.Fatalf("restoring an empty state moved the verifier back to %+v", cp)
+	}
+	older := w.verifier("dev")
+	expect(t, "an older verifier's snapshot", older.Verify(w.envelope(10), w.snapshotAt(0, 18)), verifier.Valid, "")
+	if r := older.Status(w.payload(), w.issuer, l1, s1, w.snapshotAt(0, 18)); r.Verdict != verifier.Valid {
+		t.Fatalf("list v1 to an older verifier: %+v", r)
+	}
+	restarted.Restore(older.State())
+	if cp, ok := restarted.Accepted(); !ok || cp.TreeSize != 20 {
+		t.Fatalf("restoring an older state moved the verifier back to %+v", cp)
+	}
+	if r := restarted.Status(w.payload(), w.issuer, l1, s1, w.snapshotAt(0, 20)); r.Verdict != verifier.Invalid {
+		t.Fatalf("restoring an older state moved the list back: %+v", r)
+	}
+}

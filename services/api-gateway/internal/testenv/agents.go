@@ -45,26 +45,27 @@ func (a *Agents) Add(t testing.TB, institutionID uuid.UUID, env string, keys ...
 func (a *Agents) SetDown(down bool) { a.mu.Lock(); a.down = down; a.mu.Unlock() }
 
 // Sign implements credential.Signers.
-func (a *Agents) Sign(_ context.Context, institutionID uuid.UUID, _ string, signed []byte, jobID string) ([]byte, error) {
+func (a *Agents) Sign(_ context.Context, institutionID uuid.UUID, _ string, signed []byte, jobID string) (credential.Signature, error) {
 	a.mu.Lock()
 	ag, down := a.by[institutionID], a.down
 	a.mu.Unlock()
 	if down {
-		return nil, errors.New("dial tcp: the agent is not answering")
+		return credential.Signature{}, errors.New("dial tcp: the agent is not answering")
 	}
 	if ag == nil {
-		return nil, &credential.AgentRefusal{Code: "NO_AGENT"}
+		return credential.Signature{}, &credential.AgentRefusal{Code: "NO_AGENT"}
 	}
 	resp, err := ag.Sign(agent.SignRequest{SigningObject: base64.RawURLEncoding.EncodeToString(signed),
 		Authorization: agent.Authorization{JobID: jobID, RequestID: uuid.NewString(), RequestedBy: "svc_issuance"}})
 	var refusal *agent.Refusal
 	if errors.As(err, &refusal) {
-		return nil, &credential.AgentRefusal{Code: refusal.Reason}
+		return credential.Signature{}, &credential.AgentRefusal{Code: refusal.Reason}
 	}
 	if err != nil {
-		return nil, err
+		return credential.Signature{}, err
 	}
-	return base64.RawURLEncoding.DecodeString(resp.Signature)
+	sig, err := base64.RawURLEncoding.DecodeString(resp.Signature)
+	return credential.Signature{Bytes: sig, AgentCounter: resp.AgentCounter}, err
 }
 
 // Issuing wires issuance into the stack before its server is built: a

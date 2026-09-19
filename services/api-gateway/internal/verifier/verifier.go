@@ -129,6 +129,45 @@ func (v *Verifier) Accepted() (snapshot.Checkpoint, bool) {
 	return *v.accepted, true
 }
 
+// State is what a verifier carries between calls: the last checkpoint it
+// accepted and the newest version of each list it has seen. A relier that
+// restarts restores it, or its rollback protection starts over.
+type State struct {
+	Accepted *snapshot.Checkpoint `json:"accepted,omitempty"`
+	Lists    map[string]int64     `json:"lists"`
+}
+
+// State returns the verifier's state, to keep.
+func (v *Verifier) State() State {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	out := State{Lists: make(map[string]int64, len(v.lists))}
+	for k, n := range v.lists {
+		out.Lists[k] = n
+	}
+	if v.accepted != nil {
+		cp := *v.accepted
+		out.Accepted = &cp
+	}
+	return out
+}
+
+// Restore resumes from a kept state. It only ever moves forward: a state
+// older than what the verifier holds changes nothing.
+func (v *Verifier) Restore(s State) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if s.Accepted != nil && (v.accepted == nil || s.Accepted.TreeSize > v.accepted.TreeSize) {
+		cp := *s.Accepted
+		v.accepted = &cp
+	}
+	for k, n := range s.Lists {
+		if n > v.lists[k] {
+			v.lists[k] = n
+		}
+	}
+}
+
 // Envelope is a PortableCredential as received: the issuer-signed bytes and
 // signature, and the receipt's.
 type Envelope struct {

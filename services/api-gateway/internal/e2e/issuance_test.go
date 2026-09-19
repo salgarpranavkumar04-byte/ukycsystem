@@ -209,18 +209,21 @@ func TestABankIssuesThroughItsOwnAgent(t *testing.T) {
 	}
 
 	// The bank's agent logged the signature, for the issuance job, requested by
-	// the issuance service; nothing else of its was used.
+	// the issuance service; nothing else of its was used. The job kept the
+	// counter of that line (§30.12).
 	records, err := agent.ReadSigningLog(bankLog)
 	must(t, err)
+	var counter int64
+	must(t, pool.QueryRow(ctx, `SELECT agent_counter FROM issuance_jobs WHERE issuance_job_id = $1`, jobID).Scan(&counter))
 	found := false
 	for _, r := range records {
 		if r.Ctx == string(signing.CtxCredential) && r.ObjectHash == digestB64 && r.JobID == jobID.String() &&
-			r.RequestedBy == "svc_issuance" && r.KeyID == credKey.KeyID() {
+			r.RequestedBy == "svc_issuance" && r.KeyID == credKey.KeyID() && r.Counter == counter {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("the bank's agent has no record of signing the credential: %+v", records)
+		t.Fatalf("the bank's agent has no record of signing the credential at counter %d: %+v", counter, records)
 	}
 
 	// The gateway publishes the credential's status list on its own: signed

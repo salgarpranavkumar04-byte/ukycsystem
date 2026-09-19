@@ -3,7 +3,8 @@
 _Last updated: 2026-09-19 — **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** by product-owner acceptance.
 **Phase 1B IN PROGRESS: Sprint 1.4 (P1.6, trust registry and signing agents) complete and pushed; its PR
 and CI are pending.** Plan and review in `docs/phase-1/sprint-1.4-plan.md`. **Sprint 1.5 (P1.7 issuance,
-P1.8 verifier) in progress: batches 1–7 of 8 done locally**, plan in `docs/phase-1/sprint-1.5-plan.md`.
+P1.8 verifier) built: all 8 batches committed locally, reviewed against the design; not yet pushed**, plan,
+review and retrospective in `docs/phase-1/sprint-1.5-plan.md`.
 Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness adapter), ask the product owner
 for the current liveness engine path._
 
@@ -279,9 +280,24 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         - `trust.SnapshotProvider` builds snapshots from the verified registry.
         - T-SIG-02…12 green, plus integration tests on real issuance, revocation, rotation and compromise.
         - `verify.sh` 674 + 38; drill 25/25; 37 of 42 mutations caught (five equivalent or layered).
-- [ ] Next after the merge: Sprint 1.4 CI green. Then Sprint 1.5 — P1.7 issuance (credentials,
-      receipts, status lists), which joins issuance receipts to reconciliation. Before P1.12 (liveness
-      adapter), ask the product owner for the liveness engine's current path.
+  - [x] Batch 8: drills, docs, and the pass against the design.
+        - `scripts/drills/issuance.sh`: the real binaries. Bank A issues through its agent; Bank B verifies
+          from outside with `trustctl credential verify` over the registry's API. Rotation, CDD refresh,
+          compromise (SUSPECT) and revocation each change the verdict. 23 checks.
+        - The pass found five gaps in committed code, all built:
+          - `agent_counter` stored;
+          - a 422 for an institution's request;
+          - assembly's own budget and the 24 h retry budget;
+          - §30.10's holder-reference cascade: a revoked reference revokes bound credentials, and a closed
+            block keeps a reference its credentials need (migration 000024).
+        - `verify.sh` 683 + 38; drills 25/25 and 23/23; 25 of 27 mutations caught (two equivalent or layered).
+        - Deferred with reasons (review in the plan): notices to reliers and authorization invalidation
+          (Sprint 1.6–1.7), an issuer cancel route (design decision), re-issuance on holder re-enrollment
+          (no re-enrollment path yet), `ukyc_verifier`'s own login (Sprint 1.6).
+- [ ] Next: open the Sprint 1.4 and 1.5 PRs (1.5 is stacked on 1.4) and get CI green. Then Sprint 1.6:
+      P1.9 (holder channel, consent and authorization) and P1.10 (transfer, holder verification and
+      delivery). Before P1.12 (liveness adapter, Sprint 1.8), ask the product owner for the liveness
+      engine's current path.
 
 ## Decisions Log
 

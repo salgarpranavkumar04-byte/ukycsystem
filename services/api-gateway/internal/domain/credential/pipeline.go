@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"ukyc/services/api-gateway/internal/crypto/signing"
+	"ukyc/services/api-gateway/internal/domain/biometricref"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/signingkey"
 	"ukyc/services/api-gateway/internal/domain/trust"
@@ -49,7 +50,8 @@ func (is *Issuer) sign(ctx context.Context, j job) error {
 	if err := is.blockStillActive(ctx, j); err != nil {
 		return err
 	}
-	sig, err := is.signers.Sign(ctx, j.institution, j.keyID, j.signingObject, j.id.String())
+	signed, err := is.signers.Sign(ctx, j.institution, j.keyID, j.signingObject, j.id.String())
+	sig := signed.Bytes
 	var refusal *AgentRefusal
 	if errors.As(err, &refusal) {
 		return fail(ReasonAgentRefused, "agent refused: %s", refusal.Code)
@@ -71,11 +73,11 @@ func (is *Issuer) sign(ctx context.Context, j job) error {
 		}
 		if key.State != signingkey.StateActive {
 			return endJobIn(ctx, u, is.service(), j, TriggerFail, ReasonKeyNotActive, "fail:"+string(j.state)+":"+j.id.String(),
-				map[string]any{"signature": sig})
+				map[string]any{"signature": sig, "agent_counter": signed.AgentCounter})
 		}
 		_, err := applier.ApplyIn(ctx, u, applier.Change[JobState]{
 			Machine: JobMachine, Table: "issuance_jobs", IDColumn: "issuance_job_id", ID: j.id, TenantID: j.tenant,
-			Columns: map[string]any{"signature": sig, "attempts": 0, "next_attempt_at": applier.Now},
+			Columns: map[string]any{"signature": sig, "agent_counter": signed.AgentCounter, "attempts": 0, "next_attempt_at": applier.Now},
 			Command: applier.Command{Trigger: TriggerSigned, Actor: is.service(), CommandID: "signed:" + j.id.String(),
 				Payload: map[string]any{"key_id": j.keyID}},
 		})
@@ -133,6 +135,9 @@ func (is *Issuer) complete(ctx context.Context, j job, rec trust.Receipt) error 
 		if j.supersedes != uuid.Nil {
 			refs = append(refs, credentialLock(j.tenant, j.supersedes))
 		}
+		if j.holderReference != nil {
+			refs = append(refs, biometricref.LockRef(j.tenant, *j.holderReference))
+		}
 		if err := u.Lock(ctx, refs...); err != nil {
 			return err
 		}
@@ -143,6 +148,18 @@ func (is *Issuer) complete(ctx context.Context, j job, rec trust.Receipt) error 
 		}
 		if blockState != string(identityblock.StateActive) {
 			return fail(ReasonBlockNotActive, "block %s is %s", j.block, blockState)
+		}
+		// A reference revoked while the job was being signed binds nothing: the
+		// credential is not issued bound to it (§30.10).
+		if j.holderReference != nil {
+			var refState string
+			if err := tx.QueryRow(ctx, `SELECT state FROM holder_biometric_references WHERE reference_id = $1`,
+				*j.holderReference).Scan(&refState); err != nil {
+				return fmt.Errorf("credential: read the holder reference: %w", err)
+			}
+			if refState != string(biometricref.StateActive) {
+				return fail(ReasonHolderReferenceRevoked, "holder reference %s is %s", *j.holderReference, refState)
+			}
 		}
 		var supersedes any
 		if j.supersedes != uuid.Nil {
@@ -159,11 +176,12 @@ func (is *Issuer) complete(ctx context.Context, j job, rec trust.Receipt) error 
 				_, err := tx.Exec(ctx, `
 					INSERT INTO credentials (credential_id, tenant_id, institution_id, issuance_job_id, lineage_id, supersedes,
 						block_id, block_version, session_id, decision_id, policy_version, signed_bytes, signature, receipt,
-						credential_digest, key_id, receipt_log_seq, status_list_id, status_index, valid_until, state)
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
+						credential_digest, key_id, receipt_log_seq, status_list_id, status_index, valid_until, state,
+						holder_reference_id)
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
 					j.credentialID, j.tenant, j.institution, j.id, j.lineageID, supersedes, j.block, j.blockVersion, j.session,
 					j.decision, j.policyVersion, j.signingObject, j.signature, receipt, j.digest, j.keyID, rec.Payload.LogSeq,
-					j.statusListID, j.statusIndex, j.validUntil, string(state))
+					j.statusListID, j.statusIndex, j.validUntil, string(state), j.holderReference)
 				if err != nil {
 					return fmt.Errorf("credential: insert credential: %w", err)
 				}

@@ -130,6 +130,20 @@ go run ./cmd/trustctl registry verify --registry <id>                    # again
 go run ./cmd/trustctl registry reconcile --registry <id> ...             # an agent's log against the registry
 ```
 
+### Issuance and verification (Phase 1B)
+
+With `INSTITUTION_AGENTS` naming each bank's agent, the gateway issues a
+credential for a VERIFIED onboarding, signed in the bank's own agent and
+receipted in the registry. `scripts/drills/issuance.sh` runs it end to end
+with the real binaries. Bank A issues; Bank B verifies from outside, reading
+nothing but the registry's API; then a planned rotation, a CDD refresh, a
+declared compromise and a revocation each change the verdict. Bank B's verifier:
+
+```bash
+UKYC_API_KEY=... go run ./cmd/trustctl credential verify --gateway <url> --registry <id> \
+  --credential <envelope and receipt, as GET /api/v1/credentials/{id} returns them> --state <file>
+```
+
 ### Running the service and tests
 
 ```bash

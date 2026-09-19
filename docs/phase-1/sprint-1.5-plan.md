@@ -1,8 +1,8 @@
 # Sprint 1.5 Plan — Issuance, Status Lists and the Isolated Verifier (P1.7, P1.8)
 
-_Status: IN PROGRESS (started 2026-09-19). Phase 1B, second sprint. Builds on Sprint 1.4 (trust registry and
-signing agents), branch `feature/phase-1b-sprint-1.5-issuance-verifier`, stacked on the Sprint 1.4 branch
-until that merges._
+_Status: BUILT, awaiting PR and CI (started and built 2026-09-19). Phase 1B, second sprint. Builds on Sprint 1.4
+(trust registry and signing agents), branch `feature/phase-1b-sprint-1.5-issuance-verifier`, stacked on the
+Sprint 1.4 branch until that merges._
 
 ## Sprint Goal
 
@@ -32,12 +32,12 @@ freshness. By the end of the sprint:
 | 5 | Gate 1B item 2 | ✅ **Credential status and lists.** Suspend, reinstate, revoke, supersede, expire, and block cascades — as events, with a projection. Status lists: 2 bits per entry, ≥ 131,072 entries, gzip, uniformly random indexes, a new list at 80%. Published within 5 minutes of a change and every 15 minutes regardless, signed by the bank's `status_signing` key, anchored as `STATUS_LIST_PUBLISHED` |
 | 6 | Gate 1B item 2 | ✅ **API.** `GET /api/v1/credentials/{credential_id}` and `/suspend · /reinstate · /revoke` for the issuer; `GET /api/v1/trust/status-lists/{issuer_institution_id}/{list_id}` for everyone (the full list, never an index). Signing-log reconciliation joins issuance receipts: a credential signature with no receipt, or a receipt with no signature, is a key-compromise indicator (T-SIG-15 complete) |
 | 7 | T-SIG-02…12, T-SIG-16 | ✅ **The isolated verifier.** A snapshot type with no dependencies, built by a snapshot provider from a verified registry at a signed checkpoint; rollback against the last accepted checkpoint is detected. `internal/verifier` runs V1–V10 (06 §20.4) and status evaluation (08 §25.2: freshness, monotonic `list_version`). Depguard forbids its importing domain or database packages |
-| 8 | Gate 1B items 2, 11 | **Drills, docs, review.** A committed drill: Bank A issues through its agent; Bank B's verifier accepts the credential; revocation, a planned key rotation, and a declared compromise (`SUSPECT`) each change the verdict as designed. Mutation checks. Docs as built. Sprint review and retrospective, including a pass against the design before it is called done |
+| 8 | Gate 1B items 2, 11 | ✅ **Drills, docs, review.** A committed drill: Bank A issues through its agent; Bank B's verifier accepts the credential; revocation, a planned key rotation, and a declared compromise (`SUSPECT`) each change the verdict as designed. Mutation checks. Docs as built. Sprint review and retrospective, including a pass against the design before it is called done. The pass found five gaps, all built here (below) |
 
 **Practical note on Batch 1 (foundations).**
 
 - **Machines.** `internal/domain/credential` holds the Issuance Job (§30.12) and Credential (§30.13)
-  machines, and the conformance suite checks both: 14 machines now.
+  machines, and the conformance suite checks both: 15 machines now.
 - **A kernel rule, made explicit.** §30.13 creates a credential ACTIVE and reinstates it to ACTIVE, but
   §30.0 rule 5 says an initial state is entered only by creation or a self-loop. The two contradict each
   other.
@@ -315,6 +315,53 @@ freshness. By the end of the sprint:
     - the head hash already covers the tree size;
     - an institution's revocation position already covers its lost capability.
 
+**Practical note on Batch 8 (drills, docs, review).**
+
+- **The drill.** `scripts/drills/issuance.sh` runs the real binaries as separate processes: the gateway with
+  its stand-in providers, a trust agent holding `registry_ops` and `trust_log`, and Bank A's and Bank B's
+  own agents.
+  - Bank A onboards a customer over the API, and the gateway's timer issues the credential through Bank A's
+    agent.
+  - Bank B verifies it from outside with `trustctl credential verify`, reading nothing but the registry's
+    API: VALID, its list anchored and ACTIVE, within validity.
+  - A planned rotation leaves it VALID. A CDD refresh re-issues under the new key and supersedes it.
+  - A declared compromise of the new key makes the new credential SUSPECT, and the first stays VALID.
+  - A revocation shows REVOKED in the next list.
+  - One changed character is INVALID, and a dev credential shown to a test verifier is INVALID.
+  - The registry verifies against the pinned root, and both agents' logs reconcile clean.
+- **`trustctl credential verify`.** It keeps the verifier's state (`--state`, a 0600 file), so a rollback
+  between runs is refused.
+  - `trust.SnapshotAt` builds the snapshot from a checkpoint and the entries it covers, wherever they were
+    read. Entries past the checkpoint stay out.
+  - `Verifier.State`/`Restore` carry the last accepted checkpoint and list versions, and never move back.
+- **The design pass (below).** Five gaps against §30.10 and §30.12, each now built and tested:
+  - The signed step stored no `agent_counter`. `Signers.Sign` now returns the agent's counter with the
+    signature, and the job stores it; the end-to-end test matches it to the agent's own log line.
+  - An institution's explicit request was not answered at once (§30.12: "422 with reason"). It now is, for
+    an issuer that may not issue, a missing key and a missing holder reference. A request for a job that
+    already exists still returns it.
+  - Assembly had no budget of its own (`WORKER(5)`). It now has one.
+  - The retry budget was about 5 h, not the design's 24 h. It is now 33 attempts, about a day.
+  - §30.10's REVOKED row (credentials bound to a revoked reference → REVOKED) and Phase 1A's forward note (a
+    closed block's reference is kept until its credentials end) were not built. Migration 000024 records
+    each credential's reference.
+    - A consent dependent revokes bound credentials when enrollment consent is withdrawn.
+    - A closed block keeps a reference a live credential needs, and archiving ends it.
+    - Completion refuses a reference revoked while the job was being signed.
+- **A simplification.** `SnapshotProvider.Latest` repeated `SnapshotAt`'s check that the registry is not
+  behind the verifier, so a mutation of either copy survived. The copy in `Latest` is gone.
+- **Mutation checks.** 27, all but two caught.
+  - The first pass caught 15 of 15. One of them was at first "caught" only by a compile error, and was
+    rerun as a mutation that compiles.
+  - A second pass over the holder-reference work: 12, with one survivor that was a missing test (a
+    revoked block with a live bound credential), now written.
+  - Two survive as equivalent or layered:
+    - the consent dependent's type filter (only an enrollment consent can back a reference);
+    - the validity term in the close check (archive ends such a reference anyway).
+- **The drill found a timing assumption.** The first full run waited 60 s for a relier to see the
+  compromise. A relier sees it only once a checkpoint covers it: within the 60 s interval plus the sweep
+  that issues it. The drill now allows 90 s, as its other steps do.
+
 ## Decisions Recorded Up Front
 
 | Topic | Decision |
@@ -332,11 +379,101 @@ freshness. By the end of the sprint:
 
 ## Definition of Done (Sprint 1.5)
 
-- [ ] Every batch merged with CI green
-- [ ] Issuance Job and Credential machines in the conformance suite
-- [ ] T-SM-11, T-TR-25, T-FR-08…10, T-SIG-02…12, T-SIG-15 (receipts), T-SIG-16 green
-- [ ] A reviewed pass against the design (04 §14, 06 §20.4, 08 §25, 10 §30.12–30.13, 11 §33) before the sprint is called done
-- [ ] `docs/phase-status.md` and this plan updated as built
+- [ ] Every batch merged with CI green. Every commit is verified locally with `verify.sh`; the branch is
+      stacked on Sprint 1.4's, whose PR and CI are still pending
+- [x] Issuance Job and Credential machines in the conformance suite
+- [x] T-SM-11, T-TR-25, T-FR-08…10, T-SIG-02…12, T-SIG-15 (receipts), T-SIG-16 green
+- [x] A reviewed pass against the design (04 §14, 06 §20.4, 08 §25, 10 §30.12–30.13, 11 §33) before the sprint is
+      called done. It found five gaps, built in batch 8; the rest is built or deferred below with a reason
+- [x] `docs/phase-status.md` and this plan updated as built
+
+## Sprint Review
+
+**Delivered (2026-09-19):** all eight batches. Commits `73be3d5` (plan), `d4caacf`, `442c758`, `a4c2562`,
+`e553cf9`, `9b159ff`, `ca4fc50`, `55b61aa`, `4a356fe`, and the batch 8 commit.
+
+- **The sprint goal is met.** Bank A issues a credential that Bank B checks without trusting the platform's
+  word for anything but freshness:
+  - signed in Bank A's own agent;
+  - receipted in the registry;
+  - its status in an issuer-signed, anchored list;
+  - verified by a verifier that imports neither the domain nor the database, over bytes Bank B read from
+    the registry's public API.
+- **What an institution can do now.** Issue on its policy, automatically or on request; read its jobs and
+  credentials; suspend, reinstate and revoke; publish its lists. It can also reconcile its agent's log
+  against the registry, credentials and lists included.
+- **What a relier can do now.** Verify a credential from outside, with rollback protection that survives a
+  restart.
+- **Scale.**
+  - 24 migrations; 44 API routes.
+  - 15 state machines in the conformance suite.
+  - 44 packages in the standard run (683 tests) and 38 tests under the dev tag.
+  - Two process drills: the trust registry (25 checks) and issuance (23 checks).
+- **Mutation checks this sprint.** 181 across the batches. Every survivor was either a missing test, now
+  written, or recorded as a second layer of the same control or an equivalent mutation.
+
+**The pass against the design.** Section by section, every row and field: built, or deferred with a
+reason.
+
+| Section | Result |
+|---|---|
+| §30.12 Issuance Job, all nine rows | Built. The pass found four gaps, built in batch 8: `agent_counter` not stored; no 422 for an institution's request; no assembly budget; a 5 h retry budget, not 24 h. "Agent dedupes on `job_id`" is Ed25519's determinism (batch 4 note). "Alert when a signature exists without a credential": the orphan digest is recorded, and reconciliation reports it (a warning when known, critical otherwise). Pushing alerts is Phase 2 observability, as Sprint 1.4 recorded. "Or issuer cancels": the machine allows it, but §34.2 C has no cancel route, so no API; left for the design to decide (backlog) |
+| §30.13 Credential, all seven rows | Built: issuance, suspend, reinstate (EXPIRED past validity), revoke from four states, supersede, expire. Each is an event, the projection and the list marked dirty. **Deferred:** "notice" to reliers, because there are no reliers to notify until reliance links (P1.10–P1.11, Sprints 1.6–1.7). Also deferred: "open authorizations → INVALIDATED", because authorizations arrive with the transfer (P1.9–P1.10, Sprint 1.6) |
+| §30.10 Holder Biometric Reference, where it touches credentials | The pass found this missing, and batch 8 built it: a revoked reference revokes its bound credentials; a closed block keeps a reference its credentials need; completion refuses a reference revoked meanwhile. Phase 1A's forward note had asked for the second |
+| 04 §14.1–14.4 | Built: two records, PortableCredential v1, salted commitments, the validity minimum. Deviation, recorded: document commitments use the keyed material digest |
+| 04 §14.5 re-issuance | Built: material change, non-material refresh, compromise (re-verify, then revoke or supersede), rotation (unchanged). **Deferred:** re-issuance on holder re-enrollment. No re-enrollment path exists: enrollment is admitted only in an INITIAL session into a PROVISIONAL block (migration 000014). When one is designed, its issuance continues the lineage as any re-issuance does |
+| 04 §14.6 reliance basis | Refused until P1.11 (decision recorded up front) |
+| 04 §14.7 flow | Built as written |
+| 06 §20.4 V1–V10 and the output contract | Built (batch 7), and run from outside in batch 8 |
+| 08 §25.1–25.2, §25.5 | Built: status events, projection, lists, reasons. **Deferred:** notices; transfer `INCONCLUSIVE` on a revoked reference (Sprint 1.6) |
+| 08 §25.3–25.4 | Point-of-reuse checks belong to the transfer (Sprint 1.6). Nothing is cached in Valkey, so the cache rule holds trivially |
+| 08 §25.6 | Unmeasured by design (Phase 6). Publication runs within the publisher's tick; the drill sees a revocation within 90 s |
+| 11 §33.2 `ukyc_verifier` | The role and its grants exist. **Deferred:** a login DSN and a separate pool. No relier verification runs inside the gateway until the transfer (Sprint 1.6); until then `trustctl` verifies over the API |
+| 11 §33.3 catalogue | Built. Recorded deviations: `credential_disclosures` and `status_list_allocations` are keyed by job, because both are written at assembly, before the credential exists, and are released if the job fails; `score_result_id` is reached through `decision_id`; list versions are a separate table; `holder_reference_id` is added (batch 8) |
+| 11 §33.4 K1, K2 | Built by trigger, and extended in batch 8 to the holder binding |
+| 12 §34.2 C, H | Built: six routes and the list route. No per-index route |
+
+- **Defects found in code already committed.**
+  - `agent_counter` was never stored (batch 4b).
+  - The retry budget was a quarter of the design's (batch 4b).
+  - An institution's request was answered by a later FAILED job rather than a 422 (batch 6).
+  - `SnapshotProvider.Latest` duplicated a check (batch 7).
+  - Found by the drill: `agentclient`'s changed error message broke the Sprint 1.4 drill (batch 4b).
+- **Carried forward, recorded rather than hidden.**
+  - Notices to reliers, and authorizations invalidated by revocation (Sprint 1.6–1.7).
+  - A cancel route for the issuer (design decision, backlog).
+  - Re-issuance on holder re-enrollment (no re-enrollment path yet).
+  - `ukyc_verifier`'s own login (Sprint 1.6).
+  - The gateway's wiring of the credential consent dependent is not tested on its own. `testenv` wires it
+    the same way, and the credential tests use that wiring.
+  - `trustctl credential verify` has no unit tests of its own; the drill covers it.
+
+## Retrospective
+
+- **What went well.**
+  - The pass against the design was done before calling the sprint done, as Sprint 1.4's retrospective
+    asked. It found five gaps in committed code, and all five are built.
+  - The verifier's isolation held under test: a mutation that imports the domain fails depguard, and so
+    does one that reaches it through a dependency.
+  - Running Bank B's verifier as a separate process over the public API proved what the in-process tests
+    could only claim: nothing but bytes crosses to the relier.
+  - Mutation survivors kept pointing at real gaps (a restore from a non-empty older state, entries past the
+    checkpoint, a revoked block with a live bound credential), and each gained a test.
+- **What went badly.**
+  - My first list of deferrals put the holder-reference cascade in Sprint 1.6 without reading §30.10's
+    row. The row's DB effect lands on credentials, and Phase 1A's own note pointed it at Phase 1B. The
+    pass read the new machines' tables, but not the effects other machines' tables have on the new
+    aggregates.
+  - The issuance drill failed its first two runs on its own assumptions: a policy without a CDD-refresh
+    context, then a 60 s wait for a checkpoint-bounded view. Each run takes minutes.
+  - One mutation counted as caught had only failed to compile. The script flagged it, and it was rerun.
+  - Sprint 1.4's branch still has no CI run. Sprint 1.5 is stacked on it, so two sprints of work await one
+    CI result.
+- **Change for the next sprint.**
+  - In the design pass, search every state table for effects on the sprint's new aggregates (their names
+    across §30), not only their own tables. Follow every "Phase 1B …" forward note in earlier sections.
+  - Open the Sprint 1.4 and 1.5 PRs and get CI green before Sprint 1.6 starts.
+  - Before P1.12 (Sprint 1.8), ask the product owner for the liveness engine's current path.
 
 ## Out of Scope
 

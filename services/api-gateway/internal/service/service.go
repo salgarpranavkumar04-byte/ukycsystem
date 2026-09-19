@@ -211,7 +211,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, err
 	}
-	consents, err := consent.NewConsents(app, pool, actor, references.ConsentDependent())
+	consents, err := consent.NewConsents(app, pool, actor, references.ConsentDependent(), credential.ConsentDependent(issuanceActor))
 	if err != nil {
 		return nil, err
 	}

@@ -191,7 +191,7 @@ type meddling struct {
 	before func()
 }
 
-func (m *meddling) Sign(ctx context.Context, inst uuid.UUID, keyID string, signed []byte, jobID string) ([]byte, error) {
+func (m *meddling) Sign(ctx context.Context, inst uuid.UUID, keyID string, signed []byte, jobID string) (credential.Signature, error) {
 	if m.before != nil {
 		m.before()
 		m.before = nil

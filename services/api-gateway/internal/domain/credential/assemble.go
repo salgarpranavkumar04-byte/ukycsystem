@@ -85,6 +85,7 @@ type evidenceRow struct {
 }
 
 type holderReference struct {
+	id         uuid.UUID
 	enrolledAt time.Time
 	expiresAt  *time.Time
 }
@@ -113,28 +114,9 @@ func (is *Issuer) assemble(ctx context.Context, j job) error {
 	case block.CurrentVersionNo != j.blockVersion:
 		return fail(ReasonBlockVersionSuperseded, "block %s is at version %d, the job is for %d", j.block, block.CurrentVersionNo, j.blockVersion)
 	}
-	inst, registry, err := trust.LoadInstitution(ctx, is.db, j.institution)
-	if err != nil && !fsm.IsCode(err, fsm.CodeNotFound) {
-		return err
-	}
-	if err != nil || registry != is.opts.RegistryID || inst.State != institution.StateActive || !inst.CanIssue {
-		return fail(ReasonIssuerCannotIssue, "institution %s may not issue in registry %s", j.institution, is.opts.RegistryID)
-	}
-	key, ok, err := trust.ActiveKey(ctx, is.db, is.opts.RegistryID, j.institution, signing.PurposeCredentialSigning)
-	switch {
-	case err != nil:
-		return err
-	case !ok:
-		return fail(ReasonNoActiveKey, "institution %s has no ACTIVE credential_signing key", j.institution)
-	case key.Environment != is.opts.Env:
-		return fail(ReasonKeyEnvMismatch, "key %s is a %s key; this deployment is %s", key.KeyID, key.Environment, is.opts.Env)
-	}
-	ref, hasRef, err := is.holderReference(ctx, j)
+	key, ref, hasRef, err := is.canIssue(ctx, j, iss.RequireHolderBinding)
 	if err != nil {
 		return err
-	}
-	if iss.RequireHolderBinding && !hasRef {
-		return fail(ReasonNoHolderReference, "block %s has no ACTIVE holder biometric reference", j.block)
 	}
 
 	claims, err := is.claims.ReadClaims(ctx, j.tenant, j.block, j.blockVersion, keyprovider.DecryptAuthorization{
@@ -261,16 +243,19 @@ func (is *Issuer) assemble(ctx context.Context, j job) error {
 				return fmt.Errorf("credential: record an evidence commitment: %w", err)
 			}
 		}
-		var supersedesCol any
+		var supersedesCol, referenceCol any
 		if supersedes != uuid.Nil {
 			supersedesCol = supersedes
+		}
+		if hasRef {
+			referenceCol = ref.id
 		}
 		_, err = applier.ApplyIn(ctx, u, applier.Change[JobState]{
 			Machine: JobMachine, Table: "issuance_jobs", IDColumn: "issuance_job_id", ID: j.id, TenantID: j.tenant,
 			Columns: map[string]any{
 				"credential_id": credentialID, "lineage_id": lineage, "supersedes": supersedesCol, "key_id": key.KeyID,
 				"signing_object": signed, "credential_digest": digest[:], "status_list_id": listID, "status_index": index,
-				"valid_until": validUntil, "attempts": 0, "next_attempt_at": applier.Now,
+				"valid_until": validUntil, "holder_reference_id": referenceCol, "attempts": 0, "next_attempt_at": applier.Now,
 			},
 			Command: applier.Command{Trigger: TriggerAssemble, Actor: is.service(), CommandID: "assemble:" + j.id.String(),
 				PolicyVersion: j.policyVersion,
@@ -386,6 +371,41 @@ func (is *Issuer) draft(j job, portableClaims []string, claims identityblock.Cla
 	return payload, openings, nil
 }
 
+// canIssue is §30.12's request preconditions, which assembly re-checks: the
+// issuer ACTIVE in the registry and able to issue, an ACTIVE credential_signing
+// key in this environment, and — when policy requires it — the block's ACTIVE
+// holder reference. It returns the key and the reference.
+func (is *Issuer) canIssue(ctx context.Context, j job, requireHolderBinding bool) (trust.KeyRow, holderReference, bool, error) {
+	inst, registry, err := trust.LoadInstitution(ctx, is.db, j.institution)
+	if err != nil && !fsm.IsCode(err, fsm.CodeNotFound) {
+		return trust.KeyRow{}, holderReference{}, false, err
+	}
+	if err != nil || registry != is.opts.RegistryID || inst.State != institution.StateActive || !inst.CanIssue {
+		return trust.KeyRow{}, holderReference{}, false,
+			fail(ReasonIssuerCannotIssue, "institution %s may not issue in registry %s", j.institution, is.opts.RegistryID)
+	}
+	key, ok, err := trust.ActiveKey(ctx, is.db, is.opts.RegistryID, j.institution, signing.PurposeCredentialSigning)
+	switch {
+	case err != nil:
+		return trust.KeyRow{}, holderReference{}, false, err
+	case !ok:
+		return trust.KeyRow{}, holderReference{}, false,
+			fail(ReasonNoActiveKey, "institution %s has no ACTIVE credential_signing key", j.institution)
+	case key.Environment != is.opts.Env:
+		return trust.KeyRow{}, holderReference{}, false,
+			fail(ReasonKeyEnvMismatch, "key %s is a %s key; this deployment is %s", key.KeyID, key.Environment, is.opts.Env)
+	}
+	ref, hasRef, err := is.holderReference(ctx, j)
+	if err != nil {
+		return trust.KeyRow{}, holderReference{}, false, err
+	}
+	if requireHolderBinding && !hasRef {
+		return trust.KeyRow{}, holderReference{}, false,
+			fail(ReasonNoHolderReference, "block %s has no ACTIVE holder biometric reference", j.block)
+	}
+	return key, ref, hasRef, nil
+}
+
 // passed is the latest PASS evidence of a type, or nil.
 func passed(evidence []evidenceRow, typ string) *evidenceRow {
 	var out *evidenceRow
@@ -492,9 +512,9 @@ func (is *Issuer) evidence(ctx context.Context, j job) ([]evidenceRow, error) {
 func (is *Issuer) holderReference(ctx context.Context, j job) (holderReference, bool, error) {
 	var r holderReference
 	err := is.db.QueryRow(ctx, `
-		SELECT enrolled_at, expires_at FROM holder_biometric_references
+		SELECT reference_id, enrolled_at, expires_at FROM holder_biometric_references
 		 WHERE tenant_id = $1 AND block_id = $2 AND state = 'ACTIVE'
-		 ORDER BY enrolled_at DESC LIMIT 1`, j.tenant, j.block).Scan(&r.enrolledAt, &r.expiresAt)
+		 ORDER BY enrolled_at DESC LIMIT 1`, j.tenant, j.block).Scan(&r.id, &r.enrolledAt, &r.expiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return holderReference{}, false, nil
 	}
