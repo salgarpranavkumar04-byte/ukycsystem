@@ -621,6 +621,13 @@ stateDiagram-v2
 | REQUESTED, PAYLOAD_ASSEMBLED, SIGNATURE_PENDING, RECEIPT_PENDING | FAILED | Non-retryable error or retry budget exhausted | SYS:issuance | — | `STD` + release status index; destroy C5 DEK; if signed: record `orphan_signature_digest` for reconciliation | IssuanceFailed | ISSUANCE_FAILED | NONE | CMD | Alert when a signature exists without a credential |
 | REQUESTED, PAYLOAD_ASSEMBLED | CANCELLED | Block suspended / revoked / closed, or issuer cancels | SYS:orchestrator / ISSUER | Not yet dispatched to agent | `STD` + release index; destroy C5 DEK | IssuanceCancelled | ISSUANCE_CANCELLED | CLIENT / NONE | IK / CMD | Already dispatched → cannot cancel; goes FAILED on completion check |
 
+**Implementation note (Sprint 1.5 batch 4).** The request row's issuer, key and holder-reference
+preconditions are evaluated at assembly for jobs the orchestrator requests. A job that cannot proceed
+then ends FAILED with its reason (`ISSUER_CANNOT_ISSUE`, `NO_ACTIVE_KEY`, `NO_HOLDER_REFERENCE`) rather
+than being silently not requested. A job for a block version a refresh has since replaced fails
+`BLOCK_VERSION_SUPERSEDED`. The agent's dedupe on `job_id` is Ed25519's determinism: a retried request
+signs the same bytes to the same signature, logged again under the same job.
+
 **Implementation note (Sprint 1.5 batch 1).** `complete` emits `IssuanceCompleted` / `ISSUANCE_COMPLETED`.
 The credential it creates emits `CredentialIssued` in the same unit, and an event name belongs to one
 aggregate.

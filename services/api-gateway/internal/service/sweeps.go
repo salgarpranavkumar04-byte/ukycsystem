@@ -11,6 +11,7 @@ import (
 
 	"ukyc/services/api-gateway/internal/domain/biometricref"
 	"ukyc/services/api-gateway/internal/domain/consent"
+	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
@@ -40,6 +41,9 @@ type sweeps struct {
 	governance *trust.Governance
 	// reconciler compares the trust agent's signing log with the registry.
 	reconciler *reconcile.Runner
+	// issuer requests and advances issuance jobs, when institutions issue.
+	issuer   *credential.Issuer
+	policies *onboarding.PolicySet
 }
 
 const (
@@ -91,12 +95,31 @@ func jobs(unit time.Duration, s sweeps) []Job {
 			return s.governance.RetireDue(ctx, trust.DefaultRetireGrace, 100)
 		}})
 	}
+	if s.issuer != nil {
+		// 04 §14.7: a VERIFIED session under an issuing policy gets its job,
+		// and due jobs move through assembly, signing and receipt.
+		all = append(all,
+			Job{Name: "issuance-requests", Every: unit, Run: s.requestIssuance},
+			Job{Name: "issuance-worker", Every: unit, Run: func(ctx context.Context) (int, error) {
+				return s.issuer.RunDue(ctx, s.tenants, batch)
+			}})
+	}
 	if s.reconciler != nil {
 		// T-SIG-15: every registry signature the trust agent's key made must be
 		// in its signing log, and every logged signature in the registry.
 		all = append(all, Job{Name: "signing-log-reconciliation", Every: 60 * unit, Run: s.reconciler.Run})
 	}
 	return all
+}
+
+func (s sweeps) requestIssuance(ctx context.Context) (int, error) {
+	var issuing []credential.IssuingPolicy
+	for _, p := range s.policies.All() {
+		if iss, ok := p.Issuance(); ok && iss.IssueCredential {
+			issuing = append(issuing, credential.IssuingPolicy{InstitutionID: p.InstitutionID(), Version: p.Version()})
+		}
+	}
+	return s.issuer.RequestDue(ctx, issuing, s.tenants, batch)
 }
 
 type item struct{ tenant, id uuid.UUID }

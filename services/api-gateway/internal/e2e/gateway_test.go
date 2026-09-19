@@ -85,6 +85,20 @@ func newGateway(t *testing.T) *gateway {
 // configure, when given, adjusts the settings before the service is built.
 func newGatewayWith(t *testing.T, trustAgent *service.TrustAgent, configure func(*service.Settings)) *gateway {
 	t.Helper()
+	return newGatewayFor(t, trustAgent, nil, configure)
+}
+
+// servedInstitution is an institution that exists before the gateway starts —
+// registered in its trust registry — with the policy it runs under.
+type servedInstitution struct {
+	tenantID, institutionID uuid.UUID
+	policy                  string
+}
+
+// newGatewayFor builds a gateway for an institution: a new one, inserted
+// directly, or one already registered.
+func newGatewayFor(t *testing.T, trustAgent *service.TrustAgent, existing *servedInstitution, configure func(*service.Settings)) *gateway {
+	t.Helper()
 	ctx := context.Background()
 	pool := connect(t, "APP_DSN")
 	migrator := connect(t, "MIGRATE_DSN")
@@ -95,11 +109,16 @@ func newGatewayWith(t *testing.T, trustAgent *service.TrustAgent, configure func
 	_, err = migrator.Exec(ctx, devwiring.SeedIssuerSQL, args...)
 	must(t, err)
 
-	_, err = pool.Exec(ctx, `INSERT INTO tenants (tenant_id, kind, status, display_name) VALUES ($1,'INSTITUTION','ACTIVE','gateway bank')`, g.tenantID)
-	must(t, err)
-	_, err = pool.Exec(ctx, `INSERT INTO institutions (institution_id, tenant_id, legal_entity_ref, display_name, state, environment)
-		VALUES ($1,$2,$3,'Gateway Bank','ACTIVE','dev')`, g.instID, g.tenantID, "LEI-"+g.instID.String())
-	must(t, err)
+	policy := fmt.Sprintf(policyYAML, g.instID)
+	if existing != nil {
+		g.tenantID, g.instID, policy = existing.tenantID, existing.institutionID, existing.policy
+	} else {
+		_, err = pool.Exec(ctx, `INSERT INTO tenants (tenant_id, kind, status, display_name) VALUES ($1,'INSTITUTION','ACTIVE','gateway bank')`, g.tenantID)
+		must(t, err)
+		_, err = pool.Exec(ctx, `INSERT INTO institutions (institution_id, tenant_id, legal_entity_ref, display_name, state, environment)
+			VALUES ($1,$2,$3,'Gateway Bank','ACTIVE','dev')`, g.instID, g.tenantID, "LEI-"+g.instID.String())
+		must(t, err)
+	}
 
 	// The trust material a gateway starts with, created exactly as trustctl
 	// creates it.
@@ -118,7 +137,7 @@ func newGatewayWith(t *testing.T, trustAgent *service.TrustAgent, configure func
 	}
 
 	policies := t.TempDir()
-	must(t, os.WriteFile(filepath.Join(policies, "gateway-bank.yaml"), []byte(fmt.Sprintf(policyYAML, g.instID)), 0o600))
+	must(t, os.WriteFile(filepath.Join(policies, "gateway-bank.yaml"), []byte(policy), 0o600))
 
 	logger := slog.New(slog.NewJSONHandler(g.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	settings := service.Settings{
@@ -452,10 +471,14 @@ func TestTheGatewaySignsCheckpointsThroughTheTrustAgent(t *testing.T) {
 
 // trustAgent starts a trust-mode agent over mTLS for a registry, and returns
 // how the gateway reaches it and the key it holds.
+//
+// Its development PKI also issues a certificate for an agent named "bank", in
+// the directory of CAFile, so an institution's agent can be served under the
+// same CA the gateway trusts.
 func trustAgent(t *testing.T, registryID string, more ...signing.Purpose) (*service.TrustAgent, *signing.LocalSigner) {
 	t.Helper()
 	pki := t.TempDir()
-	must(t, agent.DevPKI(pki, []string{"trust"}, time.Hour))
+	must(t, agent.DevPKI(pki, []string{"trust", "bank"}, time.Hour))
 	platformKey := func(p signing.Purpose) *signing.LocalSigner {
 		_, priv, err := ed25519.GenerateKey(rand.Reader)
 		must(t, err)

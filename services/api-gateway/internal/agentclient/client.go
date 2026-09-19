@@ -139,6 +139,9 @@ func (c *Client) Signer(ctx context.Context, purpose signing.Purpose) (*Signer, 
 	return nil, fmt.Errorf("agentclient: the agent holds %d %s keys; name one", len(found), purpose)
 }
 
+// ErrKeyNotHeld means the agent does not hold the key asked for.
+var ErrKeyNotHeld = errors.New("agentclient: the agent holds no key")
+
 // SignerFor returns a signer for one named key the agent holds.
 func (c *Client) SignerFor(ctx context.Context, keyID string) (*Signer, error) {
 	keys, err := c.Keys(ctx)
@@ -150,7 +153,7 @@ func (c *Client) SignerFor(ctx context.Context, keyID string) (*Signer, error) {
 			return c.signerOf(k)
 		}
 	}
-	return nil, fmt.Errorf("agentclient: the agent holds no key %q", keyID)
+	return nil, fmt.Errorf("%w %q", ErrKeyNotHeld, keyID)
 }
 
 func (c *Client) signerOf(k agent.PublicKey) (*Signer, error) {

@@ -3,7 +3,7 @@
 _Last updated: 2026-09-19 — **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** by product-owner acceptance.
 **Phase 1B IN PROGRESS: Sprint 1.4 (P1.6, trust registry and signing agents) complete and pushed; its PR
 and CI are pending.** Plan and review in `docs/phase-1/sprint-1.4-plan.md`. **Sprint 1.5 (P1.7 issuance,
-P1.8 verifier) in progress: batches 1–3 of 8 done locally**, plan in `docs/phase-1/sprint-1.5-plan.md`.
+P1.8 verifier) in progress: batches 1–4 of 8 done locally**, plan in `docs/phase-1/sprint-1.5-plan.md`.
 Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness adapter), ask the product owner
 for the current liveness engine path._
 
@@ -255,6 +255,13 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         - Replays return the same receipt. The projection re-checks every `CREDENTIAL_LOGGED`, and the
           trust agent's receipts are reconciled.
         - Migration 000022. `verify.sh` 621 + 37; 19 mutations caught.
+  - [x] Batch 4: the issuance pipeline.
+        - The policy `issuance` section.
+        - Request, assembly (commitments, encrypted disclosures, random status index, §14.4 validity),
+          signing in the bank's own agent, receipt and completion. A leased worker with backoff.
+        - Failures leave no credential and keep orphan signature digests; cancellation follows the block.
+        - T-FR-08…10 green; an end-to-end issuance over mTLS. `verify.sh` 638 + 38;
+          drill 25/25; 30 of 31 mutations caught (one layered survivor).
 - [ ] Next after the merge: Sprint 1.4 CI green. Then Sprint 1.5 — P1.7 issuance (credentials,
       receipts, status lists), which joins issuance receipts to reconciliation. Before P1.12 (liveness
       adapter), ask the product owner for the liveness engine's current path.

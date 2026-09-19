@@ -99,3 +99,34 @@ func TestEachInstitutionReachesOnlyItsOwnAgent(t *testing.T) {
 		t.Fatalf("an institution with no agent: %v", err)
 	}
 }
+
+// trustctl prints this refusal to operators, and the drill reads it: the key
+// is named as before, and callers can still test for it.
+func TestAKeyNotHeldIsNamed(t *testing.T) {
+	ctx := context.Background()
+	pki := t.TempDir()
+	must(t, agent.DevPKI(pki, []string{"bank-a"}, time.Hour))
+	log, err := agent.OpenSigningLog(filepath.Join(t.TempDir(), "signing-log.jsonl"))
+	must(t, err)
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	k, err := signing.NewLocalSigner("bank-a.credential_signing.v1", signing.PurposeCredentialSigning, priv)
+	must(t, err)
+	a, err := agent.New(agent.Config{Mode: agent.ModeInstitution, InstitutionID: "bank-a", Environment: "dev", PerMinute: 10, PerDay: 10},
+		[]agent.Key{k}, log)
+	must(t, err)
+	tlsConfig, err := agent.ServerTLS(filepath.Join(pki, "agent-bank-a.pem"), filepath.Join(pki, "agent-bank-a.key"), filepath.Join(pki, "ca.pem"))
+	must(t, err)
+	srv := httptest.NewUnstartedServer(a.Handler())
+	srv.TLS = tlsConfig
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	cfg, err := agent.ClientTLS(filepath.Join(pki, "ca.pem"), filepath.Join(pki, "core.pem"), filepath.Join(pki, "core.key"), agent.ServerName("bank-a"))
+	must(t, err)
+	c, err := agentclient.New(srv.URL, cfg, "prin_bank-admin")
+	must(t, err)
+	_, err = c.SignerFor(ctx, "bank-a.credential_signing.v9")
+	if !errors.Is(err, agentclient.ErrKeyNotHeld) || !strings.Contains(err.Error(), `holds no key "bank-a.credential_signing.v9"`) {
+		t.Fatalf("a key the agent does not hold: %v", err)
+	}
+}

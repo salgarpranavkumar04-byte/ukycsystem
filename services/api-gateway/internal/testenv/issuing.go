@@ -1,0 +1,145 @@
+package testenv
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"ukyc/services/api-gateway/internal/crypto/keyprovider"
+	"ukyc/services/api-gateway/internal/crypto/signing"
+	"ukyc/services/api-gateway/internal/domain/policy"
+	"ukyc/services/api-gateway/internal/domain/trust"
+)
+
+// IssuingTenant is an institution registered in the stack's trust registry,
+// approved to issue, with an ACTIVE credential_signing key.
+type IssuingTenant struct {
+	Tenant
+	Admin         *signing.LocalSigner
+	CredentialKey *signing.LocalSigner
+}
+
+const issuanceSection = `issuance:
+  issue_credential: true
+  portable_claims: [legal_name, date_of_birth, subject_token]
+  max_credential_age_days: 365
+  require_holder_binding: %t
+`
+
+// LocalKey is a fresh Ed25519 key of a purpose, held in process.
+func LocalKey(t testing.TB, id string, purpose signing.Purpose) *signing.LocalSigner {
+	t.Helper()
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	k, err := signing.NewLocalSigner(id, purpose, private)
+	must(t, err)
+	return k
+}
+
+// IssuingTenant registers an institution through governance, the way
+// trustctl and the API do: registered with its admin key, the key proven,
+// approved to issue, a credential_signing key registered with the admin
+// co-signature and activated. Its policy issues credentials.
+func (s *Stack) IssuingTenant(t testing.TB, requireHolderBinding bool) IssuingTenant {
+	t.Helper()
+	ctx := context.Background()
+	const gov = "prin_testenv-governance"
+	registryID := s.Registry.RegistryID()
+	admin := LocalKey(t, "admin-"+uuid.NewString()[:8], signing.PurposeInstitutionAdmin)
+	reg, err := s.Governance.Register(ctx, trust.RegisterRequest{
+		LegalEntityRef: "LEI-" + uuid.NewString(), DisplayName: "Issuing Bank", Environment: "dev",
+		AdminKeyID: admin.KeyID(), AdminPublicKey: admin.PublicKey(), CanIssue: true, CanRely: true,
+		Principal: gov, CommandID: uuid.NewString(),
+	})
+	must(t, err)
+	pop, err := trust.PoPFor(registryID, reg.InstitutionID, admin.KeyID(), signing.PurposeInstitutionAdmin, admin.PublicKey(), "dev", reg.Nonce)
+	must(t, err)
+	popSig, err := admin.Sign(pop)
+	must(t, err)
+	must(t, s.Governance.SubmitAdminProof(ctx, trust.AdminProofRequest{InstitutionID: reg.InstitutionID, Nonce: reg.Nonce,
+		Signature: popSig, Principal: gov, CommandID: uuid.NewString()}))
+	must(t, s.Governance.Approve(ctx, trust.DecisionRequest{InstitutionID: reg.InstitutionID, ReasonCode: "DUE_DILIGENCE_COMPLETE",
+		CanIssue: true, CanRely: true, Principal: gov, CommandID: uuid.NewString()}))
+
+	key := s.RegisterKey(t, reg.InstitutionID, admin, signing.PurposeCredentialSigning, 1, nil)
+	s.ActivateKey(t, key.KeyID())
+
+	tn := Tenant{ID: reg.TenantID, InstitutionID: reg.InstitutionID}
+	for _, p := range keyprovider.KEKPurposes() {
+		_, err := s.Keys.GenerateKEK(tn.InstitutionID.String(), p)
+		must(t, err)
+	}
+	pol, err := policy.Parse([]byte(fmt.Sprintf(policyTemplate, tn.InstitutionID)+fmt.Sprintf(issuanceSection, requireHolderBinding)), "dev")
+	must(t, err)
+	must(t, s.Policies.Add(pol))
+	return IssuingTenant{Tenant: tn, Admin: admin, CredentialKey: key}
+}
+
+// RegisterKey registers a new key of an institution's, co-signed by its admin
+// key and, when it replaces one, vouched for by the key it replaces.
+func (s *Stack) RegisterKey(t testing.TB, institutionID uuid.UUID, admin *signing.LocalSigner, purpose signing.Purpose, version int,
+	predecessor *signing.LocalSigner) *signing.LocalSigner {
+	t.Helper()
+	ctx := context.Background()
+	key := LocalKey(t, fmt.Sprintf("%s.%s.v%d", institutionID, purpose, version), purpose)
+	nonce, _, err := s.Governance.IssueKeyNonce(ctx, institutionID, uuid.NewString())
+	must(t, err)
+	r := trust.KeyRecord{
+		RegistryID: s.Registry.RegistryID(), InstitutionID: institutionID.String(), KeyID: key.KeyID(), Purpose: string(purpose),
+		Alg: string(signing.Ed25519), PublicKey: base64.RawURLEncoding.EncodeToString(key.PublicKey()), Environment: "dev",
+		ValidUntil: time.Now().Add(180 * 24 * time.Hour).UTC().Format(time.RFC3339), RegistryNonce: nonce,
+	}
+	if predecessor != nil {
+		r.PreviousKeyID = predecessor.KeyID()
+	}
+	pop, err := r.PoP()
+	must(t, err)
+	popSig, err := key.Sign(pop)
+	must(t, err)
+	cosign, err := r.Cosign(admin.KeyID())
+	must(t, err)
+	cosignSig, err := admin.Sign(cosign)
+	must(t, err)
+	req := trust.KeyRegistrationRequest{Record: r, PoPSignature: popSig, AdminSignature: cosignSig,
+		InstitutionID: institutionID, Principal: "prin_testenv-bank-admin", CommandID: uuid.NewString()}
+	if predecessor != nil {
+		cont, err := r.Continuity()
+		must(t, err)
+		req.ContinuitySignature, err = predecessor.Sign(cont)
+		must(t, err)
+	}
+	_, _, err = s.Governance.RegisterKey(ctx, req)
+	must(t, err)
+	return key
+}
+
+// ActivateKey is governance approving a registered key.
+func (s *Stack) ActivateKey(t testing.TB, keyID string) {
+	t.Helper()
+	must(t, s.Governance.ActivateKey(context.Background(), trust.KeyDecisionRequest{KeyID: keyID,
+		Principal: "prin_testenv-governance", CommandID: uuid.NewString()}))
+}
+
+// TrustLog is a trust_log key the stack's root has certified in its registry,
+// and the receipts it signs.
+func (s *Stack) TrustLog(t testing.TB) (*signing.LocalSigner, *trust.Receipts) {
+	t.Helper()
+	key := LocalKey(t, "platform/trust_log/v1", signing.PurposeTrustLog)
+	cert, err := trust.SignCertification(s.Root, trust.Certification{
+		RegistryID: s.Registry.RegistryID(), CertifiedKeyID: key.KeyID(), Purpose: string(signing.PurposeTrustLog), Alg: "Ed25519",
+		PublicKey: base64.RawURLEncoding.EncodeToString(key.PublicKey()), NotBeforeSeq: 1,
+		NotAfter: time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339),
+	})
+	must(t, err)
+	_, err = s.Registry.Append(context.Background(), trust.EntryRootCertification, cert)
+	must(t, err)
+	r, err := trust.NewReceipts(s.Registry, key)
+	must(t, err)
+	return key, r
+}

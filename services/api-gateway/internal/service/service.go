@@ -26,6 +26,7 @@ import (
 	"ukyc/services/api-gateway/internal/crypto/signing"
 	"ukyc/services/api-gateway/internal/domain/biometricref"
 	"ukyc/services/api-gateway/internal/domain/consent"
+	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/custody"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
@@ -115,6 +116,8 @@ type Service struct {
 	// Receipts logs issued credentials and signs their receipts with the
 	// trust agent's trust_log key; nil unless institutions issue.
 	Receipts *trust.Receipts
+	// Issuer runs issuance jobs; nil unless institutions issue.
+	Issuer *credential.Issuer
 
 	pool   *pgxpool.Pool
 	worker *outbox.Worker
@@ -200,7 +203,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			identityblock.RiskLow: 10 * year, identityblock.RiskMedium: 8 * year, identityblock.RiskHigh: 2 * year,
 		},
 		Retention: 5 * year,
-	}, references.BlockDependent())
+	}, references.BlockDependent(), credential.BlockDependent(issuanceActor))
 	if err != nil {
 		return nil, err
 	}
@@ -318,6 +321,14 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			return nil, err
 		}
 	}
+	var issuer *credential.Issuer
+	if receipts != nil {
+		if issuer, err = credential.NewIssuer(app, pool, keys, blocks, policies, agentSigners{agents: agents}, receipts, credential.Options{
+			Env: s.Env, RegistryID: s.RegistryID, ActorID: issuanceActor, Name: s.Name,
+		}); err != nil {
+			return nil, err
+		}
+	}
 	authn, err := auth.NewStore(pool)
 	if err != nil {
 		return nil, err
@@ -352,13 +363,14 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			Blocks: blocks, Checkpoints: checkpoints, Source: s.Source,
 			Governance: gov, Registry: trustLog,
 		}),
-		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints, Agents: agents, Receipts: receipts,
+		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
+		Agents: agents, Receipts: receipts, Issuer: issuer,
 		pool: pool, worker: worker, logger: s.Logger,
 	}
 	svc.jobs = jobs(s.JobInterval, sweeps{
 		pool: pool, tenants: s.Tenants, orch: orch, consents: consents, references: references, blocks: blocks,
 		materials: materials, checkpoints: checkpoints, idempotency: idem, leases: sweeper, registry: trustLog,
-		registryCadence: s.RegistryCheckpoint, governance: gov, reconciler: reconciler,
+		registryCadence: s.RegistryCheckpoint, governance: gov, reconciler: reconciler, issuer: issuer, policies: policies,
 	})
 	return svc, nil
 }

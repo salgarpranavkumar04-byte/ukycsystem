@@ -28,7 +28,7 @@ freshness. By the end of the sprint:
 | 1 | T-SM-11, T-TR-25 | ✅ **Credential foundations.** The Issuance Job (§30.12) and Credential (§30.13) machines, in the conformance suite. Migration: `issuance_jobs`, `credentials` (signed columns immutable; a credential only from a job in `RECEIPT_PENDING`, invariant I1), `credential_status_events` (append-only), `credential_disclosures`, `credential_documents`, `credential_evidence`, `status_lists`, `status_list_allocations`. The PortableCredential v1 payload types and salted commitments (§14.3), with a test that the schema has no score, tier, decision, block id or subject reference |
 | 2 | Gate 1B item 2 | ✅ **Signing through each bank's agent.** The core reaches each institution's own agent (`INSTITUTION_AGENTS`), accepting only that institution's certificate. Agent schemas for `ukyc/credential/v1` and `ukyc/status-list/v1` in institution mode, and `ukyc/issuance-receipt/v1` in trust mode, so none is a generic signer. The `trust_log` key certified by the root, like `registry_ops` |
 | 3 | Gate 1B item 2; I1 | ✅ **Receipts.** The trust signer checks Bank A's signature against Bank A's ACTIVE `credential_signing` key in the registry, appends `CREDENTIAL_LOGGED` (a digest, never content), and returns a receipt signed by `trust_log` naming its `log_seq`. It refuses a signature it cannot verify |
-| 4 | Gate 1B item 2; T-FR-08…10 | **The issuance pipeline.** Policy gains an `issuance` section. Steps: request on a VERIFIED session (idempotent per block version); assemble (portable claims, fresh salts, commitments, disclosure encryption, a random status index, `valid_until` per §14.4); sign; receipt; complete, inserting the credential and its first status event in one unit. A worker drives it with leases and backoff. Failures leave no credential and record an orphan signature digest; cancellation follows the block |
+| 4 | Gate 1B item 2; T-FR-08…10 | ✅ **The issuance pipeline.** Policy gains an `issuance` section. Steps: request on a VERIFIED session (idempotent per block version); assemble (portable claims, fresh salts, commitments, disclosure encryption, a random status index, `valid_until` per §14.4); sign; receipt; complete, inserting the credential and its first status event in one unit. A worker drives it with leases and backoff. Failures leave no credential and record an orphan signature digest; cancellation follows the block |
 | 5 | Gate 1B item 2 | **Credential status and lists.** Suspend, reinstate, revoke, supersede, expire, and block cascades — as events, with a projection. Status lists: 2 bits per entry, ≥ 131,072 entries, gzip, uniformly random indexes, a new list at 80%. Published within 5 minutes of a change and every 15 minutes regardless, signed by the bank's `status_signing` key, anchored as `STATUS_LIST_PUBLISHED` |
 | 6 | Gate 1B item 2 | **API.** `GET /api/v1/credentials/{credential_id}` and `/suspend · /reinstate · /revoke` for the issuer; `GET /api/v1/trust/status-lists/{issuer_institution_id}/{list_id}` for everyone (the full list, never an index). Signing-log reconciliation joins issuance receipts: a credential signature with no receipt, or a receipt with no signature, is a key-compromise indicator (T-SIG-15 complete) |
 | 7 | T-SIG-02…12, T-SIG-16 | **The isolated verifier.** A snapshot type with no dependencies, built by a snapshot provider from a verified registry at a signed checkpoint; rollback against the last accepted checkpoint is detected. `internal/verifier` runs V1–V10 (06 §20.4) and status evaluation (08 §25.2: freshness, monotonic `list_version`). Depguard forbids its importing domain or database packages |
@@ -158,6 +158,59 @@ freshness. By the end of the sprint:
     - the projection's key-state check (a forged entry naming a key not yet active);
     - the trigger's entry-type check (an entry of another type that carries a `credential_digest`).
 
+**Practical note on Batch 4 (the issuance pipeline).** Two commits: 4a, the policy `issuance` section;
+4b, the pipeline.
+
+- **Policy.** An optional `issuance` section (09 §28.3) has four fields: `issue_credential`,
+  `portable_claims`, `max_credential_age_days` (1–730) and `require_holder_binding`. `subject_token` is
+  portable in dev only. The dev policy issues without holder binding, because development onboarding
+  enrolls no holder reference yet.
+- **Pipeline.** `credential.Issuer` runs one job per `(block_id, block_version, policy_version)`, each
+  step its own unit. A worker leases due jobs (`FOR UPDATE SKIP LOCKED`) and carries each as far as it
+  can: assemble, dispatch, sign, receipt, complete.
+- **Assembly.**
+  - Fresh 128-bit salts per claim, document and evidence; the commitments of §14.3.
+  - The openings (values and salts) encrypted under the issuer's `pii` KEK, bound to the job.
+  - A uniformly random free index in the institution's open status list, with a new list past 80%.
+  - `valid_until` per §14.4, lineage and `supersedes` for re-issuance, and the JCS signing object — all
+    in one unit with the move to `PAYLOAD_ASSEMBLED`.
+- **Signing.** Through the bank's own agent. The signature must verify under the registry's key for that
+  key id, which must still be ACTIVE. A valid signature by a key revoked meanwhile is kept as an orphan
+  and never logged.
+- **Receipt and completion.** `trust.Receipts.LogCredential` (batch 3), then, in one unit with the block
+  locked: the credential row, its `ACTIVE`/`ISSUED` event, the list marked dirty, the predecessor
+  `SUPERSEDED`, and the job `COMPLETED`.
+- **Failure.** A refusal fails at once. An unreachable agent or trust signer backs off, up to 12
+  attempts. A failed or cancelled job releases its index and destroys its disclosure key, and keeps its
+  signature's digest when one was made.
+- **Following the block.** Block suspension, revocation or closure cancels jobs not yet dispatched (a
+  block dependent). A dispatched job re-checks the block before signing, before logging and at
+  completion.
+- **Wiring.** With `INSTITUTION_AGENTS` configured, the gateway runs `issuance-requests` and
+  `issuance-worker` on its timer. The agent adapter tells a refusal (`NO_AGENT`, `KEY_NOT_HELD`, the
+  agent's own codes) from an outage.
+- **Tests.**
+  - T-FR-08 (agent unreachable: retried, then FAILED, nothing signed).
+  - T-FR-09 (agent refusal: FAILED at once, audited).
+  - T-FR-10 (trust signer down: FAILED with the orphan digest; a refused receipt the same).
+  - Also: assembly failures, holder binding, block cascades (including a suspension while the receipt
+    is being logged), re-issuance in the lineage, a superseded block version, leasing across three
+    workers, list rollover, and an agent whose key under the right key id is not the registered key.
+  - An end-to-end test: a bank registered in the registry, its key in its own agent over mTLS, onboards
+    through the gateway's API, and the gateway's timer jobs issue the credential. The bank's agent logs
+    the signature under the issuance job.
+- **Mutation checks.**
+  - 4a: four, all caught.
+  - 4b: 27; 26 caught.
+  - The survivor is assembly's own block-ACTIVE check. The block cascade cancels an unassembled job
+    first, so the check is a second layer.
+  - It led to a test of the case beside it: a job whose block version a refresh replaced.
+- **A regression, caught by the drill.**
+  - Turning `agentclient`'s "key not held" into a typed error changed its message. The Sprint 1.4
+    drill, which reads `trustctl`'s output, failed one check.
+  - The wording is restored and pinned by a unit test.
+  - `verify.sh` does not run the drills; the drills are run for each batch.
+
 ## Decisions Recorded Up Front
 
 | Topic | Decision |
@@ -169,6 +222,7 @@ freshness. By the end of the sprint:
 | Evidence basis | Phase 1B issues `DIRECT_VERIFICATION` only. `RELIANCE`-basis issuance (§14.6) is refused until P1.11, and then allowed only by explicit policy |
 | Holder binding | `ISSUER_ENROLLED_FACE_1TO1` from the block's ACTIVE holder biometric reference, when policy requires it. Without an ACTIVE reference, issuance is refused, not issued unbound |
 | Status-list privacy | Indexes are uniformly random among unused ones. Lists are served whole. The per-index endpoint stays forbidden (12 §34.3) |
+| Document commitments | Over each document material's keyed digest, not a plain SHA-256: issuance may open `pii` keys only (07 §22.7), and an unkeyed document hash would correlate customers across institutions. Recorded in 04 §14.7 |
 | Liveness | Not in this sprint. Before P1.12 (Sprint 1.8), ask the product owner for the liveness engine's current path |
 
 ## Definition of Done (Sprint 1.5)

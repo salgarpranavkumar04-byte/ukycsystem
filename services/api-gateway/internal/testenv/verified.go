@@ -19,6 +19,19 @@ import (
 // real rows.
 func (s *Stack) Verified(t testing.TB, tn Tenant, person string) (sessionID, blockID uuid.UUID) {
 	t.Helper()
+	return s.onboard(t, tn, person, map[string]any{"subtype": "INITIAL"})
+}
+
+// Refreshed runs a CDD refresh of a block for the same stand-in person, to a
+// VERIFIED session that appends the block's next version.
+func (s *Stack) Refreshed(t testing.TB, tn Tenant, person string, block uuid.UUID) (sessionID uuid.UUID) {
+	t.Helper()
+	sessionID, _ = s.onboard(t, tn, person, map[string]any{"subtype": "CDD_REFRESH", "block_id": block.String()})
+	return sessionID
+}
+
+func (s *Stack) onboard(t testing.TB, tn Tenant, person string, create map[string]any) (sessionID, blockID uuid.UUID) {
+	t.Helper()
 	srv := s.Server(t)
 	key := s.Key(t, tn, auth.RoleOnboarding)
 	call := func(method, path string, body any, want int) map[string]any {
@@ -47,7 +60,7 @@ func (s *Stack) Verified(t testing.TB, tn Tenant, person string) (sessionID, blo
 		_ = json.Unmarshal(raw, &out)
 		return out
 	}
-	created := call(http.MethodPost, "/api/v1/verification-sessions", map[string]any{"subtype": "INITIAL"}, http.StatusCreated)
+	created := call(http.MethodPost, "/api/v1/verification-sessions", create, http.StatusCreated)
 	session := fmt.Sprint(created["session_id"])
 	call(http.MethodPost, "/api/v1/verification-sessions/"+session+"/consents", map[string]any{
 		"consent_type": "SOURCE_DOCUMENT_FETCH", "text_version": "fetch-v1", "valid_until": "2099-01-01T00:00:00Z",

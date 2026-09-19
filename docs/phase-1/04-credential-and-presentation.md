@@ -198,6 +198,47 @@ Detailed FSM: [10 §30.12](10-state-machines.md#3012-issuance-job). Sequence: [1
 
 No credential row exists before step 6 (invariant I1).
 
+**Phase 1B implementation notes (Sprint 1.5 batch 4)** (`internal/domain/credential`).
+
+- **Requests.** A timer job requests issuance for VERIFIED sessions whose block version has no job, under a
+  policy that issues (09 §28.3). The job is the session's block version under the policy its decision
+  used, one per `(block_id, block_version, policy_version)`.
+  - A request checks only what it can judge: the session is VERIFIED, its block ACTIVE and its policy
+    issuing.
+  - Whether the issuer may issue, has an ACTIVE key, and has a holder reference when policy requires one
+    is checked at assembly. An issuance that cannot proceed is therefore a FAILED job with its reason,
+    never a request silently not made.
+- **Claims and levels.** A block does not record which document each claim came from; it derives them
+  from its primary document. So every claim takes that document's method:
+  - `OVD_SOURCE_SIGNATURE` for a source-signed pull: `AL2` with PASS liveness and identity-match
+    evidence, `AL1` otherwise;
+  - `INSTITUTION_OSV` for an upload: `AL1`.
+- **Document commitments.** These cover each document material's keyed digest (HMAC under the
+  institution's digest key), not a plain `SHA-256(original_bytes)` as the §14.3 table has it.
+  - Issuance assembly may open `pii` keys only (07 §22.7), so it cannot read a document to hash it.
+  - An unkeyed hash of a document would let two institutions holding the same file recognise each
+    other's customer.
+  - The commitment's construction and domain tag are unchanged, and the issuer can still open it in a
+    dispute.
+- **Validity.** `valid_until` is the least of `valid_from` + `max_credential_age_days`, the block's CDD
+  due date, every document's expiry and the holder reference's expiry (§14.4), to the second.
+- **The signature is the registry's to judge.** The agent's signature must verify under the key the
+  registry holds for that key id, not the key the agent advertises. A valid signature by a key revoked
+  while the job waited is kept as an orphan, never logged.
+- **Failure.** A failed or cancelled job releases its status index and destroys its disclosure key. If a
+  signature was made, the job keeps its digest as `orphan_signature_digest`.
+  - Retries (agent or trust signer unreachable) back off from 5 s, doubling to at most an hour, for 12
+    attempts.
+  - A refusal (by the agent or the registry) fails the job at once.
+- **Following the block.**
+  - A block suspended, revoked or closed cancels its jobs that have not reached the agent (a block
+    dependent).
+  - A dispatched job checks the block before asking for a signature and before asking for a receipt.
+  - Completion locks the block with the job, so the credential is never inserted beside a block that
+    has just left ACTIVE.
+- **Re-issuance.** A job for a block with a standing credential continues its lineage and supersedes it
+  in the completing unit (§14.5).
+
 ### 14.8 Linkability (accepted Phase 1 risk)
 
 `credential_id`, signature bytes, commitments and status index are stable across presentations. Two

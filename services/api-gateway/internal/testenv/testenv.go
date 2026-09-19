@@ -33,6 +33,7 @@ import (
 	"ukyc/services/api-gateway/internal/crypto/keyprovider"
 	"ukyc/services/api-gateway/internal/crypto/signing"
 	"ukyc/services/api-gateway/internal/domain/consent"
+	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/custody"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
@@ -114,7 +115,7 @@ func New(t testing.TB) *Stack {
 	hour := time.Hour
 	s.Blocks, err = identityblock.NewBlocks(s.App, pool, s.Keys, s.Digests, "svc_orchestrator", identityblock.Options{
 		CDDInterval: map[identityblock.RiskCategory]time.Duration{identityblock.RiskLow: hour, identityblock.RiskMedium: hour, identityblock.RiskHigh: hour},
-	})
+	}, credential.BlockDependent("svc_issuance"))
 	must(t, err)
 	s.Consents, err = consent.NewConsents(s.App, pool, "svc_orchestrator")
 	must(t, err)
