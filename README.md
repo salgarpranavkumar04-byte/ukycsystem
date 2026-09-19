@@ -101,6 +101,35 @@ Each institution also needs a policy file in `POLICY_PATH` (see
 `internal/domain/policy/testdata/policy-dev.yaml`). Policies are read at start,
 so adding an institution means restarting the gateway.
 
+### The trust registry (Phase 1B)
+
+The registry is signed only by a trust-mode signing agent, never by the
+gateway, and each institution's keys live in its own institution-mode agent.
+`scripts/drills/trust-registry.sh` runs the whole arrangement: the real
+binaries as separate processes, a throwaway database and directory. It
+registers two banks through their own agents, rotates and compromises keys,
+verifies and reconciles everything from outside, then attacks it. Read it for
+the exact commands. In outline:
+
+```bash
+cd services/api-gateway
+go run ./cmd/trustctl pki dev --out ~/.ukyc/pki --agents trust,bank-a    # development mTLS
+go run ./cmd/trustctl root init                                          # offline root; prints TRUST_ROOT_PUBKEYS
+go run ./cmd/trustctl keyring platform --purpose registry_ops --path <trust agent keyring>
+AGENT_MODE=trust ... go run ./cmd/signing-agent                          # see its package comment
+go run ./cmd/trustctl root certify --registry <id> --purpose registry_ops --key-id platform/registry_ops/v1 --public-key <b64url> --out cert.json
+go run ./cmd/trustctl registry certify --registry <id> --in cert.json    # signed in the trust agent (TRUST_AGENT_URL)
+# then the gateway, with TRUST_REGISTRY_ID, TRUST_ROOT_PUBKEYS and TRUST_AGENT_URL set
+
+# an institution: keys in its own agent, every signature made there
+go run ./cmd/trustctl agent keygen --name bank-a --path <bank agent keyring>
+go run ./cmd/trustctl agent prove-admin ...                              # the admin key's proof, for governance
+UKYC_API_KEY=... go run ./cmd/trustctl key register ...                  # proof, co-signature, continuity; also a new admin key
+UKYC_API_KEY=... go run ./cmd/trustctl institution suspend ...           # the institution suspends itself, co-signed
+go run ./cmd/trustctl registry verify --registry <id>                    # against the pinned root
+go run ./cmd/trustctl registry reconcile --registry <id> ...             # an agent's log against the registry
+```
+
 ### Running the service and tests
 
 ```bash

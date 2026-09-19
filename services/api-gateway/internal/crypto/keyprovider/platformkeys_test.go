@@ -98,3 +98,64 @@ func TestDigestKeysRotateAndRefuseLooseFiles(t *testing.T) {
 		t.Fatal("a world-readable digest key was loaded")
 	}
 }
+
+// An institution key's id names its institution, purpose and version, and is
+// path-safe: the registry serves keys at /api/v1/trust/keys/{key_id}.
+func TestInstitutionKeyIDsArePathSafe(t *testing.T) {
+	p, err := keyprovider.NewLocalKeyring(t.TempDir(), "dev", refuseUnwrap{})
+	if err != nil {
+		t.Fatalf("NewLocalKeyring: %v", err)
+	}
+	const inst = "3f0c1a52-7b7e-4d0e-9f59-4f1b6f3e2a10"
+	if _, err := p.GenerateInstitutionSigningKey(inst, signing.PurposeCredentialSigning); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.GenerateInstitutionSigningKey(inst, signing.PurposeCredentialSigning); err != nil {
+		t.Fatal(err)
+	}
+	s, err := p.InstitutionSigner(inst, signing.PurposeCredentialSigning)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := inst + ".credential_signing.v2"; s.KeyID() != want {
+		t.Fatalf("key id %q, want %q", s.KeyID(), want)
+	}
+	if _, err := p.GenerateInstitutionSigningKey(inst, signing.PurposeRegistryOps); err == nil {
+		t.Fatal("an institution keyring generated a platform key")
+	}
+}
+
+// An institution's agent loads every version it may still use; a version an
+// operator disabled is left out, and stays out.
+func TestAnAgentKeyringLoadsEveryVersionButDisabledOnes(t *testing.T) {
+	p, err := keyprovider.NewLocalKeyring(t.TempDir(), "dev", refuseUnwrap{})
+	if err != nil {
+		t.Fatalf("NewLocalKeyring: %v", err)
+	}
+	const inst = "bank-a"
+	if got, err := p.InstitutionSigners(inst, signing.PurposeStatusSigning); err != nil || len(got) != 0 {
+		t.Fatalf("before any key: %v %v", got, err)
+	}
+	for range 3 {
+		if _, err := p.GenerateInstitutionSigningKey(inst, signing.PurposeStatusSigning); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := p.DisableInstitutionKey(inst, signing.PurposeStatusSigning, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.DisableInstitutionKey(inst, signing.PurposeStatusSigning, 7); err == nil {
+		t.Fatal("disabled a version that does not exist")
+	}
+	got, err := p.InstitutionSigners(inst, signing.PurposeStatusSigning)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, s := range got {
+		ids = append(ids, s.KeyID())
+	}
+	if len(ids) != 2 || ids[0] != "bank-a.status_signing.v1" || ids[1] != "bank-a.status_signing.v3" {
+		t.Fatalf("loaded %v", ids)
+	}
+}

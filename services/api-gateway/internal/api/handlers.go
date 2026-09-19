@@ -16,6 +16,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
+	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/httpapi"
 	"ukyc/services/api-gateway/internal/kernel/checkpoint"
@@ -56,6 +57,10 @@ type Deps struct {
 	Blocks       *identityblock.Blocks
 	Checkpoints  *checkpoint.Issuer
 	Source       DocumentSource
+
+	// Governance and Registry serve the trust registry routes (Phase 1B).
+	Governance *trust.Governance
+	Registry   *trust.Log
 }
 
 // Handlers implements the generated server interface, except the health check.

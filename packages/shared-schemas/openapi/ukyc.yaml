@@ -324,6 +324,225 @@ paths:
               schema: { $ref: '#/components/schemas/AuditRecordPage' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/admin/institutions:
+    post:
+      summary: Register an institution with its institution_admin key (governance, platform tenant)
+      operationId: RegisterInstitution
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterInstitutionRequest' }
+      responses:
+        '201':
+          description: Registered; the nonce is returned once, for the admin key's proof of possession
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InstitutionRegistration' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/admin/institutions/{institution_id}/verification:
+    post:
+      summary: Submit the admin key's proof of possession over its registry nonce (governance)
+      operationId: SubmitInstitutionAdminProof
+      parameters: [{ $ref: '#/components/parameters/InstitutionId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminKeyProofRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/Institution' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/admin/institutions/{institution_id}/activate:
+    post:
+      summary: Activate an institution and grant its capabilities (governance)
+      operationId: ApproveInstitution
+      parameters: [{ $ref: '#/components/parameters/InstitutionId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApproveInstitutionRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/Institution' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/admin/institutions/{institution_id}/reject:
+    post:
+      summary: Refuse a registration (governance)
+      operationId: RejectInstitution
+      parameters: [{ $ref: '#/components/parameters/InstitutionId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { $ref: '#/components/requestBodies/Lifecycle' }
+      responses:
+        '200': { $ref: '#/components/responses/Institution' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/admin/institutions/{institution_id}/suspend:
+    post:
+      summary: Suspend an institution (governance)
+      operationId: SuspendInstitution
+      parameters: [{ $ref: '#/components/parameters/InstitutionId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { $ref: '#/components/requestBodies/Lifecycle' }
+      responses:
+        '200': { $ref: '#/components/responses/Institution' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/admin/institutions/{institution_id}/reinstate:
+    post:
+      summary: Lift an institution's suspension (governance)
+      operationId: ReinstateInstitution
+      parameters: [{ $ref: '#/components/parameters/InstitutionId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { $ref: '#/components/requestBodies/Lifecycle' }
+      responses:
+        '200': { $ref: '#/components/responses/Institution' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/admin/institutions/{institution_id}/revoke:
+    post:
+      summary: Remove an institution from trust permanently (governance)
+      operationId: RevokeInstitution
+      parameters: [{ $ref: '#/components/parameters/InstitutionId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { $ref: '#/components/requestBodies/Lifecycle' }
+      responses:
+        '200': { $ref: '#/components/responses/Institution' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/trust/registry/nonces:
+    post:
+      summary: Issue a single-use registry nonce for a new key's proof of possession (the caller's own institution)
+      operationId: IssueRegistryNonce
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      responses:
+        '201':
+          description: The nonce, returned once
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegistryNonce' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/trust/key-registrations:
+    post:
+      summary: Register one of the caller's own signing keys, with its proof of possession, admin co-signature and continuity signature
+      operationId: RegisterSigningKey
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KeyRegistrationRequest' }
+      responses:
+        '201': { $ref: '#/components/responses/SigningKey' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/trust/suspensions:
+    post:
+      summary: The caller's own institution suspends itself, co-signed by its institution_admin key; governance reinstates
+      operationId: SuspendOwnInstitution
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SelfSuspensionRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/Institution' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/trust/keys/{key_id}:
+    get:
+      summary: One institution key and its lifecycle positions (any authenticated tenant)
+      operationId: GetSigningKey
+      parameters: [{ $ref: '#/components/parameters/KeyId' }]
+      responses:
+        '200': { $ref: '#/components/responses/SigningKey' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/trust/keys/{key_id}/revoke:
+    post:
+      summary: Revoke one of the caller's own keys, co-signed by its institution_admin key
+      operationId: RevokeSigningKey
+      parameters: [{ $ref: '#/components/parameters/KeyId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KeyRevocationRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/SigningKey' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/admin/trust/keys/{key_id}/activate:
+    post:
+      summary: Activate a registered key; its same-purpose predecessor starts retiring (governance)
+      operationId: ActivateSigningKey
+      parameters: [{ $ref: '#/components/parameters/KeyId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KeyDecisionRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/SigningKey' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/admin/trust/keys/{key_id}/reject:
+    post:
+      summary: Refuse a registered key (governance)
+      operationId: RejectSigningKey
+      parameters: [{ $ref: '#/components/parameters/KeyId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { $ref: '#/components/requestBodies/Lifecycle' }
+      responses:
+        '200': { $ref: '#/components/responses/SigningKey' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/admin/trust/keys/{key_id}/compromise:
+    post:
+      summary: Declare a key compromised from a registry position, on the emergency path (governance)
+      operationId: DeclareSigningKeyCompromise
+      parameters: [{ $ref: '#/components/parameters/KeyId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KeyCompromiseRequest' }
+      responses:
+        '200': { $ref: '#/components/responses/SigningKey' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/trust/registry/entries:
+    get:
+      summary: The trust registry's entries, in order, for independent verification (any authenticated tenant)
+      operationId: ListRegistryEntries
+      parameters:
+        - name: after_seq
+          in: query
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 100 }
+      responses:
+        '200':
+          description: Entries
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegistryEntryPage' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/trust/registry/checkpoints/latest:
+    get:
+      summary: The trust registry's latest signed checkpoint (any authenticated tenant)
+      operationId: GetLatestRegistryCheckpoint
+      responses:
+        '200':
+          description: The checkpoint
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegistryCheckpointView' }
+        default: { $ref: '#/components/responses/Error' }
+
 components:
   parameters:
     IdempotencyKey:
@@ -346,6 +565,17 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    InstitutionId:
+      name: institution_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+    KeyId:
+      name: key_id
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' }
 
   requestBodies:
     Lifecycle:
@@ -365,8 +595,206 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/IdentityBlockView' }
+    Institution:
+      description: The institution as the registry records it
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/InstitutionView' }
+
+    SigningKey:
+      description: The key as the registry records it
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SigningKeyView' }
 
   schemas:
+    RegisterInstitutionRequest:
+      type: object
+      additionalProperties: false
+      required: [legal_entity_ref, display_name, environment, admin_key_id, admin_public_key]
+      properties:
+        legal_entity_ref: { type: string, minLength: 1, maxLength: 128 }
+        display_name: { description: The legal entity's name; never a person's, type: string, minLength: 1, maxLength: 256 }
+        environment: { type: string, enum: [dev, test, prod] }
+        admin_key_id: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' }
+        admin_public_key: { description: base64url Ed25519 public key, type: string }
+        can_issue: { description: Requested; granted only at approval, type: boolean, default: false }
+        can_rely: { description: Requested; granted only at approval, type: boolean, default: false }
+
+    InstitutionRegistration:
+      type: object
+      required: [institution_id, tenant_id, state, registered_log_seq, nonce, nonce_expires_at]
+      properties:
+        institution_id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        state: { type: string }
+        registered_log_seq: { type: integer, format: int64 }
+        nonce: { description: The registry nonce the admin key signs; returned once, type: string }
+        nonce_expires_at: { type: string, format: date-time }
+
+    AdminKeyProofRequest:
+      type: object
+      additionalProperties: false
+      required: [nonce, signature]
+      properties:
+        nonce: { type: string }
+        signature: { description: base64url Ed25519 signature over the proof-of-possession signing object, type: string }
+
+    ApproveInstitutionRequest:
+      type: object
+      additionalProperties: false
+      required: [can_issue, can_rely]
+      properties:
+        can_issue: { type: boolean }
+        can_rely: { type: boolean }
+
+    InstitutionView:
+      type: object
+      required: [institution_id, state, environment, display_name, can_issue, can_rely, admin_key_id, admin_public_key, registered_log_seq, last_log_seq]
+      properties:
+        institution_id: { type: string, format: uuid }
+        state: { type: string }
+        environment: { type: string }
+        display_name: { type: string }
+        can_issue: { type: boolean }
+        can_rely: { type: boolean }
+        admin_key_id: { type: string }
+        admin_public_key: { description: base64url, type: string }
+        registered_log_seq: { type: integer, format: int64 }
+        last_log_seq: { type: integer, format: int64 }
+
+    RegistryEntryView:
+      type: object
+      required: [log_seq, entry_type, body, body_digest, prev_entry_hash, entry_hash, signed_bytes, signature, signer_key_id]
+      properties:
+        log_seq: { type: integer, format: int64 }
+        entry_type: { type: string }
+        body: { type: object, additionalProperties: true }
+        body_digest: { description: base64url, type: string }
+        prev_entry_hash: { description: base64url, type: string }
+        entry_hash: { description: base64url, type: string }
+        signed_bytes: { description: base64url of the exact signed object, type: string }
+        signature: { description: base64url, type: string }
+        signer_key_id: { type: string }
+
+    RegistryEntryPage:
+      type: object
+      required: [registry_id, entries]
+      properties:
+        registry_id: { type: string }
+        entries:
+          type: array
+          items: { $ref: '#/components/schemas/RegistryEntryView' }
+
+    RegistryCheckpointView:
+      type: object
+      required: [registry_id, checkpoint_seq, tree_size, head_hash, issued_at, signed_bytes, signature, signer_key_id]
+      properties:
+        registry_id: { type: string }
+        checkpoint_seq: { type: integer, format: int64 }
+        tree_size: { type: integer, format: int64 }
+        head_hash: { description: base64url, type: string }
+        issued_at: { type: string, format: date-time }
+        signed_bytes: { description: base64url of the exact signed object, type: string }
+        signature: { description: base64url, type: string }
+        signer_key_id: { type: string }
+
+
+    RegistryNonce:
+      type: object
+      required: [nonce, expires_at]
+      properties:
+        nonce: { description: Named in the key record and signed by its proof of possession; returned once, type: string }
+        expires_at: { type: string, format: date-time }
+
+    KeyRecord:
+      description: >
+        What the institution asks the registry to record. The proof of possession is over these fields; the
+        institution_admin co-signature and the continuity signature are over this record's canonical digest.
+      type: object
+      additionalProperties: false
+      required: [registry_id, institution_id, key_id, purpose, alg, public_key, environment, previous_key_id, valid_until, registry_nonce]
+      properties:
+        registry_id: { type: string }
+        institution_id: { description: The caller's institution id in lowercase — exactly as signed, type: string }
+        key_id: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' }
+        purpose: { description: institution_admin replaces the current admin key; previous_key_id names it, type: string, enum: [credential_signing, status_signing, institution_admin] }
+        alg: { type: string, enum: [Ed25519] }
+        public_key: { description: base64url Ed25519 public key, type: string }
+        environment: { type: string, enum: [dev, test, prod] }
+        previous_key_id: { description: The key this one replaces; empty for none, type: string }
+        valid_until: { description: RFC 3339; informational; at most twelve months ahead, type: string }
+        registry_nonce: { type: string }
+
+    KeyRegistrationRequest:
+      type: object
+      additionalProperties: false
+      required: [record, pop_signature, admin_signature]
+      properties:
+        record: { $ref: '#/components/schemas/KeyRecord' }
+        pop_signature: { description: base64url signature by the new key, type: string }
+        admin_signature: { description: base64url signature by the institution_admin key, type: string }
+        continuity_signature: { description: base64url signature by previous_key_id; required when that key is ACTIVE, type: string }
+
+    SelfSuspensionRequest:
+      description: >
+        Co-signed as the record {registry_id, institution_id, reason_code, after_log_seq}. after_log_seq is the
+        institution's latest registry position when the request was signed; a request naming an older position is refused.
+      type: object
+      additionalProperties: false
+      required: [reason_code, after_log_seq, admin_signature]
+      properties:
+        reason_code: { type: string, pattern: '^[A-Z][A-Z0-9_]{1,63}$' }
+        after_log_seq: { type: integer, format: int64, minimum: 1 }
+        admin_signature: { description: base64url co-signature over the suspension record, type: string }
+
+    KeyRevocationRequest:
+      type: object
+      additionalProperties: false
+      required: [revocation_reason, admin_signature]
+      properties:
+        revocation_reason: { type: string, enum: [SUPERSEDED, COMPROMISED, ADMINISTRATIVE] }
+        compromised_since_log_seq: { description: Required for COMPROMISED, type: integer, format: int64, minimum: 1 }
+        admin_signature: { description: base64url co-signature over the revocation record, type: string }
+
+    KeyDecisionRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        reason_code: { type: string, pattern: '^[A-Z][A-Z0-9_]{1,63}$' }
+
+    KeyCompromiseRequest:
+      type: object
+      additionalProperties: false
+      required: [compromised_since_log_seq]
+      properties:
+        compromised_since_log_seq: { type: integer, format: int64, minimum: 1 }
+
+    SigningKeyView:
+      type: object
+      required: [key_id, institution_id, purpose, alg, public_key, environment, state, valid_until, registered_log_seq, last_log_seq, emergency_path, last_entry_hash]
+      properties:
+        key_id: { type: string }
+        institution_id: { type: string, format: uuid }
+        purpose: { type: string }
+        alg: { type: string }
+        public_key: { description: base64url, type: string }
+        environment: { type: string }
+        state: { type: string }
+        previous_key_id: { type: string }
+        successor_key_id: { type: string }
+        valid_until: { type: string, format: date-time }
+        revocation_reason: { type: string }
+        compromised_since_log_seq: { type: integer, format: int64 }
+        registered_log_seq: { type: integer, format: int64 }
+        activated_log_seq: { type: integer, format: int64 }
+        retiring_log_seq: { type: integer, format: int64 }
+        retired_log_seq: { type: integer, format: int64 }
+        rejected_log_seq: { type: integer, format: int64 }
+        revoked_log_seq: { type: integer, format: int64 }
+        last_log_seq: { type: integer, format: int64 }
+        emergency_path: { description: Replaces a key that worked without its continuity signature; the registry's own finding, type: boolean }
+        last_entry_hash: { description: base64url hash of the latest registry entry about the key, type: string }
 
     # ------------------------------------------------------------ Phase 1A API
     CreateVerificationSessionRequest:

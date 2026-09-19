@@ -14,10 +14,12 @@ import (
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
+	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/idempotency"
 	"ukyc/services/api-gateway/internal/kernel/checkpoint"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
+	"ukyc/services/api-gateway/internal/reconcile"
 )
 
 type sweeps struct {
@@ -31,6 +33,13 @@ type sweeps struct {
 	checkpoints *checkpoint.Issuer
 	idempotency *idempotency.Store
 	leases      *verification.LeaseSweeper
+	registry    *trust.Log
+	// registryCadence is the registry checkpoint policy; zero means the default.
+	registryCadence trust.CheckpointPolicy
+	// governance retires keys whose grace window has passed.
+	governance *trust.Governance
+	// reconciler compares the trust agent's signing log with the registry.
+	reconciler *reconcile.Runner
 }
 
 const (
@@ -46,7 +55,7 @@ func jobs(unit time.Duration, s sweeps) []Job {
 	if unit <= 0 {
 		unit = 5 * time.Second
 	}
-	return []Job{
+	all := []Job{
 		{Name: "session-driver", Every: unit, Run: s.driveSessions},
 		{Name: "check-leases", Every: unit, Run: s.leases.Sweep},
 		{Name: "session-expiry", Every: 2 * unit, Run: s.expireSessions},
@@ -62,6 +71,32 @@ func jobs(unit time.Duration, s sweeps) []Job {
 			return int(n), err
 		}},
 	}
+	if s.registry != nil {
+		all = append(all, Job{Name: "registry-checkpoints", Every: 2 * unit, Run: func(ctx context.Context) (int, error) {
+			cadence := s.registryCadence
+			if cadence.Every <= 0 || cadence.Interval <= 0 {
+				cadence = trust.DefaultCheckpointPolicy
+			}
+			_, did, err := s.registry.IssueCheckpointIfDue(ctx, cadence)
+			if did {
+				return 1, err
+			}
+			return 0, err
+		}})
+	}
+	if s.governance != nil {
+		// RETIRING keys become RETIRED once their grace window has passed
+		// (§30.2); each is a registry entry.
+		all = append(all, Job{Name: "registry-key-retirement", Every: 30 * unit, Run: func(ctx context.Context) (int, error) {
+			return s.governance.RetireDue(ctx, trust.DefaultRetireGrace, 100)
+		}})
+	}
+	if s.reconciler != nil {
+		// T-SIG-15: every registry signature the trust agent's key made must be
+		// in its signing log, and every logged signature in the registry.
+		all = append(all, Job{Name: "signing-log-reconciliation", Every: 60 * unit, Run: s.reconciler.Run})
+	}
+	return all
 }
 
 type item struct{ tenant, id uuid.UUID }

@@ -1,0 +1,159 @@
+openapi: 3.1.0
+info:
+  title: uKYC signing agent (internal)
+  version: 1.0.0
+  description: >
+    The signing agent's contract (docs/phase-1/06-signatures-trust-registry-keys.md §20.3, ADR-018;
+    12 §34.2 group K). Served over mTLS 1.3 only, to clients whose certificate the deployment's CA issued.
+    Not part of the public API, and no code is generated from it: internal/agent is the implementation and
+    internal/agentclient the core's client. A trust-mode agent holds the platform's online keys; an
+    institution-mode agent holds one institution's keys.
+servers:
+  - url: https://signing-agent-{name}:8443
+    variables:
+      name: { default: trust, description: The agent's certificate name (trustctl pki dev --agents) }
+
+paths:
+  /v1/sign:
+    post:
+      summary: Sign canonical signing-object bytes, if the key's purpose, the agent's institution or registry, and the context's schema allow it
+      operationId: Sign
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SignRequest' }
+      responses:
+        '200':
+          description: The signature, released only after the signing log durably recorded it
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SignResponse' }
+        '400': { $ref: '#/components/responses/Refusal' }
+        '403': { $ref: '#/components/responses/Refusal' }
+        '422': { $ref: '#/components/responses/Refusal' }
+        '429': { $ref: '#/components/responses/Refusal' }
+        '503': { $ref: '#/components/responses/Refusal' }
+
+  /v1/keys:
+    get:
+      summary: The public keys the agent holds
+      operationId: Keys
+      responses:
+        '200':
+          description: Keys by purpose and key id
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mode, keys]
+                properties:
+                  mode: { type: string, enum: [trust, institution] }
+                  keys:
+                    type: array
+                    items: { $ref: '#/components/schemas/PublicKey' }
+
+  /v1/signing-log:
+    get:
+      summary: The hash-chained signing log, for reconciliation against the registry (T-SIG-15)
+      operationId: SigningLog
+      parameters:
+        - name: after
+          in: query
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 1000 }
+      responses:
+        '200':
+          description: Lines after the counter, in order. Digests only, never objects; verify the chain from line 1.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [records]
+                properties:
+                  records:
+                    type: array
+                    items: { $ref: '#/components/schemas/LogRecord' }
+        '400': { $ref: '#/components/responses/Refusal' }
+        '503': { $ref: '#/components/responses/Refusal' }
+
+  /healthz:
+    get:
+      summary: Liveness
+      operationId: Health
+      responses:
+        '200':
+          description: Serving
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [ok] }
+
+components:
+  responses:
+    Refusal:
+      description: A refusal, by reason code only; the payload is never echoed or logged
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code:
+                type: string
+                enum: [AUTHORIZATION_MISSING, OBJECT_MALFORMED, OBJECT_NON_CANONICAL, CONTEXT_NOT_SIGNED_HERE, KEY_NOT_HELD,
+                       FOREIGN_INSTITUTION, PAYLOAD_SCHEMA_INVALID, RATE_LIMITED, SIGNING_LOG_UNAVAILABLE, INTERNAL]
+
+  schemas:
+    SignRequest:
+      type: object
+      additionalProperties: false
+      required: [signing_object, authorization]
+      properties:
+        signing_object: { description: base64url of the JCS signing object; it must be its own canonical form, type: string }
+        authorization: { $ref: '#/components/schemas/Authorization' }
+
+    Authorization:
+      type: object
+      additionalProperties: false
+      required: [job_id, request_id, requested_by]
+      properties:
+        job_id: { description: The job the signature serves; the core uses the object digest, type: string }
+        request_id: { type: string }
+        requested_by: { description: The pseudonymous principal asking, type: string }
+
+    SignResponse:
+      type: object
+      required: [signature, key_id, agent_counter]
+      properties:
+        signature: { description: base64url Ed25519 signature, type: string }
+        key_id: { type: string }
+        agent_counter: { description: The signing-log line that records it, type: integer, format: int64 }
+
+    PublicKey:
+      type: object
+      required: [key_id, purpose, alg, public_key]
+      properties:
+        key_id: { type: string }
+        purpose: { type: string }
+        alg: { type: string, enum: [Ed25519] }
+        public_key: { description: base64url, type: string }
+
+    LogRecord:
+      type: object
+      required: [counter, time, ctx, key_id, object_sha256, job_id, request_id, requested_by, prev_hash, hash]
+      properties:
+        counter: { type: integer, format: int64 }
+        time: { type: string, format: date-time }
+        ctx: { description: The signing context, type: string }
+        key_id: { type: string }
+        object_sha256: { description: base64url SHA-256 of the signed object, type: string }
+        job_id: { type: string }
+        request_id: { type: string }
+        requested_by: { type: string }
+        prev_hash: { description: base64url hash of the previous line; zeros for the first, type: string }
+        hash: { description: base64url hash of this line with hash empty, type: string }

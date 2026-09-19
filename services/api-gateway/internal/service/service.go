@@ -17,6 +17,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"ukyc/services/api-gateway/internal/agent"
+	"ukyc/services/api-gateway/internal/agentclient"
 	"ukyc/services/api-gateway/internal/api"
 	"ukyc/services/api-gateway/internal/auth"
 	"ukyc/services/api-gateway/internal/blob"
@@ -30,11 +32,13 @@ import (
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
 	"ukyc/services/api-gateway/internal/domain/scoring"
+	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/idempotency"
 	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/checkpoint"
 	"ukyc/services/api-gateway/internal/kernel/outbox"
+	"ukyc/services/api-gateway/internal/reconcile"
 )
 
 // Settings configure a service.
@@ -63,12 +67,36 @@ type Settings struct {
 	// deployment runs; see outbox.Config.Tenants for why it exists.
 	Tenants []uuid.UUID
 
+	// TrustAgent, when its URL is set, signs with the platform's registry_ops key
+	// in its own process; the gateway then loads no platform key. Without it the
+	// key comes from SECRETS_PATH, as in Phase 1A.
+	TrustAgent TrustAgent
+
+	// RegistryID and Roots serve the trust registry (Phase 1B): the
+	// deployment's trust domain and the root keys it pins. With a registry the
+	// trust agent is required — a registry signed with a key the gateway holds
+	// would be the platform vouching for itself.
+	RegistryID string
+	Roots      []trust.Root
+	// RegistryCheckpoint is the registry's checkpoint cadence; zero means
+	// §21.3's every 100 entries or 60 seconds.
+	RegistryCheckpoint trust.CheckpointPolicy
+
 	// JobInterval scales every timer job; zero means the defaults.
 	JobInterval time.Duration
 	// Checkpoint is the audit checkpoint cadence (§30.20); zero means the
 	// design's default of every 1000 records or five minutes.
 	Checkpoint checkpoint.Policy
 	Logger     *slog.Logger
+}
+
+// TrustAgent locates the trust-mode signing agent and the mTLS material to
+// reach it.
+type TrustAgent struct {
+	URL      string
+	CAFile   string
+	CertFile string
+	KeyFile  string
 }
 
 // Service is an assembled system.
@@ -115,9 +143,9 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, fmt.Errorf("%w (create them with: trustctl keyring digest)", err)
 	}
-	signer, err := bootstrap.PlatformSigner(signing.PurposeRegistryOps)
+	signer, trustAgent, err := registrySigner(ctx, s, bootstrap)
 	if err != nil {
-		return nil, fmt.Errorf("%w (create it with: trustctl keyring platform --purpose registry_ops)", err)
+		return nil, err
 	}
 
 	app, err := applier.New(pool, digests, applier.WithOutbox(outbox.Enqueuer{}))
@@ -238,6 +266,29 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, err
 	}
+	var (
+		trustLog   *trust.Log
+		gov        *trust.Governance
+		reconciler *reconcile.Runner
+	)
+	if s.RegistryID != "" {
+		if s.TrustAgent.URL == "" {
+			return nil, errors.New("service: a trust registry signs through the trust agent; set TRUST_AGENT_URL")
+		}
+		platform, err := trust.PlatformTenant(ctx, pool)
+		if err != nil {
+			return nil, err
+		}
+		if trustLog, err = trust.NewLog(app, pool, signer, s.Roots, s.RegistryID, platform, "svc_trust"); err != nil {
+			return nil, err
+		}
+		if gov, err = trust.NewGovernance(trustLog); err != nil {
+			return nil, err
+		}
+		if reconciler, err = reconcile.NewRunner(pool, s.RegistryID, trustAgent, app, platform, s.Logger); err != nil {
+			return nil, err
+		}
+	}
 	authn, err := auth.NewStore(pool)
 	if err != nil {
 		return nil, err
@@ -270,13 +321,15 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		API: api.New(api.Deps{
 			DB: pool, Orchestrator: orch, Consents: consents, Records: records,
 			Blocks: blocks, Checkpoints: checkpoints, Source: s.Source,
+			Governance: gov, Registry: trustLog,
 		}),
 		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
 		pool: pool, worker: worker, logger: s.Logger,
 	}
 	svc.jobs = jobs(s.JobInterval, sweeps{
 		pool: pool, tenants: s.Tenants, orch: orch, consents: consents, references: references, blocks: blocks,
-		materials: materials, checkpoints: checkpoints, idempotency: idem, leases: sweeper,
+		materials: materials, checkpoints: checkpoints, idempotency: idem, leases: sweeper, registry: trustLog,
+		registryCadence: s.RegistryCheckpoint, governance: gov, reconciler: reconciler,
 	})
 	return svc, nil
 }
@@ -292,6 +345,31 @@ func (s *Service) Run(ctx context.Context) {
 	}()
 	RunJobs(ctx, s.jobs, s.logger)
 	<-done
+}
+
+// registrySigner is the registry_ops key: through the trust agent when one is
+// configured, from the local keyring otherwise.
+// registrySigner returns the registry_ops signer and, when it is a trust
+// agent, the client that reaches it — for reconciling its signing log.
+func registrySigner(ctx context.Context, s Settings, keyring *keyprovider.LocalKeyringProvider) (trust.Signer, *agentclient.Client, error) {
+	if s.TrustAgent.URL == "" {
+		signer, err := keyring.PlatformSigner(signing.PurposeRegistryOps)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w (create it with: trustctl keyring platform --purpose registry_ops, "+
+				"or set TRUST_AGENT_URL to sign through a trust agent)", err)
+		}
+		return signer, nil, nil
+	}
+	tlsConfig, err := agent.ClientTLS(s.TrustAgent.CAFile, s.TrustAgent.CertFile, s.TrustAgent.KeyFile, agent.ServerName("trust"))
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w (create the development PKI with: trustctl pki dev)", err)
+	}
+	client, err := agentclient.New(s.TrustAgent.URL, tlsConfig, "svc_gateway")
+	if err != nil {
+		return nil, nil, err
+	}
+	signer, err := client.Signer(ctx, signing.PurposeRegistryOps)
+	return signer, client, err
 }
 
 // LoadPolicies reads every *.yaml policy in a directory. A file that does not

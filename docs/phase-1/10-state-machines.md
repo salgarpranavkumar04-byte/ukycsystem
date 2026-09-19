@@ -102,6 +102,25 @@ stateDiagram-v2
 | SUSPENDED | ACTIVE | Reinstate | GOV | Suspension reason cleared | `STD` + registry entry | InstitutionReinstated | INSTITUTION_REINSTATED | CLIENT | IK, VER | — |
 | ACTIVE, SUSPENDED | REVOKED | Revoke | GOV | Reason code | `STD` + registry entry + every key `KEY_REVOKED(INSTITUTION_REVOKED)` | InstitutionRevoked | INSTITUTION_REVOKED | CLIENT | IK, VER | — |
 
+**Phase 1B implementation notes (§30.1)** (`internal/domain/trust/institutions.go`).
+
+- **Every state change is a registry entry.** That includes the proof of possession (`INSTITUTION_STATUS_CHANGED`,
+  `REGISTERED → PENDING_VERIFICATION`, reason `ADMIN_KEY_PROVEN`).
+- **The table is a projection.** `ProjectInstitutions` rebuilds the institutions table from the log.
+- **Scope.** Governance acts only on institutions its registry recorded.
+- **Nothing waits.** Registry actions arrive with their signatures and are appended in one unit, or refused:
+  there is no persisted `PROPOSED` state (§30.3).
+- **Self-suspension** (batch 8). `ACTIVE → SUSPENDED` by the institution itself.
+  - Its `INSTITUTION_STATUS_CHANGED` carries `initiated_by: INSTITUTION`, the admin key's co-signature over
+    `{registry_id, institution_id, reason_code, after_log_seq}`, and that position.
+  - A request naming a position the institution has moved past is refused (`REQUEST_STALE`), so it
+    cannot be replayed after a reinstatement.
+  - Only governance reinstates.
+- **Rejection cascades** (batch 8). Keys registered while the institution was being verified are rejected
+  with it (`INSTITUTION_REJECTED`).
+- **Duplicates** (batch 8). A duplicate legal entity or key is `422 PRECONDITION_FAILED` with its reason,
+  not 409: §34.5's 409 codes are a retryable version conflict and `ALREADY_CONSUMED`.
+
 ### 30.2 Signing Key
 
 | State | Kind | Meaning |
@@ -133,6 +152,27 @@ stateDiagram-v2
 | ACTIVE | RETIRING | Successor activated | SYS:trust | Successor of same purpose `ACTIVE` in same tx | `STD` + registry entry `KEY_RETIRING` | SigningKeyRetiring | KEY_RETIRING | NONE | CMD | Fails with successor activation (same tx) |
 | RETIRING | RETIRED | Grace window elapsed | SYS:sweeper | `now() ≥ retiring_at + grace` (default 24 h); in-flight issuance jobs on this key finished or re-signed | `STD` + registry entry `KEY_RETIRED` | SigningKeyRetired | KEY_RETIRED | TIMER | CMD | Jobs still pending → skip, next run |
 | ACTIVE, RETIRING, RETIRED | REVOKED | Revoke / declare compromise | INST (`institution_admin` co-sign) or GOV (emergency) | Reason code; if `COMPROMISED`: `compromised_since_log_seq ≤ head` | `STD` + registry entries `KEY_REVOKED` (+ `KEY_COMPROMISE_DECLARED`); issuance jobs using key → FAILED; agents reload | SigningKeyRevoked | KEY_REVOKED | CLIENT | IK, VER | Trust signer unavailable → 503; the agent disables the key locally immediately regardless (fail closed) |
+
+**Implementation notes (Sprint 1.4 batch 5a)** (`internal/domain/signingkey`, `internal/domain/trust/keys.go`).
+
+- **Actors as built.**
+  - `register`: the institution.
+  - `activate` and `reject`: governance.
+  - `begin_retiring` and `retire`: the trust service. `begin_retiring` happens only inside a successor's
+    activation.
+  - `revoke`: the institution (co-signed) or governance.
+- **Institution revocation.** ACTIVE, RETIRING and RETIRED keys go to REVOKED (`INSTITUTION_REVOKED`).
+  There is no `REGISTERED → REVOKED`, so REGISTERED keys go to REJECTED.
+- **Invariant.** A partial unique index (`signing_keys_one_active`) allows one ACTIVE key per institution
+  and purpose.
+- **Compromise position.** `compromised_since_log_seq` must lie between the key's `registered_log_seq`
+  and the registry head.
+- **Not yet enforced.** The in-flight issuance guard on `retire` and the "issuance jobs → FAILED" effect
+  of `revoke` wait for P1.7.
+- **Admin keys** (batch 8). An `institution_admin` key goes through the same machine to replace the
+  current admin key (§26.2). The current admin key cannot be revoked (`KEY_IS_CURRENT_ADMIN`).
+- **The emergency path** (batch 8) is recorded on the key at registration (`emergency_path`). `activate`
+  waits `EmergencyRotationDelay` positions: zero in Phase 1, set in Phase 2.
 
 ### 30.3 Trust Registry Entry
 

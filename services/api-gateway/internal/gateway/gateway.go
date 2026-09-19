@@ -21,6 +21,7 @@ import (
 
 	"ukyc/services/api-gateway/internal/config"
 	"ukyc/services/api-gateway/internal/db"
+	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/logging"
 	"ukyc/services/api-gateway/internal/server"
 	"ukyc/services/api-gateway/internal/service"
@@ -151,7 +152,15 @@ func build(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, logger *
 	}
 	settings := service.Settings{
 		Env: cfg.Env, SecretsPath: cfg.SecretsPath, BlobPath: cfg.BlobPath, PolicyPath: cfg.PolicyPath,
-		Logger: logger,
+		TrustAgent: service.TrustAgent{URL: cfg.TrustAgentURL, CAFile: cfg.AgentCAFile, CertFile: cfg.CoreTLSCert, KeyFile: cfg.CoreTLSKey},
+		Logger:     logger,
+	}
+	if cfg.TrustRegistryID != "" {
+		roots, err := trust.ParseRoots(cfg.TrustRootPubkeys)
+		if err != nil {
+			return nil, fmt.Errorf("%w (TRUST_ROOT_PUBKEYS pins the roots of TRUST_REGISTRY_ID)", err)
+		}
+		settings.RegistryID, settings.Roots = cfg.TrustRegistryID, roots
 	}
 	if extend != nil {
 		if err := extend(ctx, pool, &settings); err != nil {

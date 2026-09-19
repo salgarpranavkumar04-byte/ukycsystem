@@ -27,6 +27,20 @@ type Config struct {
 	// PolicyPath is a directory of institution policy files. Required with
 	// SECRETS_PATH.
 	PolicyPath string
+
+	// TrustAgentURL is the trust-mode signing agent that holds the platform's
+	// registry_ops key (docs/phase-1/06-signatures-trust-registry-keys.md
+	// §20.3). With it set, the gateway loads no platform key of its own;
+	// AgentCAFile, CoreTLSCert and CoreTLSKey are then required for mTLS.
+	TrustAgentURL string
+	AgentCAFile   string
+	CoreTLSCert   string
+	CoreTLSKey    string
+
+	// TrustRegistryID and TrustRootPubkeys serve the trust registry: the
+	// deployment's trust domain and its pinned roots (key-id=base64url,...).
+	TrustRegistryID  string
+	TrustRootPubkeys string
 }
 
 // Load reads configuration from environment variables.
@@ -59,5 +73,13 @@ func Load() (*Config, error) {
 		Env:         os.Getenv("ENV"),
 		BlobPath:    os.Getenv("BLOB_PATH"),
 		PolicyPath:  os.Getenv("POLICY_PATH"),
+
+		TrustAgentURL: os.Getenv("TRUST_AGENT_URL"),
+		AgentCAFile:   os.Getenv("AGENT_CA"),
+		CoreTLSCert:   os.Getenv("CORE_TLS_CERT"),
+		CoreTLSKey:    os.Getenv("CORE_TLS_KEY"),
+
+		TrustRegistryID:  os.Getenv("TRUST_REGISTRY_ID"),
+		TrustRootPubkeys: os.Getenv("TRUST_ROOT_PUBKEYS"),
 	}, nil
 }

@@ -1,11 +1,10 @@
 # uKYC — Project Phase Status
 
-_Last updated: 2026-09-18 — **Phase 1A: Sprint 1.3 pushed; Gate 1A NOT yet passed.** Gate evaluation in
-`docs/phase-1/gate-1a-record.md` (7 met, 1 partial, 1 open). Sprint 1.3 batches 1–7 and the system-run
-fixes are merged (PR #4, #5). What remains: batch 8 and 9 merged with CI green on GitHub (the product owner
-confirms CI, since the repository is private), then product-owner acceptance.
-Phase 0 gate passed 2026-09-16; ADR-001 accepted. A new Phase 1B requirement, KYC change propagation, is
-designed (`docs/phase-1/18-kyc-change-propagation.md`, ADR-026 proposed)._
+_Last updated: 2026-09-18 — **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** by product-owner acceptance.
+**Phase 1B IN PROGRESS: Sprint 1.4 (P1.6, trust registry and signing agents) complete locally, seven
+batches plus a correctness pass (batch 8); branch not yet pushed**, plan and review in `docs/phase-1/sprint-1.4-plan.md`. Next: push and
+CI, then Sprint 1.5 (P1.7 issuance). Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness
+adapter), ask the product owner for the current liveness engine path._
 
 **Bring this file into any new planning chat**, along with `identity-gateway-tech-stack.md`,
 `identity-gateway-roadmap.md`, and `cloud-development-production-plan.md`. Together they're
@@ -20,8 +19,8 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 
 ```
 Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-16)
-Phase 1A — Core Onboarding Skeleton            IN PROGRESS — Sprint 1.3 pushed; Gate 1A awaiting CI + acceptance
-Phase 1B — Reusable Credential Core            NOT STARTED (starts after Gate 1A)
+Phase 1A — Core Onboarding Skeleton            COMPLETE (gate passed 2026-09-18)
+Phase 1B — Reusable Credential Core            IN PROGRESS — Sprint 1.4 (P1.6 trust registry + agents)
 Phase 2 — Core Hardening                       LOCKED
 Phase 3 — AI/ML Platform                       LOCKED
 Phase 4 — Mock Ecosystem                       LOCKED
@@ -177,14 +176,65 @@ retrospective are in `docs/phase-1/sprint-1.2-plan.md`.
   - System run re-done on a fresh database: 54 of 54 checks.
 - [x] Sprint 1.3 batch 9 (2026-09-18): `verify.sh` and CI fail on a skipped test as well as a failed one
       (`scripts/go-test.sh`), so the gate's evidence cannot silently skip.
-- [ ] **Gate 1A** — NOT PASSED. 7 of 9 items met.
-  - Item 1: CI green on GitHub. Batches 1–7 and the fixes are merged (PR #4, #5); batches 8–9 are in the
-    next PR. CI results are confirmed by the product owner.
-  - Item 9: product-owner acceptance.
+- [x] **Gate 1A — PASSED 2026-09-18** by the product owner's explicit acceptance. All 9 items met
+      (`docs/phase-1/gate-1a-record.md`). Phase 1A merged to `main` through PR #3–#6.
 - Phase 1B addition, designed and not built: KYC change propagation (epic P1.14,
   `docs/phase-1/18-kyc-change-propagation.md`, ADR-026 proposed, OD-18 to OD-22 open).
 - Decided: orchestrated holder biometric enrollment is Gate 1B (with P1.12). Before P1.12, ask for the
   current liveness engine path.
+
+## Phase 1B — Implementation Progress
+
+Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.4–1.8).
+
+- [x] Sprint 1.4 — P1.6 trust registry and signing agents (7 batches), complete locally 2026-09-18.
+      Branch `feature/phase-1b-sprint-1.4-trust-registry`, **not yet pushed**: its Definition of Done
+      waits on CI. Review and retrospective are in the sprint plan.
+  - [x] Batch 1: registry log (hash-chained, signed entries) and signed checkpoints.
+  - [x] Batch 2: root of trust (offline `trust_root` certifies the `registry_ops` key, windows by `log_seq`).
+  - [x] Batch 3: signing agent (mTLS, per-context schemas, rate limits, hash-chained signing log).
+  - [x] Batch 4a: institution lifecycle through the registry (nonce-bound PoP; `institutions` projected
+        from the log).
+  - [x] Batch 4b: governance API on the designed `/api/v1/admin/institutions…` paths (platform tenant
+        only); registry entries and checkpoint reads for every tenant. The gateway requires the trust
+        agent when a registry is configured. `verify.sh` green: 560 + 35 tests.
+  - [x] Batch 5a: signing-key lifecycle in the domain.
+        - Register with PoP + admin co-signature + continuity + nonce.
+        - Activate (predecessor → RETIRING in the same unit), retire sweep, revoke and compromise.
+        - Institution revocation cascades to its keys.
+        - `signing_keys` projection (migration 000019), rebuilt and re-verified from the log by
+          `trust.Project`.
+        - `verify.sh` green: 574 + 35 tests. 22 mutations, all caught.
+  - [x] Batch 5b: key API and agents.
+        - Nonce, key registration and revocation for institutions; activate, reject and compromise for
+          governance; any tenant reads a key.
+        - Keys served as `GET /api/v1/trust/keys/{key_id}`; the per-institution listing is withdrawn.
+        - Agent: multiple key versions, continuity signing, `trustctl agent disable-key`, reload that
+          fails closed, keyring name.
+        - Retirement sweep in the gateway.
+        - `verify.sh` green: 580 + 36 tests. 12 mutations, all caught.
+  - [x] Batch 6: signing-log reconciliation (T-SIG-15) and the §21.4 monitoring rule.
+        - The agent exports its signing log; the client verifies its chain.
+        - `internal/reconcile` checks a trust agent against every registry signature, and an
+          institution's agent against every key action in its name.
+        - Gateway job `signing-log-reconciliation`; `trustctl registry reconcile`.
+        - `registry certify` now signs through the trust agent.
+        - `verify.sh` green: 585 + 36 tests. 11 mutations, all caught.
+  - [x] Batch 7: drills, docs as built, sprint review and retrospective.
+        - `scripts/drills/trust-registry.sh`: the real binaries, two banks through their own agents,
+          rotation, compromise, verification, reconciliation and two attacks. 19 checks, all passing.
+        - Institution tooling: `trustctl agent prove-admin`, `key register`, `key revoke`.
+        - Two defects the drill found are fixed: lineage after a compromise, and the signature order.
+  - [x] Batch 8 (2026-09-19): correctness pass against the design, at the product owner's request.
+        - Fixed: certificate renewal, weak public keys (security), duplicate key material, rejected
+          institutions' pending keys, retryable refusals, the gateway's signer across a `registry_ops`
+          rotation.
+        - Completed: admin key rotation (§26.2), self-suspension (§30.1), the emergency path recorded
+          with its delay modelled, each key's latest-entry hash.
+        - Migration 000020. `verify.sh` green: 597 + 36 tests; drill 25/25; 21 mutations.
+- [ ] Next: push the branch, open the PR, CI green. Then Sprint 1.5 — P1.7 issuance (credentials,
+      receipts, status lists), which joins issuance receipts to reconciliation. Before P1.12 (liveness
+      adapter), ask the product owner for the liveness engine's current path.
 
 ## Decisions Log
 
@@ -227,6 +277,9 @@ retrospective are in `docs/phase-1/sprint-1.2-plan.md`.
   acknowledgement tracking and no rewritten history. Assigned to Phase 1B (it needs credentials, signing,
   the verifier and reliance links) and designed in `docs/phase-1/18-kyc-change-propagation.md`. The issuer
   stays blind to its dependents; updates reach only institutions with a reliance link and consent.
+- **Gate 1A accepted (2026-09-18, product owner):** "continue with phase 1B (1A completed)". Phase 1B starts
+  with P1.6. The signing agent and `trustctl` stay inside the api-gateway module as separate binaries (they
+  share internal crypto packages); the process and secrets-mount separation is what the design requires.
 - **Runtime configuration (2026-09-18).** Setting `SECRETS_PATH` enables the onboarding API and the
   gateway's background work. It then requires `ENV` (no default), `BLOB_PATH` and `POLICY_PATH`, and the
   gateway refuses to start without its keys. Compose empties these for the container, which serves its

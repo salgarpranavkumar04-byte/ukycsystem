@@ -11,6 +11,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"log/slog"
@@ -38,6 +39,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
 	"ukyc/services/api-gateway/internal/domain/scoring"
+	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/idempotency"
 	"ukyc/services/api-gateway/internal/kernel/applier"
@@ -65,6 +67,14 @@ type Stack struct {
 	Worker       *verification.CheckWorker
 	Script       *Script
 	Source       *Source
+
+	// The trust registry (Phase 1B): its own registry id, bootstrapped with a
+	// root certification of Signer by Root, which the stack pins.
+	Root       *signing.LocalSigner
+	Roots      []trust.Root
+	Registry   *trust.Log
+	Governance *trust.Governance
+	Platform   uuid.UUID
 }
 
 // New builds a stack, or skips the test when no database is configured.
@@ -122,6 +132,27 @@ func New(t testing.TB) *Stack {
 	s.Signer, err = signing.NewLocalSigner("platform/registry_ops/v1", signing.PurposeRegistryOps, private)
 	must(t, err)
 	s.Checkpoints, err = checkpoint.NewIssuer(s.App, pool, s.Signer, "svc_audit", checkpoint.DefaultPolicy)
+	must(t, err)
+
+	_, rootKey, err := ed25519.GenerateKey(rand.Reader)
+	must(t, err)
+	s.Root, err = signing.NewLocalSigner("platform/trust_root/v1", signing.PurposeTrustRoot, rootKey)
+	must(t, err)
+	s.Roots = []trust.Root{{KeyID: s.Root.KeyID(), Public: s.Root.PublicKey()}}
+	s.Platform, err = trust.PlatformTenant(context.Background(), pool)
+	must(t, err)
+	registryID := "testenv-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
+	s.Registry, err = trust.NewLog(s.App, pool, s.Signer, s.Roots, registryID, s.Platform, "svc_trust")
+	must(t, err)
+	cert, err := trust.SignCertification(s.Root, trust.Certification{
+		RegistryID: registryID, CertifiedKeyID: s.Signer.KeyID(), Purpose: string(signing.PurposeRegistryOps), Alg: "Ed25519",
+		PublicKey: base64.RawURLEncoding.EncodeToString(s.Signer.PublicKey()), NotBeforeSeq: 1,
+		NotAfter: time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339),
+	})
+	must(t, err)
+	_, err = s.Registry.Append(context.Background(), trust.EntryRootCertification, cert)
+	must(t, err)
+	s.Governance, err = trust.NewGovernance(s.Registry)
 	must(t, err)
 
 	_, issuer, err := ed25519.GenerateKey(rand.Reader)
@@ -215,6 +246,13 @@ func (s *Stack) Key(t testing.TB, tn Tenant, roles ...auth.Role) string {
 	return key.Plaintext
 }
 
+// PlatformKey creates an API principal in the platform tenant — governance,
+// usually — and returns its plaintext key.
+func (s *Stack) PlatformKey(t testing.TB, roles ...auth.Role) string {
+	t.Helper()
+	return s.Key(t, Tenant{ID: s.Platform}, roles...)
+}
+
 // Server serves the stack's API.
 func (s *Stack) Server(t testing.TB) *httptest.Server {
 	t.Helper()
@@ -225,6 +263,7 @@ func (s *Stack) Server(t testing.TB) *httptest.Server {
 	handlers := api.New(api.Deps{
 		DB: s.Pool, Orchestrator: s.Orchestrator, Consents: s.Consents, Records: s.Records,
 		Blocks: s.Blocks, Checkpoints: s.Checkpoints, Source: s.Source,
+		Governance: s.Governance, Registry: s.Registry,
 	})
 	srv := server.NewServer(&config.Config{Port: "0"}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil,
 		server.Options{API: handlers, Authenticator: store, Idempotency: idem})

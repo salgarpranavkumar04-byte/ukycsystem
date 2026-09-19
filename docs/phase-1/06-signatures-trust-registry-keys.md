@@ -107,6 +107,43 @@ sequenceDiagram
 | Environments | Keys carry `environment ∈ {dev, test, prod}`; an agent refuses to sign with a key whose environment ≠ its configured environment. Dev keys are rejected by any non-dev verifier. |
 | Failure | Agent unavailable: the issuance job stays `SIGNATURE_PENDING` and retries with backoff; a credential is never exposed unsigned ([10 §30.12](10-state-machines.md#3012-issuance-job)). |
 
+**Phase 1B implementation notes (Sprint 1.4 batch 3)** (`internal/agent`, `internal/agentclient`,
+`cmd/signing-agent`).
+
+- **Location.** The agent is a separate binary in the api-gateway module, not its own module: it shares the
+  internal canonical-JSON and signing packages. Depguard keeps it out of the domain, the kernel and the
+  database.
+- **Transport and schemas.** mTLS 1.3 against a development CA. Schemas exist for the registry entry, the
+  registry checkpoint, the audit checkpoint and the institution co-signature. Every other context is
+  refused until its schema lands.
+- **Signing log.** It records the object's SHA-256, never the object, and is fsynced before a signature is
+  released.
+- **Equivocation.** It is detected by reconciliation, not refused, because a refusal could wedge the
+  registry after a failed commit.
+
+**Phase 1B implementation notes (Sprint 1.4 batch 5b)** (agent keys and rotation).
+
+- **Several keys of a purpose.** An institution agent holds every version its keyring still offers. It
+  signs with the key a request names, and only in contexts that key's purpose allows. Mid-rotation it
+  needs both the ACTIVE key (for the continuity signature) and its successor (for the proof of
+  possession).
+  - Two contexts a key signs about itself, whatever its purpose: the proof of possession must describe
+    exactly that key; the continuity signature must name it as the predecessor of a key of its own
+    purpose.
+  - Admin keys are not rotated this way (§26.2).
+  - A trust agent still holds one key per purpose, because the core finds it by purpose.
+    `agentclient.Signer` refuses an ambiguous purpose; `SignerFor` names a key.
+- **Local disable and reload.**
+  - `trustctl agent disable-key` marks one version disabled in the agent's keyring. The seed stays for
+    investigation.
+  - The agent re-reads its keyring on SIGHUP and every `AGENT_RELOAD_INTERVAL` (30 s by default). A
+    disabled key is gone at the next reload, whatever the registry says (§30.2).
+  - A reload that fails leaves the agent holding no keys, refusing everything.
+- **Keyring name.** An institution generates its admin key before the registry assigns its institution
+  id, so the agent's keyring is kept under a name the institution chooses (`AGENT_KEYRING_NAME`, which
+  defaults to `AGENT_INSTITUTION_ID`). Key ids are `<name>.<purpose>.v<N>`, and the registry enforces
+  their uniqueness.
+
 ### 20.4 Verification Algorithm (Relying Party Verifier)
 
 The verifier lives in the isolated `verifier` module ([01 §5.5](01-overview-scope-principles.md#55-code-module-layout)). Its
@@ -205,6 +242,28 @@ registry_sig  = Ed25519_registry_ops( JCS({ctx:"ukyc/registry-entry/v1", hdr:{�
 **Projection tables.** `signing_keys` and `institutions` are *projections* of the log, rebuilt
 deterministically from entries. The log is the source of truth.
 
+**Phase 1B implementation notes (Sprint 1.4 batch 1)** (`internal/domain/trust`, migration 000017).
+
+- **Registry id.** Every entry, checkpoint and signed payload names its trust domain (`registry_id`). A
+  deployment has exactly one registry. Entries from one domain therefore cannot be replayed into another,
+  and tests run their own registries in a shared database.
+- **The database admits only a true chain.** An appended entry must carry the next `log_seq`, the previous
+  entry's hash, and `entry_hash = SHA-256(prev ‖ u64be(log_seq) ‖ entry_type ‖ body_digest)`, all computed
+  by a trigger. Entries and checkpoints are append-only.
+- **What only the verifier can check.** The JCS body digest and the `registry_ops` signature. `VerifyEntries`
+  and `VerifyCheckpoint` recompute everything from the rows, and trust nothing the database says about
+  itself.
+- **Locking.** The head lock is taken inside a unit, after the unit's row locks and before the audit chain
+  heads written at commit. That keeps one global lock order.
+- **Signing inside the transaction.** Entries are signed inside the append's transaction, a deliberate,
+  bounded exception to §30.0 rule 7. A position is final only once signed, and an unsigned entry must never
+  be visible. A signer that does not answer within its deadline rolls the unit back
+  (`ErrSignerUnavailable`).
+- **Audit.** Every append and checkpoint is recorded on the platform tenant's audit chain.
+- **Tests.** Mutation checks (eight, all caught) and the rewrite tests, layer by layer: an edited body; an
+  edited body with every hash recomputed; a log re-signed with the attacker's own key; and a rewrite by the
+  `registry_ops` key holder, caught by a checkpoint held from before it.
+
 **Signing key record (projection).** Superset of the baseline fields:
 
 | Field | Notes |
@@ -220,6 +279,19 @@ deterministically from entries. The log is the source of truth.
 | `compromised_since_log_seq` | New. Incident-estimated start of compromise. |
 | `previous_key_id` (baseline `previous_key_reference`), `successor_key_id` | Rotation lineage. |
 | `registry_entry_hash` | Hash of the latest entry affecting this key (baseline). |
+
+**Phase 1B implementation notes (Sprint 1.4 batch 2)** (`internal/domain/trust/roots.go`, `trustctl root`,
+`trustctl registry`).
+
+- **Pinned roots.** `TRUST_ROOT_PUBKEYS` pins at most two root keys.
+- **Certification.** A `ROOT_CERTIFICATION` body is the certification plus the root's signature over it (ctx
+  `ukyc/root-certification/v1`).
+- **Validity windows.** A key is valid from `max(not_before_seq, the certification's own log_seq)` until any
+  `revoked_from_seq`.
+- **Enforcement at append.** The registry refuses to append or checkpoint outside that window, or past
+  `not_after`.
+- **Two-pass verification.** Certifications are collected before entries are verified, so a later revocation
+  applies to entries already appended after its cutoff.
 
 ### 21.3 Checkpoints and Consistency
 
@@ -254,6 +326,52 @@ deterministically from entries. The log is the source of truth.
 **Monitoring rule.** Each institution's verifier raises an alert when a `KEY_REGISTERED` or `KEY_ACTIVATED`
 entry names its own `institution_id` and it did not initiate it (compared against its own agent's
 registration log). This detects a rogue registration even though co-signature should prevent it.
+*As built (Sprint 1.4 batch 6):* `reconcile.Institution`, run by the institution with
+`trustctl registry reconcile --institution <id>` against its own agent's signing log.
+- A `KEY_REGISTERED` whose admin co-signature the agent never made is critical.
+- So is a `KEY_ACTIVATED` for a key the institution never registered, a co-signed `KEY_REVOKED` it never
+  made, and a continuity signature made outside the agent.
+
+**Phase 1B implementation notes (Sprint 1.4 batch 5a)** (`internal/domain/trust/keys.go`, `projection.go`,
+`internal/domain/signingkey`, migration 000019).
+
+- **What is signed.** Steps 3–5 sign one **key record**: `{registry_id, institution_id, key_id, purpose,
+  alg, public_key, environment, previous_key_id, valid_until, registry_nonce}`.
+  - The proof of possession is over the record's fields (`ukyc/key-registration-pop/v1`).
+  - The admin co-signature is over the record's digest (`ukyc/institution-cosign/v1`, entry type
+    `KEY_REGISTERED`).
+  - The continuity signature is over the digest too, under a new context, `ukyc/key-continuity/v1`, by the
+    key it names.
+
+  The record names the nonce, so none of the three can be replayed into another registration.
+- **The log carries the proof.** `KEY_REGISTERED` holds the record and all three signatures. A
+  co-signed revocation holds its record and co-signature. `trust.Project` re-checks every one from the
+  entries alone, and refuses a log that does not follow. A key the operator added without the
+  institution's admin key does not just go unapproved: the log that contains it fails verification.
+- **Continuity rule.** It is required exactly when the institution has an ACTIVE key of the purpose, and
+  the record must name that key. With no ACTIVE key (after a compromise), registration needs the admin
+  co-signature and governance activation. That is the emergency path: its rotation delay is modelled and
+  arrives in Phase 2.
+- **Activation.** The predecessor goes to RETIRING in the same unit, `KEY_RETIRING` before `KEY_ACTIVATED`.
+  Only the key the co-signed record replaces can be retired this way.
+- **Monitoring rule.** Not built yet; batch 6.
+
+**Phase 1B implementation notes (Sprint 1.4 batch 8, correctness pass).**
+
+- **Weak keys are refused.** Every public key that enters the registry is checked: admin keys, key
+  records, root certifications and pinned roots, and again by the projection. Non-canonical encodings
+  and every point of small order are refused. Under the identity point one fixed signature verifies for
+  every message, so such a key would let anyone co-sign for its institution.
+- **One key, one owner, one purpose.** A public key or key id appears once in a registry, whether as an
+  admin key or a signing key. The check runs under the registry head lock.
+- **The emergency path is recorded.** The registry's own finding, not the institution's claim:
+  `emergency_path` on a key that replaces a working key without that key's continuity signature.
+  Activation waits `EmergencyRotationDelay` positions: modelled at zero in Phase 1, set in Phase 2.
+- **Certification renewal.** A platform key may hold several certifications. The registry signs while any
+  one covers the position and has not reached `not_after`.
+- **`registry_ops` rotation.** The gateway's signer, found by purpose, follows the trust agent's current
+  key. After the agent reloads a new key, one append fails and the next is signed with the new key. The
+  new key must be root-certified first (`trustctl root certify`, `registry certify`).
 
 ### 21.5 Resolution Contract
 
@@ -315,7 +433,7 @@ credential unverifiable (baseline requirement preserved).
 | Key | Rotation rule |
 |---|---|
 | `status_signing` | Same as credential signing; status lists are re-signed and republished under the new key at the next publication. |
-| `institution_admin` | New admin key co-signed by the old admin key plus governance approval; loss of the admin key uses the governance-only emergency path with delay (Phase 2 enforced). |
+| `institution_admin` | New admin key co-signed by the old admin key plus governance approval; loss of the admin key uses the governance-only emergency path with delay (Phase 2 enforced). *As built (Sprint 1.4 batch 8):* `KEY_REGISTERED` with purpose `institution_admin` and `previous_key_id` naming the current admin key, whose co-signature is the consent (no continuity signature); `KEY_ACTIVATED` by governance switches the institution's admin key in the same unit. The current admin key cannot be revoked; if it is lost or compromised, governance suspends the institution until the Phase 2 emergency path exists. |
 | `registry_ops`, `trust_log`, `presentation_binding` | Root certifies the new key; overlap window; old certification expires by `not_after`. |
 | `trust_root` | Config rollover. `TRUST_ROOT_PUBKEYS` accepts both old and new during transition; the new root cross-certifies. |
 | KEKs and DEKs | See [07 §22](07-encryption.md#22-aes-encryption) (rewrap without re-encrypting data). |
@@ -334,7 +452,9 @@ credential unverifiable (baseline requirement preserved).
 
 Sequence diagram: [13 Flow D](13-end-to-end-flows.md#flow-d-key-compromise).
 
-**Detection sources.**
+**Detection sources.** (As built in Sprint 1.4 batch 6: sources 1 and 3 are `internal/reconcile`, run as
+the gateway's `signing-log-reconciliation` job for the trust agent, and by `trustctl registry reconcile` for
+any agent. Receipts join source 1 with P1.7.)
 
 1. The daily signing-log reconciliation finds a signature without a receipt, or a receipt without a signing-log entry.
 2. The agent sees an anomaly: rate-limit breach or schema rejections.

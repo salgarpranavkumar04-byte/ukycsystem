@@ -56,8 +56,11 @@ func TestEveryContractRouteIsClassified(t *testing.T) {
 		if strings.HasPrefix(op, "POST ") && !spec.Idempotent {
 			t.Errorf("%s mutates and is not idempotent (§34.1)", op)
 		}
-		if strings.Contains(op, "{") && !spec.Object {
-			t.Errorf("%s names a resource but is not marked as an object route for the BOLA suite", op)
+		if strings.Contains(op, "{") && !spec.Object && !spec.Platform {
+			t.Errorf("%s names a resource but is marked neither as a tenant object route (BOLA suite) nor as a platform route", op)
+		}
+		if spec.Object && spec.Platform {
+			t.Errorf("%s is marked both as a tenant object and as a platform record", op)
 		}
 	}
 	sort.Strings(missing)

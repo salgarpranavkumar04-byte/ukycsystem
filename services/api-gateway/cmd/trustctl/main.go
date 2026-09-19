@@ -5,6 +5,11 @@
 //	trustctl keyring init      — generate development key-encryption keys
 //	trustctl keyring platform  — generate a development platform signing key
 //	trustctl keyring digest    — generate development digest (HMAC) keys
+//	trustctl root init         — create the offline trust root (development)
+//	trustctl root certify      — certify a platform key with the root
+//	trustctl registry certify  — append a root certification to the registry
+//	trustctl registry verify   — verify the registry against pinned roots
+//	trustctl registry reconcile — compare a signing agent's log with the registry
 //	trustctl audit verify      — recompute a tenant's audit chain and check its signed checkpoints
 //
 // Both are deliberately separate from the service binary. Generating keys is not
@@ -46,6 +51,32 @@ func run(args []string) error {
 		return keyringPlatform(args[2:])
 	case "keyring digest":
 		return keyringDigest(args[2:])
+	case "pki dev":
+		return pkiDev(args[2:])
+	case "agent keygen":
+		return agentKeygen(args[2:])
+	case "agent disable-key":
+		return agentDisableKey(args[2:])
+	case "agent prove-admin":
+		return agentProveAdmin(ctx, args[2:])
+	case "key register":
+		return keyRegister(ctx, args[2:])
+	case "key revoke":
+		return keyRevoke(ctx, args[2:])
+	case "institution suspend":
+		return institutionSuspend(ctx, args[2:])
+	case "root init":
+		return rootInit(args[2:])
+	case "root certify":
+		return rootCertify(args[2:])
+	case "registry certify":
+		return registryCertify(ctx, args[2:])
+	case "registry verify":
+		return registryVerify(ctx, args[2:])
+	case "registry reconcile":
+		return registryReconcile(ctx, args[2:])
+	case "principal create":
+		return principalCreate(ctx, args[2:])
 	case "audit verify":
 		return auditVerify(ctx, args[2:])
 	default:
@@ -69,6 +100,73 @@ func usage() {
         inputs, lookup indexes). The gateway uses the newest version; lookups
         against data indexed under an earlier one stop matching. Development only.
 
+  trustctl pki dev --out <dir> [--agents trust,bank-a,...] [--days <n>]
+        Write a development CA and mTLS certificates for the core and each
+        signing agent.
+
+  trustctl agent keygen --name <keyring name> [--purposes <list>] [--path <agent keyring>]
+        Create an institution agent's keys (institution_admin, credential_signing,
+        status_signing) in the agent's own keyring, never the core's. Run again
+        for a purpose to add its next version, for a rotation.
+
+  trustctl agent disable-key --name <keyring name> --purpose <p> --version <n> [--path <agent keyring>]
+        Withdraw one key version from the agent at once (a suspected
+        compromise); the agent drops it at its next reload (SIGHUP, or within
+        AGENT_RELOAD_INTERVAL). Declaring the compromise in the registry is a
+        separate step.
+
+  trustctl agent prove-admin --agent-url <url> --agent-name <n> --institution <id> --admin-key-id <id> --nonce <nonce>
+        Have the institution's agent sign its admin key's proof of possession
+        over the registration nonce; prints the signature governance submits.
+
+  trustctl key register --gateway <url> --agent-url <url> --agent-name <n> --institution <id>
+                        --admin-key-id <id> --key-id <id> [--previous <id>] [--valid-days <n>]
+        Register one of the institution's keys: a registry nonce, then the
+        proof of possession, the admin co-signature and — with --previous, a
+        rotation — the continuity signature, all made in the institution's
+        agent. A new institution_admin key names the current one as --previous;
+        its co-signature is the consent. The API key is read from UKYC_API_KEY.
+
+  trustctl key revoke --gateway <url> --agent-url <url> --agent-name <n> --institution <id>
+                      --admin-key-id <id> --key-id <id> --reason <r> [--compromised-since <seq>]
+        Revoke one of the institution's keys, co-signed by its admin key in
+        the agent. The API key is read from UKYC_API_KEY.
+
+  trustctl institution suspend --gateway <url> --agent-url <url> --agent-name <n> --institution <id> --reason <code>
+        Suspend the institution itself: the request names its latest registry
+        position and is co-signed by its admin key in the agent. Governance
+        reinstates. The API key is read from UKYC_API_KEY.
+
+  trustctl root init [--path <offline root dir>]
+        Create an offline trust_root key (default $HOME/.ukyc/root, never under
+        SECRETS_PATH) and print the TRUST_ROOT_PUBKEYS line deployments pin.
+
+  trustctl root certify --registry <id> --purpose registry_ops --key-id <id> --public-key <b64url>
+        [--not-before-seq <n>] [--valid-days <1-90>] [--revoke-from-seq <n>] [--out <file>]
+        Sign a certification of a platform key with the offline root. Needs
+        nothing online; the output is appended with trustctl registry certify.
+
+  trustctl registry certify --registry <id> --in <certification file> [--agent-url <url>]
+        Append a root certification to the registry, signed by this deployment's
+        registry_ops key — in the trust agent when TRUST_AGENT_URL (or
+        --agent-url) is set. A new registry's first entry certifies that key.
+
+  trustctl registry verify --registry <id> [--pin-root <key-id=b64url,...>] [--dsn <dsn>]
+        Recompute the registry from its rows against the pinned roots: every
+        certification, digest, hash, signature and checkpoint.
+
+  trustctl registry reconcile --registry <id> (--signing-log <file> | --agent-url <url> [--agent-name <n>])
+                              [--institution <id>] [--dsn <dsn>]
+        Compare a signing agent's log with the registry (T-SIG-15). Without
+        --institution: the trust agent against every registry entry and
+        checkpoint signature. With it: an institution's own agent against every
+        key registered, activated or revoked in its name (§21.4). Exits non-zero
+        on a critical finding.
+
+  trustctl principal create (--platform | --tenant <uuid>) --roles <r1,r2> --label <label>
+        Mint an API key (printed once; only its hash is stored). --platform with
+        governance creates the principals that run the trust registry.
+
   trustctl audit verify --tenant <uuid> [--from-seq <n>] [--pin-key <base64url>] [--dsn <dsn>]
         Recompute a tenant's audit hash chain from the stored rows and report
         the first record that does not match. From genesis, also verify every
@@ -77,6 +175,8 @@ func usage() {
 Environment:
   SECRETS_PATH   keyring root (default $HOME/.ukyc/secrets)
   ENV            deployment environment (default dev)
+  TRUST_REGISTRY_ID   the deployment's registry id (trust domain)
+  TRUST_ROOT_PUBKEYS  pinned roots, key-id=base64url[,...]
   AUDIT_DSN      connection string for audit verify; falls back to APP_DSN,
                  then POSTGRES_DSN
 `)

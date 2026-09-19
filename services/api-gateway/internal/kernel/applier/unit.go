@@ -118,6 +118,11 @@ func (u *Unit) Lock(ctx context.Context, refs ...LockRef) error {
 	return nil
 }
 
+// Locked reports whether the unit has taken its row locks. A resource locked
+// later in the unit — the trust registry's head — must come after them, so the
+// global order stays rows, then the registry, then audit chain heads.
+func (u *Unit) Locked() bool { return u.lockTaken }
+
 // Tx exposes the transaction for writes that are not transitions, such as the
 // evidence status history. Anything written through it commits or rolls back
 // with the unit.

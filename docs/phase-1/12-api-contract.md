@@ -145,7 +145,7 @@ The baseline's `POST /api/v1/consents` and `POST /api/v1/consents/{id}/revoke` f
 |---|---|---|---|---|
 | GET | `/api/v1/trust/registry/checkpoints/latest` | Any tenant | Latest signed checkpoint | — |
 | GET | `/api/v1/trust/registry/entries?after_seq=&limit=` | Any tenant | Entries for snapshot sync and consistency checks | — |
-| GET | `/api/v1/trust/institutions/{institution_id}/keys` | Any tenant | Public keys with purpose, alg, environment, lifecycle positions | — |
+| ~~GET~~ | ~~`/api/v1/trust/institutions/{institution_id}/keys`~~ | — | Withdrawn (Sprint 1.4): it matches the §34.3 graph-enumeration pattern. Keys are read one at a time, and listed by the registry log | — |
 | GET | `/api/v1/trust/keys/{key_id}` | Any tenant | One key record | — |
 | GET | `/api/v1/trust/status-lists/{issuer_institution_id}/{list_id}` | Any tenant | Full signed status list (never a per-index query) | — |
 | POST | `/api/v1/trust/registry/nonces` | INST | Single-use nonce for proof of possession | IK |
@@ -163,6 +163,43 @@ The baseline's `POST /api/v1/consents` and `POST /api/v1/consents/{id}/revoke` f
 | POST | `/api/v1/admin/evidence/{evidence_id}/invalidate` | GOV | Provider or model incident | IK |
 | POST | `/api/v1/admin/reliance-links/{link_id}/suspend` · `/revoke` | GOV | Trust operations on incident | IK |
 
+#### Implementation notes (Sprint 1.4)
+
+- **Group I governance is built** as designed: `POST /api/v1/admin/institutions`, and
+  `/{institution_id}/verification · /activate · /reject · /suspend · /reinstate · /revoke`.
+  - `/verification` carries the `institution_admin` key's proof of possession over a registry nonce.
+  - `/activate` sets the capabilities (`can_issue`, `can_rely`).
+  - Each call is one or more signed registry entries ([06 §21.2](06-signatures-trust-registry-keys.md)).
+  - These routes are platform routes: only principals of the platform tenant with the governance role
+    pass. The same role on an institution tenant's key grants nothing.
+- **Group H reads built so far:** `GET /api/v1/trust/registry/entries` and
+  `GET /api/v1/trust/registry/checkpoints/latest`, for any authenticated tenant.
+  - Entry bodies are returned exactly as they were hashed, so a participant can verify the whole registry
+    from the API against the root it pins.
+- **No institution read.** There is deliberately no `GET …/institutions/{id}`: it would match the
+  graph-enumeration pattern in §34.3. Participants read institutions from the log.
+- **Keys (batch 5).**
+  - Built for institutions: `POST /api/v1/trust/registry/nonces`, `POST /api/v1/trust/key-registrations`,
+    `POST /api/v1/trust/keys/{key_id}/revoke`, with `issuer_admin`, on the caller's own institution.
+  - Built for governance (platform only): `POST /api/v1/admin/trust/keys/{key_id}/activate · /reject ·
+    /compromise`.
+  - Any tenant reads a key with `GET /api/v1/trust/keys/{key_id}`.
+  - Key ids are path-safe (`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`).
+  - A registration carries the key record exactly as signed. `institution_id` is a plain string, so the
+    bytes the admin key co-signed pass through unchanged.
+  - Revoking another institution's key answers 404, exactly as for a key that does not exist, and before
+    any signature is checked. The BOLA suite covers it.
+- **Batch 8 additions.**
+  - `POST /api/v1/trust/suspensions`: the caller's own institution suspends itself, co-signed by its
+    admin key over its latest registry position (§30.1). It is not in the group tables above; only
+    governance reinstates.
+  - A key registration may have purpose `institution_admin`, to replace the current admin key (§26.2).
+  - `SigningKeyView` carries `emergency_path` and `last_entry_hash`.
+  - A weak public key, or one already in the registry, is `422 PRECONDITION_FAILED` with its reason.
+- **Per-institution key listing withdrawn.** `GET /api/v1/trust/institutions/{institution_id}/keys`
+  matches the §34.3 pattern `GET …/institutions/…`, and the lint stays as strict as it is. Participants
+  learn an institution's keys from the registry log, which they verify anyway.
+
 #### J. Audit (Phase 1A)
 
 | Method | Path | Actor | Purpose | Idem. |
@@ -175,7 +212,7 @@ The baseline's `POST /api/v1/consents` and `POST /api/v1/consents/{id}/revoke` f
 
 | Contract | Transport | File (to be created in P1.1) |
 |---|---|---|
-| Signing agent `POST /v1/sign`, `GET /v1/keys`, `GET /v1/signing-log?after=` | mTLS | `packages/shared-schemas/openapi/internal/signing-agent-v1.yaml` |
+| Signing agent `POST /v1/sign`, `GET /v1/keys`, `GET /v1/signing-log?after=&limit=` | mTLS | `packages/shared-schemas/openapi/internal/signing-agent-v1.yaml` (written in Sprint 1.4 batch 6; the implementation is `internal/agent`) |
 | Trust signer (entries, receipts, checkpoints, presentation receipts) | mTLS | `…/internal/trust-signer-v1.yaml` |
 | Liveness Provider Contract v1 | mTLS / service token | `…/internal/liveness-provider-v1.yaml` ([05 §19.2](05-liveness-engine-integration.md#192-provider-contract-v1)) |
 | Stand-in providers (document source, biometric auth, screening) | In-process interfaces (dev build tag) | — |

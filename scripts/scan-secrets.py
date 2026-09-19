@@ -54,6 +54,9 @@ ALLOWED_FILES = {
     "services/api-gateway/internal/crypto/signing/testdata/rfc8032-ed25519.json":
         "RFC 8032 §7.1 test vectors: keys published in the standard, used to prove the "
         "Ed25519 implementation matches it. Public by design; nothing is signed with them.",
+    "services/api-gateway/internal/crypto/signing/testdata/small-order-ed25519.json":
+        "Ed25519 public keys of small order and non-canonical encodings, which the registry must "
+        "refuse. Well-known curve points with no private key; the test proves each is refused.",
 }
 
 # Patterns that are key material or a credential wherever they appear.
