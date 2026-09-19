@@ -71,6 +71,31 @@ func TestTheDevPolicyLoadsWithItsDigest(t *testing.T) {
 	}
 }
 
+// The issuance section: what a VERIFIED onboarding issues. A policy without
+// one issues nothing.
+func TestTheIssuanceSectionLoads(t *testing.T) {
+	p := devPolicy(t)
+	iss, ok := p.Issuance()
+	if !ok || !iss.IssueCredential || iss.RequireHolderBinding || iss.MaxCredentialAge != 365*24*time.Hour {
+		t.Fatalf("issuance %+v, %v", iss, ok)
+	}
+	if want := []string{"address", "date_of_birth", "legal_name", "nationality", "subject_token"}; !slices.Equal(iss.PortableClaims, want) {
+		t.Fatalf("portable claims %v, want %v", iss.PortableClaims, want)
+	}
+	iss.PortableClaims[0] = "changed"
+	if again, _ := p.Issuance(); again.PortableClaims[0] != "address" {
+		t.Fatal("a caller changed the policy's portable claims")
+	}
+	raw := string(devPolicyBytes(t))
+	without, err := policy.Parse([]byte(raw[:strings.Index(raw, "# What a VERIFIED onboarding issues")]), "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := without.Issuance(); ok {
+		t.Fatal("a policy with no issuance section issues")
+	}
+}
+
 // T-PO-04: the schema and the semantic checks refuse every malformed policy.
 func TestMalformedPoliciesAreRefused(t *testing.T) {
 	type edit struct{ old, new string }
@@ -99,7 +124,14 @@ func TestMalformedPoliciesAreRefused(t *testing.T) {
 		{"unknown check type", []edit{{"LIVENESS, IDENTITY_MATCH]", "LIVENESS, IDENTITY_MATCH, CREDIT_BUREAU]"}}, "dev", "/onboarding/initial/required_checks/5"},
 		{"gate-backed check not required", []edit{{"DOCUMENT_EXPIRY, LIVENESS, IDENTITY_MATCH]", "DOCUMENT_EXPIRY, IDENTITY_MATCH]"}}, "dev", "must be required"},
 		{"check both required and optional", []edit{{"[DUPLICATE_CHECK, SANCTIONS_SCREENING]", "[DUPLICATE_CHECK, SANCTIONS_SCREENING, LIVENESS]"}}, "dev", "both required and optional"},
-		{"Phase 1B section", []edit{{"environment: dev\n", "environment: dev\nrelying:\n  accepted_issuers: []\n"}}, "dev", "relying"},
+		{"relying-party section", []edit{{"environment: dev\n", "environment: dev\nrelying:\n  accepted_issuers: []\n"}}, "dev", "relying"},
+		{"reliance-basis issuance", []edit{{"  require_holder_binding: false\n", "  require_holder_binding: false\n  evidence_basis: RELIANCE\n"}}, "dev", "evidence_basis"},
+		{"an unknown portable claim", []edit{{"portable_claims: [legal_name,", "portable_claims: [credit_score, legal_name,"}}, "dev", "portable_claims"},
+		{"no portable claims", []edit{{"portable_claims: [legal_name, date_of_birth, address, nationality, subject_token]", "portable_claims: []"}}, "dev", "portable_claims"},
+		{"a credential with no lifetime", []edit{{"max_credential_age_days: 365", "max_credential_age_days: 0"}}, "dev", "max_credential_age_days"},
+		{"a credential outliving two years", []edit{{"max_credential_age_days: 365", "max_credential_age_days: 731"}}, "dev", "max_credential_age_days"},
+		{"holder binding left unsaid", []edit{{"  require_holder_binding: false\n", ""}}, "dev", "require_holder_binding"},
+		{"a stand-in subject outside dev", []edit{{"environment: dev", "environment: prod"}}, "prod", "subject_token"},
 		{"unknown context key", []edit{{"  initial:\n", "  reuse_claims: {}\n  initial:\n"}}, "dev", "reuse_claims"},
 		{"an incomplete CDD refresh context", []edit{{"  initial:\n", "  cdd_refresh: {}\n  initial:\n"}}, "dev", "cdd_refresh"},
 		{"policy for another environment", nil, "prod", "environment"},

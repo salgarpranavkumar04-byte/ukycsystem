@@ -27,3 +27,10 @@ onboarding:
     manual_review:
       sla_hours: 72
       four_eyes: true
+# What a VERIFIED onboarding issues (04 §14). Holder binding needs the block's
+# ACTIVE holder biometric reference; development onboarding enrolls none yet.
+issuance:
+  issue_credential: true
+  portable_claims: [legal_name, date_of_birth, address, nationality, subject_token]
+  max_credential_age_days: 365
+  require_holder_binding: false

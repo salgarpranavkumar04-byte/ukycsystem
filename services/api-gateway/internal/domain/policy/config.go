@@ -75,7 +75,32 @@ type file struct {
 		Initial    contextFile  `yaml:"initial"`
 		CDDRefresh *contextFile `yaml:"cdd_refresh"`
 	} `yaml:"onboarding"`
+	Issuance *issuanceFile `yaml:"issuance"`
 }
+
+type issuanceFile struct {
+	IssueCredential      bool     `yaml:"issue_credential"`
+	PortableClaims       []string `yaml:"portable_claims"`
+	MaxCredentialAgeDays int      `yaml:"max_credential_age_days"`
+	RequireHolderBinding bool     `yaml:"require_holder_binding"`
+}
+
+// Issuance is what a policy says about issuing PortableCredentials (04 §14).
+type Issuance struct {
+	// IssueCredential: a VERIFIED onboarding issues a credential.
+	IssueCredential bool
+	// PortableClaims are the claims a credential commits to, where the block
+	// holds them.
+	PortableClaims []string
+	// MaxCredentialAge bounds valid_until from valid_from (§14.4).
+	MaxCredentialAge time.Duration
+	// RequireHolderBinding: no credential without the block's ACTIVE holder
+	// biometric reference.
+	RequireHolderBinding bool
+}
+
+// ClaimSubjectToken is a stand-in fixture's subject, portable in dev only.
+const ClaimSubjectToken = "subject_token"
 
 type contextFile struct {
 	Gates                []string          `yaml:"gates"`
@@ -101,6 +126,18 @@ type Policy struct {
 	institutionID uuid.UUID
 	environment   string
 	contexts      map[contextKey]*Context
+	issuance      *Issuance
+}
+
+// Issuance is the policy's issuance section; false when it has none, which
+// means the institution does not issue.
+func (p *Policy) Issuance() (Issuance, bool) {
+	if p.issuance == nil {
+		return Issuance{}, false
+	}
+	out := *p.issuance
+	out.PortableClaims = slices.Clone(p.issuance.PortableClaims)
+	return out, true
 }
 
 type contextKey struct{ sessionType, subtype string }
@@ -196,6 +233,21 @@ func Parse(raw []byte, deploymentEnv string) (*Policy, error) {
 		contexts[contextKey{gates.SessionFull, "CDD_REFRESH"}] = refresh
 	}
 
+	var issuance *Issuance
+	if f.Issuance != nil {
+		if slices.Contains(f.Issuance.PortableClaims, ClaimSubjectToken) && f.Environment != "dev" {
+			// A stand-in subject identifies a fixture, never a person.
+			return nil, fmt.Errorf("%w: issuance: %s is portable in dev only", ErrInvalid, ClaimSubjectToken)
+		}
+		claims := slices.Clone(f.Issuance.PortableClaims)
+		sort.Strings(claims)
+		issuance = &Issuance{
+			IssueCredential: f.Issuance.IssueCredential, PortableClaims: claims,
+			MaxCredentialAge:     time.Duration(f.Issuance.MaxCredentialAgeDays) * 24 * time.Hour,
+			RequireHolderBinding: f.Issuance.RequireHolderBinding,
+		}
+	}
+
 	sum := sha256.Sum256(raw)
 	return &Policy{
 		version:       f.PolicyVersion,
@@ -203,6 +255,7 @@ func Parse(raw []byte, deploymentEnv string) (*Policy, error) {
 		institutionID: institutionID,
 		environment:   f.Environment,
 		contexts:      contexts,
+		issuance:      issuance,
 	}, nil
 }
 
