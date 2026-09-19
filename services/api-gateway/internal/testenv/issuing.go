@@ -66,24 +66,7 @@ func (s *Stack) IssuingTenant(t testing.TB, requireHolderBinding bool, opts ...I
 	for _, o := range opts {
 		o(&ip)
 	}
-	ctx := context.Background()
-	const gov = "prin_testenv-governance"
-	registryID := s.Registry.RegistryID()
-	admin := LocalKey(t, "admin-"+uuid.NewString()[:8], signing.PurposeInstitutionAdmin)
-	reg, err := s.Governance.Register(ctx, trust.RegisterRequest{
-		LegalEntityRef: "LEI-" + uuid.NewString(), DisplayName: "Issuing Bank", Environment: "dev",
-		AdminKeyID: admin.KeyID(), AdminPublicKey: admin.PublicKey(), CanIssue: true, CanRely: true,
-		Principal: gov, CommandID: uuid.NewString(),
-	})
-	must(t, err)
-	pop, err := trust.PoPFor(registryID, reg.InstitutionID, admin.KeyID(), signing.PurposeInstitutionAdmin, admin.PublicKey(), "dev", reg.Nonce)
-	must(t, err)
-	popSig, err := admin.Sign(pop)
-	must(t, err)
-	must(t, s.Governance.SubmitAdminProof(ctx, trust.AdminProofRequest{InstitutionID: reg.InstitutionID, Nonce: reg.Nonce,
-		Signature: popSig, Principal: gov, CommandID: uuid.NewString()}))
-	must(t, s.Governance.Approve(ctx, trust.DecisionRequest{InstitutionID: reg.InstitutionID, ReasonCode: "DUE_DILIGENCE_COMPLETE",
-		CanIssue: true, CanRely: true, Principal: gov, CommandID: uuid.NewString()}))
+	reg, admin := s.register(t, "Issuing Bank", true)
 
 	key := s.RegisterKey(t, reg.InstitutionID, admin, signing.PurposeCredentialSigning, 1, nil)
 	s.ActivateKey(t, key.KeyID())
@@ -164,16 +147,70 @@ func (s *Stack) TrustLog(t testing.TB) (*signing.LocalSigner, *trust.Receipts) {
 	return key, r
 }
 
+// register registers an institution through governance, proves its admin key
+// and approves it to rely, and to issue when asked.
+func (s *Stack) register(t testing.TB, name string, canIssue bool) (trust.Registration, *signing.LocalSigner) {
+	t.Helper()
+	ctx := context.Background()
+	const gov = "prin_testenv-governance"
+	registryID := s.Registry.RegistryID()
+	admin := LocalKey(t, "admin-"+uuid.NewString()[:8], signing.PurposeInstitutionAdmin)
+	reg, err := s.Governance.Register(ctx, trust.RegisterRequest{
+		LegalEntityRef: "LEI-" + uuid.NewString(), DisplayName: name, Environment: "dev",
+		AdminKeyID: admin.KeyID(), AdminPublicKey: admin.PublicKey(), CanIssue: canIssue, CanRely: true,
+		Principal: gov, CommandID: uuid.NewString(),
+	})
+	must(t, err)
+	pop, err := trust.PoPFor(registryID, reg.InstitutionID, admin.KeyID(), signing.PurposeInstitutionAdmin, admin.PublicKey(), "dev", reg.Nonce)
+	must(t, err)
+	popSig, err := admin.Sign(pop)
+	must(t, err)
+	must(t, s.Governance.SubmitAdminProof(ctx, trust.AdminProofRequest{InstitutionID: reg.InstitutionID, Nonce: reg.Nonce,
+		Signature: popSig, Principal: gov, CommandID: uuid.NewString()}))
+	must(t, s.Governance.Approve(ctx, trust.DecisionRequest{InstitutionID: reg.InstitutionID, ReasonCode: "DUE_DILIGENCE_COMPLETE",
+		CanIssue: canIssue, CanRely: true, Principal: gov, CommandID: uuid.NewString()}))
+	return reg, admin
+}
+
+// RelyingTenant is an institution registered in the trust registry and
+// approved to rely on credentials, not to issue them: Bank B.
+func (s *Stack) RelyingTenant(t testing.TB) Tenant {
+	t.Helper()
+	reg, _ := s.register(t, "Relying Bank", false)
+	tn := Tenant{ID: reg.TenantID, InstitutionID: reg.InstitutionID}
+	for _, p := range keyprovider.KEKPurposes() {
+		_, err := s.Keys.GenerateKEK(tn.InstitutionID.String(), p)
+		must(t, err)
+	}
+	pol, err := policy.Parse([]byte(fmt.Sprintf(policyTemplate, tn.InstitutionID)), "dev")
+	must(t, err)
+	must(t, s.Policies.Add(pol))
+	return tn
+}
+
 // Issued onboards a person at an issuing tenant and issues their credential,
 // returning it and its block. The stack must be Issuing, with the tenant's
 // keys in its agents.
 func (s *Stack) Issued(t testing.TB, tn IssuingTenant, person string) (credentialID, blockID uuid.UUID) {
 	t.Helper()
+	session, block := s.Verified(t, tn.Tenant, person)
+	return s.issue(t, tn, session, block, person)
+}
+
+// IssuedBound is Issued for a holder who consented to reuse enrollment: the
+// credential is bound to their reference, and can be presented.
+func (s *Stack) IssuedBound(t testing.TB, tn IssuingTenant, person string) (credentialID, blockID uuid.UUID) {
+	t.Helper()
+	session, block := s.Enrolled(t, tn.Tenant, person)
+	return s.issue(t, tn, session, block, person)
+}
+
+func (s *Stack) issue(t testing.TB, tn IssuingTenant, session, block uuid.UUID, person string) (uuid.UUID, uuid.UUID) {
+	t.Helper()
 	if s.Issuer == nil {
-		t.Fatal("testenv: Issued needs an Issuing stack")
+		t.Fatal("testenv: issuing needs an Issuing stack")
 	}
 	ctx := context.Background()
-	session, block := s.Verified(t, tn.Tenant, person)
 	job, err := s.Issuer.Request(ctx, credential.IssueRequest{TenantID: tn.ID, SessionID: session, CommandID: uuid.NewString(),
 		Actor: applier.Actor{Kind: fsm.ActorService, ID: "svc_issuance"}})
 	must(t, err)

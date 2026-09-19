@@ -116,6 +116,39 @@ without either bank learning more than the design allows. By the end of the spri
 - **Mutation checks.** Eight. Seven were caught. The survivor was a subtype check inside `enroll` that
   repeated its only call site and the database's own admissibility rule, so it was removed.
 
+**Practical note on Batch 3a (codes and holder sessions: the domain).** Batch 3 is two commits: 3a, the
+domain; 3b, the API.
+
+- **Codes.** Each code is two independent secrets that redeem it once:
+  - 128 bits as a QR payload;
+  - a 10-character human form in Crockford's base32: a 4-character locator and a 6-character secret, read
+    forgivingly (case, hyphens and spaces ignored; I and L read as 1, O as 0).
+  - Only keyed digests are stored, under the index key, with the code's kind mixed in, so a share code's
+    text never redeems as a request code.
+  - Every failure to redeem (unknown, wrong, used, expired, revoked, or a transfer past the step) is one
+    `NOT_FOUND`. Wrong secrets under a real locator count against that code, and the fifth ends it.
+- **Requests (EP1).** Bank B asks with a catalogued purpose, distinct portable claim names, a minimum
+  assurance and a 128-bit nonce it has never used, and names no holder. Only an ACTIVE institution with
+  `can_rely` may ask. Link-only requests ask for nothing, and only they use `LINK_EXISTING_RELATIONSHIP`.
+- **Share codes.** For the issuer's own ACTIVE credential only, for 10 minutes.
+- **Holder sessions (migration 000026).**
+  - Redeeming the request code opens one: a 256-bit token, kept as SHA-256, bound to its transfer.
+  - Its scope only grows. It idles out after 30 minutes and never outlives the transfer.
+  - Cancelling or expiring the transfer ends it.
+- **Selection (EP2).** The share code selects its credential if the issuer may still issue and the
+  credential is bound to a holder; an unbound credential is `CREDENTIAL_NOT_PRESENTABLE`, and its code is
+  left unused. Redemptions per credential are limited to 10 an hour. The issuer's chain records the
+  redemption with an anonymous holder actor and nothing of the transfer; a test reads every event and
+  audit record the issuer holds for the code.
+- **Projections.** The relier's view is §15.6, found only by its own institution. Before the holder is
+  verified it is `IN_PROGRESS` or `NOT_COMPLETED`, and a credential that failed reads exactly like a
+  holder who stopped. The holder's view is exact.
+- **Cancellation and expiry.** Either ends an open transfer, revokes or expires its open codes, and ends
+  its holder session.
+- **Mutation checks.** 22: 20 caught, after one gap gained a test (the parser's reading of an upper-case O,
+  which the engage test only hit when a random code held a zero). Two survive as a layered pair: the
+  lookup's state check and the unit's re-check under lock each refuse a used code alone.
+
 ## Decisions Recorded Up Front
 
 | Topic | Decision |
@@ -129,6 +162,8 @@ without either bank learning more than the design allows. By the end of the spri
 | Rate limits | Valkey holds counters only, and fails closed on code redemption and captures (I13). Single-use state lives in PostgreSQL |
 | `LINK_ONLY` | The transfer carries it (empty claims, `LINK_ONLY` action, no claims delivered). Linking the blocks is P1.11 (Sprint 1.7) |
 | Liveness | Stand-in only. Before P1.12, ask the product owner for the engine path |
+| Whose chain a transfer is audited in (batch 3) | The platform tenant's. The transfer, its request codes, holder session, and later its consent, challenges, authorization and delivery are the platform's records. The relier reads its transfer only through the projection, found by `relying_institution_id`; its own audit export can therefore never be a status oracle. The share code alone is the issuer's, and its redemption is recorded there naming neither the transfer nor the relier |
+| Holder-route idempotency (batch 3) | The idempotency store is keyed by API principal, and a holder is not one. On holder routes the `Idempotency-Key` derives the domain command id, so a retry replays the command rather than repeating it (the Phase 1A crash-safety mechanism); codes are single-use by nature |
 
 ## Definition of Done (Sprint 1.6)
 
