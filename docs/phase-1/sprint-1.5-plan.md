@@ -1,0 +1,63 @@
+# Sprint 1.5 Plan — Issuance, Status Lists and the Isolated Verifier (P1.7, P1.8)
+
+_Status: IN PROGRESS (started 2026-09-19). Phase 1B, second sprint. Builds on Sprint 1.4 (trust registry and
+signing agents), branch `feature/phase-1b-sprint-1.5-issuance-verifier`, stacked on the Sprint 1.4 branch
+until that merges._
+
+## Sprint Goal
+
+Bank A issues a credential that Bank B can check without trusting the platform's word for anything but
+freshness. By the end of the sprint:
+
+- a VERIFIED onboarding session produces a **PortableCredential** ([04 §14.2](04-credential-and-presentation.md#142-portablecredential-v1)):
+  - signed by Bank A's `credential_signing` key in Bank A's own agent;
+  - receipted in the trust registry (`CREDENTIAL_LOGGED`);
+  - carrying salted commitments, and no score, tier, decision or subject reference;
+- Bank A's internal **IssuerCredentialRecord** keeps the why; claim values and salts are encrypted disclosure
+  material;
+- credential status lives in append-only events, and is distributed as **issuer-signed bitstring status
+  lists** anchored in the registry;
+- an **isolated verifier** — no database, no domain imports — checks a credential from its bytes, a registry
+  snapshot at a signed checkpoint, and status-list bytes, and returns `VALID`, `INVALID`, `SUSPECT` or
+  `UNKNOWN` with reasons.
+
+## Batches
+
+| # | Serves | Batch |
+|---|---|---|
+| 1 | T-SM-11, T-TR-25 | **Credential foundations.** The Issuance Job (§30.12) and Credential (§30.13) machines, in the conformance suite. Migration: `issuance_jobs`, `credentials` (signed columns immutable; a credential only from a job in `RECEIPT_PENDING`, invariant I1), `credential_status_events` (append-only), `credential_disclosures`, `credential_documents`, `credential_evidence`, `status_lists`, `status_list_allocations`. The PortableCredential v1 payload types and salted commitments (§14.3), with a test that the schema has no score, tier, decision, block id or subject reference |
+| 2 | Gate 1B item 2 | **Signing through each bank's agent.** The core reaches each institution's own agent (`INSTITUTION_AGENTS`), accepting only that institution's certificate. Agent schemas for `ukyc/credential/v1` and `ukyc/status-list/v1` in institution mode, and `ukyc/issuance-receipt/v1` in trust mode, so none is a generic signer. The `trust_log` key certified by the root, like `registry_ops` |
+| 3 | Gate 1B item 2; I1 | **Receipts.** The trust signer checks Bank A's signature against Bank A's ACTIVE `credential_signing` key in the registry, appends `CREDENTIAL_LOGGED` (a digest, never content), and returns a receipt signed by `trust_log` naming its `log_seq`. It refuses a signature it cannot verify |
+| 4 | Gate 1B item 2; T-FR-08…10 | **The issuance pipeline.** Policy gains an `issuance` section. Steps: request on a VERIFIED session (idempotent per block version); assemble (portable claims, fresh salts, commitments, disclosure encryption, a random status index, `valid_until` per §14.4); sign; receipt; complete, inserting the credential and its first status event in one unit. A worker drives it with leases and backoff. Failures leave no credential and record an orphan signature digest; cancellation follows the block |
+| 5 | Gate 1B item 2 | **Credential status and lists.** Suspend, reinstate, revoke, supersede, expire, and block cascades — as events, with a projection. Status lists: 2 bits per entry, ≥ 131,072 entries, gzip, uniformly random indexes, a new list at 80%. Published within 5 minutes of a change and every 15 minutes regardless, signed by the bank's `status_signing` key, anchored as `STATUS_LIST_PUBLISHED` |
+| 6 | Gate 1B item 2 | **API.** `GET /api/v1/credentials/{credential_id}` and `/suspend · /reinstate · /revoke` for the issuer; `GET /api/v1/trust/status-lists/{issuer_institution_id}/{list_id}` for everyone (the full list, never an index). Signing-log reconciliation joins issuance receipts: a credential signature with no receipt, or a receipt with no signature, is a key-compromise indicator (T-SIG-15 complete) |
+| 7 | T-SIG-02…12, T-SIG-16 | **The isolated verifier.** A snapshot type with no dependencies, built by a snapshot provider from a verified registry at a signed checkpoint; rollback against the last accepted checkpoint is detected. `internal/verifier` runs V1–V10 (06 §20.4) and status evaluation (08 §25.2: freshness, monotonic `list_version`). Depguard forbids its importing domain or database packages |
+| 8 | Gate 1B items 2, 11 | **Drills, docs, review.** A committed drill: Bank A issues through its agent; Bank B's verifier accepts the credential; revocation, a planned key rotation, and a declared compromise (`SUSPECT`) each change the verdict as designed. Mutation checks. Docs as built. Sprint review and retrospective, including a pass against the design before it is called done |
+
+## Decisions Recorded Up Front
+
+| Topic | Decision |
+|---|---|
+| Reaching institution agents | The gateway takes `INSTITUTION_AGENTS=<institution_id>=<agent name>@<https url>,…`. Each connection verifies that institution's agent certificate (`signing-agent-<name>`), so one bank's agent cannot answer for another. An institution without an agent cannot issue |
+| Who signs receipts | The trust agent's `trust_log` key, root-certified exactly as `registry_ops` is. A receipt is signed only after the registry has verified the issuer's signature: the log records only validly signed credentials |
+| What the registry holds | `CREDENTIAL_LOGGED{credential_digest, issuer_institution_id, key_id, credential_schema_version}`. No subject data, no claims, no commitments |
+| Where the verifier's inputs come from | The verifier imports only a dependency-free snapshot package: institutions and keys with their lifecycle positions, the platform keys' windows, the checkpoint. A snapshot provider outside the verifier builds it from a verified registry. This follows 01 §5.5: "the verifier receives a snapshot and status-list bytes as values" |
+| Evidence basis | Phase 1B issues `DIRECT_VERIFICATION` only. `RELIANCE`-basis issuance (§14.6) is refused until P1.11, and then allowed only by explicit policy |
+| Holder binding | `ISSUER_ENROLLED_FACE_1TO1` from the block's ACTIVE holder biometric reference, when policy requires it. Without an ACTIVE reference, issuance is refused, not issued unbound |
+| Status-list privacy | Indexes are uniformly random among unused ones. Lists are served whole. The per-index endpoint stays forbidden (12 §34.3) |
+| Liveness | Not in this sprint. Before P1.12 (Sprint 1.8), ask the product owner for the liveness engine's current path |
+
+## Definition of Done (Sprint 1.5)
+
+- [ ] Every batch merged with CI green
+- [ ] Issuance Job and Credential machines in the conformance suite
+- [ ] T-SM-11, T-TR-25, T-FR-08…10, T-SIG-02…12, T-SIG-15 (receipts), T-SIG-16 green
+- [ ] A reviewed pass against the design (04 §14, 06 §20.4, 08 §25, 10 §30.12–30.13, 11 §33) before the sprint is called done
+- [ ] `docs/phase-status.md` and this plan updated as built
+
+## Out of Scope
+
+- The holder channel, consent, transfer and delivery (P1.9, P1.10 — Sprint 1.6).
+- Reliance-basis issuance and reliance links (P1.11 — Sprint 1.7).
+- HPKE delivery, institution-held issuance approval, rotation-delay enforcement (Phase 2).
+- Unlinkable presentation (Phase 5).

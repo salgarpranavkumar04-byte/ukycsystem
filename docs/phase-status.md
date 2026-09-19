@@ -232,7 +232,12 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         - Completed: admin key rotation (§26.2), self-suspension (§30.1), the emergency path recorded
           with its delay modelled, each key's latest-entry hash.
         - Migration 000020. `verify.sh` green: 597 + 36 tests; drill 25/25; 21 mutations.
-- [ ] Next: push the branch, open the PR, CI green. Then Sprint 1.5 — P1.7 issuance (credentials,
+- [x] Branch pushed 2026-09-19; PR to be opened from the pull/new link (no `gh` CLI on this machine); CI
+      result to be confirmed on GitHub.
+- [ ] Sprint 1.5 — P1.7 issuance and status lists, P1.8 the isolated verifier (8 batches). Plan:
+      `docs/phase-1/sprint-1.5-plan.md`. Branch `feature/phase-1b-sprint-1.5-issuance-verifier`, stacked on
+      the Sprint 1.4 branch.
+- [ ] Next after the merge: Sprint 1.4 CI green. Then Sprint 1.5 — P1.7 issuance (credentials,
       receipts, status lists), which joins issuance receipts to reconciliation. Before P1.12 (liveness
       adapter), ask the product owner for the liveness engine's current path.
 
