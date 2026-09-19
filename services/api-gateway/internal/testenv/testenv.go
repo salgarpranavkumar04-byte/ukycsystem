@@ -41,12 +41,14 @@ import (
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
 	"ukyc/services/api-gateway/internal/domain/scoring"
+	"ukyc/services/api-gateway/internal/domain/transfer"
 	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/idempotency"
 	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/checkpoint"
 	"ukyc/services/api-gateway/internal/kernel/outbox"
+	"ukyc/services/api-gateway/internal/ratelimit"
 	"ukyc/services/api-gateway/internal/server"
 )
 
@@ -84,6 +86,11 @@ type Stack struct {
 	Statuses  *credential.Statuses
 	Issuer    *credential.Issuer
 	Publisher *credential.Publisher
+
+	// The credential transfer (Sprint 1.6): the service, and an in-process
+	// limiter for the holder channel's code redemptions.
+	Transfers *transfer.Service
+	Limiter   *ratelimit.Memory
 }
 
 // New builds a stack, or skips the test when no database is configured.
@@ -160,6 +167,9 @@ func New(t testing.TB) *Stack {
 	registryID := "testenv-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
 	s.Registry, err = trust.NewLog(s.App, pool, s.Signer, s.Roots, registryID, s.Platform, "svc_trust")
 	must(t, err)
+	s.Transfers, err = transfer.NewService(s.App, pool, s.Digests, s.Platform, "svc_transfer", transfer.Options{Env: "dev"})
+	must(t, err)
+	s.Limiter = ratelimit.NewMemory()
 	cert, err := trust.SignCertification(s.Root, trust.Certification{
 		RegistryID: registryID, CertifiedKeyID: s.Signer.KeyID(), Purpose: string(signing.PurposeRegistryOps), Alg: "Ed25519",
 		PublicKey: base64.RawURLEncoding.EncodeToString(s.Signer.PublicKey()), NotBeforeSeq: 1,
@@ -282,10 +292,10 @@ func (s *Stack) Server(t testing.TB) *httptest.Server {
 	handlers := api.New(api.Deps{
 		DB: s.Pool, Orchestrator: s.Orchestrator, Consents: s.Consents, Records: s.Records,
 		Blocks: s.Blocks, Checkpoints: s.Checkpoints, Source: s.Source,
-		Governance: s.Governance, Registry: s.Registry, Issuer: s.Issuer, Statuses: s.Statuses,
+		Governance: s.Governance, Registry: s.Registry, Issuer: s.Issuer, Statuses: s.Statuses, Transfers: s.Transfers,
 	})
 	srv := server.NewServer(&config.Config{Port: "0"}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil,
-		server.Options{API: handlers, Authenticator: store, Idempotency: idem})
+		server.Options{API: handlers, Authenticator: store, Idempotency: idem, Holders: s.Transfers, Limiter: s.Limiter})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	return ts

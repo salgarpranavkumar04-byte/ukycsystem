@@ -81,6 +81,9 @@ func Authorize(action authz.Action, logger *slog.Logger) func(http.Handler) http
 // constrained rather than trusted.
 var safeIdempotencyKey = regexp.MustCompile(`^[A-Za-z0-9._:-]{8,255}$`)
 
+// ValidIdempotencyKey reports whether a key has the accepted shape.
+func ValidIdempotencyKey(k string) bool { return safeIdempotencyKey.MatchString(k) }
+
 // MaxIdempotentBody bounds the request body an idempotency record can digest.
 // Beyond it the request is refused rather than read into memory.
 const MaxIdempotentBody = 1 << 20 // 1 MiB

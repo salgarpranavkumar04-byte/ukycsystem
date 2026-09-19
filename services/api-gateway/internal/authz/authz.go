@@ -72,6 +72,13 @@ const (
 	ActionCredentialIssue  Action = "credential.issue"
 	ActionCredentialRead   Action = "credential.read"
 	ActionCredentialStatus Action = "credential.status"
+	ActionShareCodeIssue   Action = "sharecode.issue"
+
+	// The credential transfer, for the relier (Sprint 1.6). The holder's
+	// routes are authenticated by the holder session, not by this table.
+	ActionTransferCreate Action = "transfer.create"
+	ActionTransferRead   Action = "transfer.read"
+	ActionTransferCancel Action = "transfer.cancel"
 )
 
 // Capability is a requirement drawn from the institution row rather than the key.
@@ -145,6 +152,11 @@ var rules = map[Action]rule{
 	ActionCredentialIssue:  {anyRole: []auth.Role{auth.RoleIssuerAdmin}, capability: CapIssue, doc: "§24.3 request issuance of own credential"},
 	ActionCredentialRead:   {anyRole: []auth.Role{auth.RoleIssuerAdmin}, capability: CapIssue, doc: "§24.3 read own credentials"},
 	ActionCredentialStatus: {anyRole: []auth.Role{auth.RoleIssuerAdmin}, capability: CapIssue, doc: "§24.3 suspend / reinstate / revoke own credential"},
+	ActionShareCodeIssue:   {anyRole: []auth.Role{auth.RoleIssuerAdmin}, capability: CapIssue, doc: "§24.3 issue a holder share code for own credential"},
+
+	ActionTransferCreate: {anyRole: []auth.Role{auth.RoleRelier}, capability: CapRely, doc: "§24.3 create a transfer request"},
+	ActionTransferRead:   {anyRole: []auth.Role{auth.RoleRelier}, doc: "§24.3 read the projection of own transfer"},
+	ActionTransferCancel: {anyRole: []auth.Role{auth.RoleRelier}, doc: "§24.3 cancel own transfer before authorization"},
 }
 
 // Reason is why a decision went the way it did. It names a rule, never data,

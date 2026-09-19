@@ -31,7 +31,7 @@ without either bank learning more than the design allows. By the end of the spri
 |---|---|---|
 | 1 | T-SM (transfer FSMs), I5 | ✅ **Foundations.** The machines: Credential Transfer Session (§30.14), Single-Use Token (§30.21) for request codes, share codes and capture challenges, Authorization (§30.16), Delivery (§30.17), and Consent's `TRANSFER_DISCLOSURE` rows (§30.15). Migration: `credential_transfer_sessions`, `request_codes`, `share_codes`, `capture_challenges`, `authorizations`, `deliveries`, and the consent artefact columns; holder sessions, delivered claims and lineage throttles land with the batches that use them. All in the conformance suite |
 | 2 | Gate 1B item 4 (minimum of P1.12) | ✅ **Stand-in holder enrollment.** When a holder gives `BIOMETRIC_REUSE_ENROLLMENT` consent at initial KYC, the onboarding orchestrator has the stand-in extract a template from the live capture that passed liveness and identity match, and enrolls it through `References.Enroll` before the block activates. Issuance binds a credential whenever its block has an ACTIVE reference. Dev stand-in only: the engine adapter, contract files and conformance stay in P1.12 |
-| 3 | T-CN, T-TR-20 (part), EP1–EP2 | **Codes and holder sessions.** Bank B's request (`POST /credential-transfer-sessions`: `can_rely`, catalogued purpose, a 128-bit `rp_nonce` it has not used, no holder identifier) with a request code. Bank A's share code (`POST /credentials/{id}/share-codes`). Request-code redemption opens a cookie-bound holder session. Share-code redemption selects the credential: bound, not throttled, and recorded in Bank A's chain without the relier. Codes are stored hashed, answer a uniform 404, count attempts and are rate-limited (fail-closed). The projection, cancellation and expiry sweeps |
+| 3 | T-CN, T-TR-20 (part), EP1–EP2 | ✅ **Codes and holder sessions.** Bank B's request (`POST /credential-transfer-sessions`: `can_rely`, catalogued purpose, a 128-bit `rp_nonce` it has not used, no holder identifier) with a request code. Bank A's share code (`POST /credentials/{id}/share-codes`). Request-code redemption opens a cookie-bound holder session. Share-code redemption selects the credential: bound, not throttled, and recorded in Bank A's chain without the relier. Codes are stored hashed, answer a uniform 404, count attempts and are rate-limited (fail-closed). The projection, cancellation and expiry sweeps |
 | 4 | T-TR-04, -05, -06, -10, -11; HG-CRED-*, HG-ENV, HG-ASSURANCE | **Validation.** The transfer worker runs the isolated verifier over a snapshot read through the `ukyc_verifier` role, then evaluates status from the anchored list, validity and assurance. It records `CREDENTIAL_AUTHENTICITY` and `CREDENTIAL_VALIDITY` evidence. UNKNOWN is retried three times over at least two minutes, then `INCONCLUSIVE`. On success the consent artefact is `REQUESTED` |
 | 5 | T-CN-01, -06, T-TR-01, -15 | **Consent and the holder page.** Platform catalogues for purposes and consent text; the rendered text and its digest; capture, decline and revocation before authorization. A minimal development holder page on the platform origin, with the §24.6 headers and an anti-CSRF token |
 | 6 | T-TR-02, -03, -09, -12, -13, -14, -22 (throttle); T-CN-02; HG-CAPTURE, HG-LIVE-PRES, HG-HOLDER | **Holder verification.** A single-use challenge embedding the consent artefact's digest; a capture bound to it (digest, duration, no duplicate). Stand-in presentation liveness first; then, only on PASS, a 1:1 match against the reference, unwrapped under `HOLDER_MATCH`. The outcome matrix (§18.2), three attempts, and the lineage throttle. `HOLDER_VERIFIED` and consent `GRANTED` in one unit |
@@ -148,6 +148,45 @@ domain; 3b, the API.
 - **Mutation checks.** 22: 20 caught, after one gap gained a test (the parser's reading of an upper-case O,
   which the engage test only hit when a random code held a zero). Two survive as a layered pair: the
   lookup's state check and the unit's re-check under lock each refuse a used code alone.
+
+**Practical note on Batch 3b (codes and holder sessions: the API).**
+
+- **Routes.**
+  - §34.2 C: `POST /credentials/{id}/share-codes`.
+  - §34.2 D: `POST /credential-transfer-sessions`, `GET …/{presentation_id}` (the §15.6 projection) and
+    `…/cancel`.
+  - §34.2 E: `POST /holder/sessions` (redeems the request code and sets the cookie), `GET …/current`,
+    `…/current/credential-selection` and `…/current/cancel`.
+  - The rest of groups D and E arrives with the batches that give them meaning.
+- **Authorization.** Four new actions:
+  - `sharecode.issue`: `issuer_admin` with `can_issue`;
+  - `transfer.create`: `relier` with `can_rely`;
+  - `transfer.read` and `transfer.cancel`: `relier`, so a relier that loses `can_rely` can still read and
+    cancel its own transfers.
+  - A transfer is found by the caller's own institution only. The BOLA suite now covers the transfer and
+    share-code routes, with an intruder holding every role and both capabilities.
+- **The holder channel.** Its own mode in the routes table.
+  - Authenticated by the `ukyc_holder` cookie (`HttpOnly; Secure; SameSite=Strict; Path=/api/v1/holder`),
+    never a tenant key. A holder route may not declare a tenant action, and a test enforces it.
+  - Each route has a minimum scope.
+  - The §24.6 headers: `frame-ancestors 'none'`, `nosniff`, `no-referrer`, `no-store`.
+  - An `Idempotency-Key` is required, and derives the domain command.
+- **Redemption limit.** 20 code redemptions per source per minute, counted in Valkey
+  (`internal/ratelimit`). If Valkey cannot count, nothing is redeemed (T-CA-03), and a gateway without
+  Valkey refuses redemptions from the start.
+- **Sweeps.** `transfer-expiry` and `code-expiry`. A transfer is the platform's, so a sweep scoped to
+  tenants is scoped by the transfer's relier.
+- **Tests.**
+  - A transfer to selection over HTTP: the cookie and headers, the holder's exact view, the relier's
+    unchanged `IN_PROGRESS`, another relier's 404 and the issuer's 403, and cancellation closing the
+    session.
+  - The channel's own rules: no cookie or a tenant key is 401; a missing key is refused; one `NOT_FOUND`
+    for every failure; the limit, and failing closed.
+  - The sweeps, including their tenant scope. The authorization table and the route classification.
+- **Mutation checks.** Eleven.
+  - Nine were caught at first, and a tenth after the throttle's HTTP mapping gained a test.
+  - The holder scope check survives because no route yet needs more than `ENGAGED`. The consent routes
+    of batch 5 are the first that do, and it is tested there.
 
 ## Decisions Recorded Up Front
 

@@ -456,6 +456,27 @@ func (e EvidenceStatus) Valid() bool {
 	}
 }
 
+// Defines values for HolderTransferViewScope.
+const (
+	ENGAGED        HolderTransferViewScope = "ENGAGED"
+	SELECTED       HolderTransferViewScope = "SELECTED"
+	VERIFIEDHOLDER HolderTransferViewScope = "VERIFIED_HOLDER"
+)
+
+// Valid indicates whether the value is a known member of the HolderTransferViewScope enum.
+func (e HolderTransferViewScope) Valid() bool {
+	switch e {
+	case ENGAGED:
+		return true
+	case SELECTED:
+		return true
+	case VERIFIEDHOLDER:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for IssuanceJobViewState.
 const (
 	IssuanceJobViewStateCANCELLED        IssuanceJobViewState = "CANCELLED"
@@ -657,6 +678,69 @@ func (e RegisterInstitutionRequestEnvironment) Valid() bool {
 	}
 }
 
+// Defines values for RelierTransferViewCoarseReason.
+const (
+	HOLDERDIDNOTCOMPLETE        RelierTransferViewCoarseReason = "HOLDER_DID_NOT_COMPLETE"
+	HOLDERVERIFICATIONNOTPASSED RelierTransferViewCoarseReason = "HOLDER_VERIFICATION_NOT_PASSED"
+)
+
+// Valid indicates whether the value is a known member of the RelierTransferViewCoarseReason enum.
+func (e RelierTransferViewCoarseReason) Valid() bool {
+	switch e {
+	case HOLDERDIDNOTCOMPLETE:
+		return true
+	case HOLDERVERIFICATIONNOTPASSED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RelierTransferViewStatus.
+const (
+	RelierTransferViewStatusAUTHORIZATIONREVOKED RelierTransferViewStatus = "AUTHORIZATION_REVOKED"
+	RelierTransferViewStatusAUTHORIZED           RelierTransferViewStatus = "AUTHORIZED"
+	RelierTransferViewStatusCANCELLED            RelierTransferViewStatus = "CANCELLED"
+	RelierTransferViewStatusCONSENTREVOKED       RelierTransferViewStatus = "CONSENT_REVOKED"
+	RelierTransferViewStatusDELIVERED            RelierTransferViewStatus = "DELIVERED"
+	RelierTransferViewStatusDELIVERYEXPIRED      RelierTransferViewStatus = "DELIVERY_EXPIRED"
+	RelierTransferViewStatusEXPIRED              RelierTransferViewStatus = "EXPIRED"
+	RelierTransferViewStatusHOLDERVERIFIED       RelierTransferViewStatus = "HOLDER_VERIFIED"
+	RelierTransferViewStatusINPROGRESS           RelierTransferViewStatus = "IN_PROGRESS"
+	RelierTransferViewStatusNOTCOMPLETED         RelierTransferViewStatus = "NOT_COMPLETED"
+	RelierTransferViewStatusPOLICYREJECTED       RelierTransferViewStatus = "POLICY_REJECTED"
+)
+
+// Valid indicates whether the value is a known member of the RelierTransferViewStatus enum.
+func (e RelierTransferViewStatus) Valid() bool {
+	switch e {
+	case RelierTransferViewStatusAUTHORIZATIONREVOKED:
+		return true
+	case RelierTransferViewStatusAUTHORIZED:
+		return true
+	case RelierTransferViewStatusCANCELLED:
+		return true
+	case RelierTransferViewStatusCONSENTREVOKED:
+		return true
+	case RelierTransferViewStatusDELIVERED:
+		return true
+	case RelierTransferViewStatusDELIVERYEXPIRED:
+		return true
+	case RelierTransferViewStatusEXPIRED:
+		return true
+	case RelierTransferViewStatusHOLDERVERIFIED:
+		return true
+	case RelierTransferViewStatusINPROGRESS:
+		return true
+	case RelierTransferViewStatusNOTCOMPLETED:
+		return true
+	case RelierTransferViewStatusPOLICYREJECTED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ScoreResultDecisionCandidate.
 const (
 	ScoreResultDecisionCandidateLessThannil  ScoreResultDecisionCandidate = "<nil>"
@@ -699,6 +783,78 @@ func (e ScoreResultStatus) Valid() bool {
 	case ScoreResultStatusNOTSCORED:
 		return true
 	case ScoreResultStatusSUPERSEDED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TransferRequestMinAssurance.
+const (
+	AL1 TransferRequestMinAssurance = "AL1"
+	AL2 TransferRequestMinAssurance = "AL2"
+	AL3 TransferRequestMinAssurance = "AL3"
+)
+
+// Valid indicates whether the value is a known member of the TransferRequestMinAssurance enum.
+func (e TransferRequestMinAssurance) Valid() bool {
+	switch e {
+	case AL1:
+		return true
+	case AL2:
+		return true
+	case AL3:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TransferRequestPurposeCode.
+const (
+	ACCOUNTOPENING           TransferRequestPurposeCode = "ACCOUNT_OPENING"
+	INSURANCEONBOARDING      TransferRequestPurposeCode = "INSURANCE_ONBOARDING"
+	LINKEXISTINGRELATIONSHIP TransferRequestPurposeCode = "LINK_EXISTING_RELATIONSHIP"
+	LOANORIGINATION          TransferRequestPurposeCode = "LOAN_ORIGINATION"
+)
+
+// Valid indicates whether the value is a known member of the TransferRequestPurposeCode enum.
+func (e TransferRequestPurposeCode) Valid() bool {
+	switch e {
+	case ACCOUNTOPENING:
+		return true
+	case INSURANCEONBOARDING:
+		return true
+	case LINKEXISTINGRELATIONSHIP:
+		return true
+	case LOANORIGINATION:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TransferRequestRequestedClaims.
+const (
+	Address      TransferRequestRequestedClaims = "address"
+	DateOfBirth  TransferRequestRequestedClaims = "date_of_birth"
+	LegalName    TransferRequestRequestedClaims = "legal_name"
+	Nationality  TransferRequestRequestedClaims = "nationality"
+	SubjectToken TransferRequestRequestedClaims = "subject_token"
+)
+
+// Valid indicates whether the value is a known member of the TransferRequestRequestedClaims enum.
+func (e TransferRequestRequestedClaims) Valid() bool {
+	switch e {
+	case Address:
+		return true
+	case DateOfBirth:
+		return true
+	case LegalName:
+		return true
+	case Nationality:
+		return true
+	case SubjectToken:
 		return true
 	default:
 		return false
@@ -1058,6 +1214,15 @@ type ClaimsReadRequest struct {
 // ClaimsReadRequestPurposeOfUse defines model for ClaimsReadRequest.PurposeOfUse.
 type ClaimsReadRequestPurposeOfUse string
 
+// Code A single-use code, shown once
+type Code struct {
+	// Human The typed form, LLLL-SSSSSS (Crockford base32)
+	Human string `json:"human"`
+
+	// Qr 128 random bits
+	Qr string `json:"qr"`
+}
+
 // ConsentView defines model for ConsentView.
 type ConsentView struct {
 	ConsentId   openapi_types.UUID `json:"consent_id"`
@@ -1267,6 +1432,26 @@ type HealthResponse struct {
 	Status   string `json:"status"`
 	Valkey   string `json:"valkey"`
 }
+
+// HolderTransferView defines model for HolderTransferView.
+type HolderTransferView struct {
+	ExpiresAt      time.Time          `json:"expires_at"`
+	LinkOnly       bool               `json:"link_only"`
+	PresentationId openapi_types.UUID `json:"presentation_id"`
+	PurposeCode    string             `json:"purpose_code"`
+	ReasonCode     *string            `json:"reason_code,omitempty"`
+
+	// RecipientName The relier
+	RecipientName   string                  `json:"recipient_name"`
+	RequestedClaims []string                `json:"requested_claims"`
+	Scope           HolderTransferViewScope `json:"scope"`
+
+	// State The transfer's exact state
+	State string `json:"state"`
+}
+
+// HolderTransferViewScope defines model for HolderTransferView.Scope.
+type HolderTransferViewScope string
 
 // IdentityBlockClaimsView defines model for IdentityBlockClaimsView.
 type IdentityBlockClaimsView struct {
@@ -1557,6 +1742,33 @@ type RegistryNonce struct {
 	Nonce string `json:"nonce"`
 }
 
+// RelierTransferView The relier's projection (docs/phase-1/04-credential-and-presentation.md §15.6). Before the holder is verified it is IN_PROGRESS or NOT_COMPLETED, with a coarse reason that says nothing of the credential.
+type RelierTransferView struct {
+	CoarseReason *RelierTransferViewCoarseReason `json:"coarse_reason,omitempty"`
+	ExpiresAt    time.Time                       `json:"expires_at"`
+
+	// IssuerInstitutionId Shown once the holder is verified
+	IssuerInstitutionId *openapi_types.UUID      `json:"issuer_institution_id,omitempty"`
+	LinkOnly            bool                     `json:"link_only"`
+	MinAssurance        string                   `json:"min_assurance"`
+	PresentationId      openapi_types.UUID       `json:"presentation_id"`
+	PurposeCode         string                   `json:"purpose_code"`
+	RequestedClaims     []string                 `json:"requested_claims"`
+	Status              RelierTransferViewStatus `json:"status"`
+}
+
+// RelierTransferViewCoarseReason defines model for RelierTransferView.CoarseReason.
+type RelierTransferViewCoarseReason string
+
+// RelierTransferViewStatus defines model for RelierTransferView.Status.
+type RelierTransferViewStatus string
+
+// RequestCodeRedemption defines model for RequestCodeRedemption.
+type RequestCodeRedemption struct {
+	// RequestCode Either form of the request code
+	RequestCode string `json:"request_code"`
+}
+
 // ScoreResult Versioned, immutable scoring output. In Phase 1 the engine is
 // score-stub-v0: deterministic and bounded, but not a risk measure
 // (ADR-014). Phase 0's base_score/adjustment live on in score_components.
@@ -1600,6 +1812,20 @@ type SelfSuspensionRequest struct {
 	AdminSignature string `json:"admin_signature"`
 	AfterLogSeq    int64  `json:"after_log_seq"`
 	ReasonCode     string `json:"reason_code"`
+}
+
+// ShareCodeRedemption defines model for ShareCodeRedemption.
+type ShareCodeRedemption struct {
+	// ShareCode Either form of the share code
+	ShareCode string `json:"share_code"`
+}
+
+// ShareCodeView defines model for ShareCodeView.
+type ShareCodeView struct {
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// ShareCode A single-use code, shown once
+	ShareCode Code `json:"share_code"`
 }
 
 // SignedBytes A signing object exactly as signed, and its detached signature — both base64url, so nothing in transit re-serialises what was signed
@@ -1661,6 +1887,35 @@ type SubmitCaptureRequest struct {
 	// CaptureRef The institution channel's reference for the capture. Capture challenges bind it from Phase 1B.
 	CaptureRef string `json:"capture_ref"`
 }
+
+// TransferCreated defines model for TransferCreated.
+type TransferCreated struct {
+	ExpiresAt      time.Time          `json:"expires_at"`
+	PresentationId openapi_types.UUID `json:"presentation_id"`
+
+	// RequestCode A single-use code, shown once
+	RequestCode Code `json:"request_code"`
+}
+
+// TransferRequest defines model for TransferRequest.
+type TransferRequest struct {
+	LinkOnly        *bool                             `json:"link_only,omitempty"`
+	MinAssurance    TransferRequestMinAssurance       `json:"min_assurance"`
+	PurposeCode     TransferRequestPurposeCode        `json:"purpose_code"`
+	RequestedClaims *[]TransferRequestRequestedClaims `json:"requested_claims,omitempty"`
+
+	// RpNonce 128 bits the relier chose
+	RpNonce string `json:"rp_nonce"`
+}
+
+// TransferRequestMinAssurance defines model for TransferRequest.MinAssurance.
+type TransferRequestMinAssurance string
+
+// TransferRequestPurposeCode defines model for TransferRequest.PurposeCode.
+type TransferRequestPurposeCode string
+
+// TransferRequestRequestedClaims defines model for TransferRequest.RequestedClaims.
+type TransferRequestRequestedClaims string
 
 // VerificationCheck One attempt at one check. Retries are new rows with attempt_no + 1;
 // history is never overwritten. See docs/phase-1/10-state-machines.md §30.5.
@@ -1741,6 +1996,9 @@ type BlockId = openapi_types.UUID
 // CredentialId defines model for CredentialId.
 type CredentialId = openapi_types.UUID
 
+// HolderSession defines model for HolderSession.
+type HolderSession = string
+
 // IdempotencyKey defines model for IdempotencyKey.
 type IdempotencyKey = string
 
@@ -1756,6 +2014,9 @@ type KeyId = string
 // OvdId defines model for OvdId.
 type OvdId = openapi_types.UUID
 
+// PresentationId defines model for PresentationId.
+type PresentationId = openapi_types.UUID
+
 // SessionId defines model for SessionId.
 type SessionId = openapi_types.UUID
 
@@ -1767,6 +2028,9 @@ type Credential = CredentialView
 // identifiers only.
 type Error = ErrorResponse
 
+// HolderTransfer defines model for HolderTransfer.
+type HolderTransfer = HolderTransferView
+
 // IdentityBlock defines model for IdentityBlock.
 type IdentityBlock = IdentityBlockView
 
@@ -1775,6 +2039,9 @@ type Institution = InstitutionView
 
 // IssuanceJob defines model for IssuanceJob.
 type IssuanceJob = IssuanceJobView
+
+// RelierTransfer The relier's projection (docs/phase-1/04-credential-and-presentation.md §15.6). Before the holder is verified it is IN_PROGRESS or NOT_COMPLETED, with a coarse reason that says nothing of the credential.
+type RelierTransfer = RelierTransferView
 
 // SigningKey defines model for SigningKey.
 type SigningKey = SigningKeyView
@@ -1843,6 +2110,16 @@ type ListAuditRecordsParams struct {
 	Limit    *int   `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// CreateTransferParams defines parameters for CreateTransfer.
+type CreateTransferParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// CancelTransferParams defines parameters for CancelTransfer.
+type CancelTransferParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
 // ReinstateCredentialParams defines parameters for ReinstateCredential.
 type ReinstateCredentialParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
@@ -1853,9 +2130,41 @@ type RevokeCredentialParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// IssueShareCodeParams defines parameters for IssueShareCode.
+type IssueShareCodeParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
 // SuspendCredentialParams defines parameters for SuspendCredential.
 type SuspendCredentialParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// OpenHolderSessionParams defines parameters for OpenHolderSession.
+type OpenHolderSessionParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// GetHolderSessionParams defines parameters for GetHolderSession.
+type GetHolderSessionParams struct {
+	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
+	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
+}
+
+// CancelHolderSessionParams defines parameters for CancelHolderSession.
+type CancelHolderSessionParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
+	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
+}
+
+// SelectCredentialParams defines parameters for SelectCredential.
+type SelectCredentialParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
+	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
 }
 
 // ReadIdentityBlockClaimsParams defines parameters for ReadIdentityBlockClaims.
@@ -1982,6 +2291,9 @@ type RejectSigningKeyJSONRequestBody = LifecycleRequest
 // AcknowledgeAuditCheckpointJSONRequestBody defines body for AcknowledgeAuditCheckpoint for application/json ContentType.
 type AcknowledgeAuditCheckpointJSONRequestBody = AcknowledgeCheckpointRequest
 
+// CreateTransferJSONRequestBody defines body for CreateTransfer for application/json ContentType.
+type CreateTransferJSONRequestBody = TransferRequest
+
 // ReinstateCredentialJSONRequestBody defines body for ReinstateCredential for application/json ContentType.
 type ReinstateCredentialJSONRequestBody = LifecycleRequest
 
@@ -1990,6 +2302,12 @@ type RevokeCredentialJSONRequestBody = LifecycleRequest
 
 // SuspendCredentialJSONRequestBody defines body for SuspendCredential for application/json ContentType.
 type SuspendCredentialJSONRequestBody = LifecycleRequest
+
+// OpenHolderSessionJSONRequestBody defines body for OpenHolderSession for application/json ContentType.
+type OpenHolderSessionJSONRequestBody = RequestCodeRedemption
+
+// SelectCredentialJSONRequestBody defines body for SelectCredential for application/json ContentType.
+type SelectCredentialJSONRequestBody = ShareCodeRedemption
 
 // ReadIdentityBlockClaimsJSONRequestBody defines body for ReadIdentityBlockClaims for application/json ContentType.
 type ReadIdentityBlockClaimsJSONRequestBody = ClaimsReadRequest
@@ -2074,6 +2392,15 @@ type ServerInterface interface {
 	// ListAuditRecords The tenant's own audit chain records, in order, for independent verification
 	// (GET /api/v1/audit/records)
 	ListAuditRecords(w http.ResponseWriter, r *http.Request, params ListAuditRecordsParams)
+	// CreateTransfer A relier asks for claims: a catalogued purpose, portable claim names, a minimum assurance and a 128-bit nonce of its own, used once. No holder identifier is accepted.
+	// (POST /api/v1/credential-transfer-sessions)
+	CreateTransfer(w http.ResponseWriter, r *http.Request, params CreateTransferParams)
+	// GetTransfer The relier's projection of its transfer — no credential status, issuer or reason before the holder is verified
+	// (GET /api/v1/credential-transfer-sessions/{presentation_id})
+	GetTransfer(w http.ResponseWriter, r *http.Request, presentationId PresentationId)
+	// CancelTransfer The relier cancels its transfer before authorization
+	// (POST /api/v1/credential-transfer-sessions/{presentation_id}/cancel)
+	CancelTransfer(w http.ResponseWriter, r *http.Request, presentationId PresentationId, params CancelTransferParams)
 	// GetCredential One of the caller's credentials — the portable envelope, its status and the issuer's own record
 	// (GET /api/v1/credentials/{credential_id})
 	GetCredential(w http.ResponseWriter, r *http.Request, credentialId CredentialId)
@@ -2083,9 +2410,24 @@ type ServerInterface interface {
 	// RevokeCredential Revoke one of the caller's credentials (ISSUER_REVOKED, KEY_COMPROMISE_REISSUED, HOLDER_REFERENCE_REVOKED, ADMINISTRATIVE)
 	// (POST /api/v1/credentials/{credential_id}/revoke)
 	RevokeCredential(w http.ResponseWriter, r *http.Request, credentialId CredentialId, params RevokeCredentialParams)
+	// IssueShareCode Issue a one-time holder share code for one of the caller's ACTIVE credentials, after the issuer has authenticated its customer in its own channel. The code names the credential and nothing else.
+	// (POST /api/v1/credentials/{credential_id}/share-codes)
+	IssueShareCode(w http.ResponseWriter, r *http.Request, credentialId CredentialId, params IssueShareCodeParams)
 	// SuspendCredential Suspend one of the caller's credentials (INVESTIGATION, HOLDER_REQUEST)
 	// (POST /api/v1/credentials/{credential_id}/suspend)
 	SuspendCredential(w http.ResponseWriter, r *http.Request, credentialId CredentialId, params SuspendCredentialParams)
+	// OpenHolderSession The holder redeems a request code and opens a holder session with its transfer, carried in an HttpOnly, Secure, SameSite=Strict cookie. Every failure to redeem is the same NOT_FOUND.
+	// (POST /api/v1/holder/sessions)
+	OpenHolderSession(w http.ResponseWriter, r *http.Request, params OpenHolderSessionParams)
+	// GetHolderSession The holder's transfer — the recipient by its registry name, the purpose, the claims asked, and the exact state and reason
+	// (GET /api/v1/holder/sessions/current)
+	GetHolderSession(w http.ResponseWriter, r *http.Request, params GetHolderSessionParams)
+	// CancelHolderSession The holder cancels the transfer before authorization
+	// (POST /api/v1/holder/sessions/current/cancel)
+	CancelHolderSession(w http.ResponseWriter, r *http.Request, params CancelHolderSessionParams)
+	// SelectCredential The holder redeems the issuer's share code, selecting its credential (scope ENGAGED)
+	// (POST /api/v1/holder/sessions/current/credential-selection)
+	SelectCredential(w http.ResponseWriter, r *http.Request, params SelectCredentialParams)
 	// GetIdentityBlock Block state, current version and claim names; never claim values
 	// (GET /api/v1/identity-blocks/{block_id})
 	GetIdentityBlock(w http.ResponseWriter, r *http.Request, blockId BlockId)
@@ -2823,6 +3165,131 @@ func (siw *ServerInterfaceWrapper) ListAuditRecords(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// CreateTransfer operation middleware
+func (siw *ServerInterfaceWrapper) CreateTransfer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateTransferParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateTransfer(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetTransfer operation middleware
+func (siw *ServerInterfaceWrapper) GetTransfer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "presentation_id" -------------
+	var presentationId PresentationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "presentation_id", r.PathValue("presentation_id"), &presentationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "presentation_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTransfer(w, r, presentationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelTransfer operation middleware
+func (siw *ServerInterfaceWrapper) CancelTransfer(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "presentation_id" -------------
+	var presentationId PresentationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "presentation_id", r.PathValue("presentation_id"), &presentationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "presentation_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CancelTransferParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelTransfer(w, r, presentationId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetCredential operation middleware
 func (siw *ServerInterfaceWrapper) GetCredential(w http.ResponseWriter, r *http.Request) {
 
@@ -2957,6 +3424,60 @@ func (siw *ServerInterfaceWrapper) RevokeCredential(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// IssueShareCode operation middleware
+func (siw *ServerInterfaceWrapper) IssueShareCode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "credential_id" -------------
+	var credentialId CredentialId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "credential_id", r.PathValue("credential_id"), &credentialId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "credential_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params IssueShareCodeParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.IssueShareCode(w, r, credentialId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SuspendCredential operation middleware
 func (siw *ServerInterfaceWrapper) SuspendCredential(w http.ResponseWriter, r *http.Request) {
 
@@ -3002,6 +3523,206 @@ func (siw *ServerInterfaceWrapper) SuspendCredential(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SuspendCredential(w, r, credentialId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// OpenHolderSession operation middleware
+func (siw *ServerInterfaceWrapper) OpenHolderSession(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params OpenHolderSessionParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.OpenHolderSession(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetHolderSession operation middleware
+func (siw *ServerInterfaceWrapper) GetHolderSession(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetHolderSessionParams
+
+	{
+		var cookie *http.Cookie
+
+		if cookie, err = r.Cookie("ukyc_holder"); err == nil {
+			var value HolderSession
+			err = runtime.BindStyledParameterWithOptions("simple", "ukyc_holder", cookie.Value, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ukyc_holder", Err: err})
+				return
+			}
+			params.UkycHolder = &value
+
+		}
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetHolderSession(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CancelHolderSession operation middleware
+func (siw *ServerInterfaceWrapper) CancelHolderSession(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CancelHolderSessionParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	{
+		var cookie *http.Cookie
+
+		if cookie, err = r.Cookie("ukyc_holder"); err == nil {
+			var value HolderSession
+			err = runtime.BindStyledParameterWithOptions("simple", "ukyc_holder", cookie.Value, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ukyc_holder", Err: err})
+				return
+			}
+			params.UkycHolder = &value
+
+		}
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelHolderSession(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SelectCredential operation middleware
+func (siw *ServerInterfaceWrapper) SelectCredential(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SelectCredentialParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	{
+		var cookie *http.Cookie
+
+		if cookie, err = r.Cookie("ukyc_holder"); err == nil {
+			var value HolderSession
+			err = runtime.BindStyledParameterWithOptions("simple", "ukyc_holder", cookie.Value, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ukyc_holder", Err: err})
+				return
+			}
+			params.UkycHolder = &value
+
+		}
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SelectCredential(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4322,6 +5043,14 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/credentials/{credential_id}/reinstate", wrapper.ReinstateCredential)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/credentials/{credential_id}/revoke", wrapper.RevokeCredential)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/trust/status-lists/{issuer_institution_id}/{list_id}", wrapper.GetStatusList)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/credentials/{credential_id}/share-codes", wrapper.IssueShareCode)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/credential-transfer-sessions", wrapper.CreateTransfer)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/credential-transfer-sessions/{presentation_id}", wrapper.GetTransfer)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/credential-transfer-sessions/{presentation_id}/cancel", wrapper.CancelTransfer)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions", wrapper.OpenHolderSession)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/holder/sessions/current", wrapper.GetHolderSession)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/credential-selection", wrapper.SelectCredential)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/cancel", wrapper.CancelHolderSession)
 
 	return m
 }
@@ -4330,11 +5059,15 @@ type CredentialJSONResponse CredentialView
 
 type ErrorJSONResponse ErrorResponse
 
+type HolderTransferJSONResponse HolderTransferView
+
 type IdentityBlockJSONResponse IdentityBlockView
 
 type InstitutionJSONResponse InstitutionView
 
 type IssuanceJobJSONResponse IssuanceJobView
+
+type RelierTransferJSONResponse RelierTransferView
 
 type SigningKeyJSONResponse SigningKeyView
 
@@ -4865,6 +5598,125 @@ func (response ListAuditRecordsdefaultJSONResponse) VisitListAuditRecordsRespons
 	return err
 }
 
+type CreateTransferRequestObject struct {
+	Params CreateTransferParams
+	Body   *CreateTransferJSONRequestBody
+}
+
+type CreateTransferResponseObject interface {
+	VisitCreateTransferResponse(w http.ResponseWriter) error
+}
+
+type CreateTransfer201JSONResponse TransferCreated
+
+func (response CreateTransfer201JSONResponse) VisitCreateTransferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateTransferdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response CreateTransferdefaultJSONResponse) VisitCreateTransferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTransferRequestObject struct {
+	PresentationId PresentationId `json:"presentation_id"`
+}
+
+type GetTransferResponseObject interface {
+	VisitGetTransferResponse(w http.ResponseWriter) error
+}
+
+type GetTransfer200JSONResponse struct{ RelierTransferJSONResponse }
+
+func (response GetTransfer200JSONResponse) VisitGetTransferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTransferdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetTransferdefaultJSONResponse) VisitGetTransferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelTransferRequestObject struct {
+	PresentationId PresentationId `json:"presentation_id"`
+	Params         CancelTransferParams
+}
+
+type CancelTransferResponseObject interface {
+	VisitCancelTransferResponse(w http.ResponseWriter) error
+}
+
+type CancelTransfer200JSONResponse struct{ RelierTransferJSONResponse }
+
+func (response CancelTransfer200JSONResponse) VisitCancelTransferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelTransferdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response CancelTransferdefaultJSONResponse) VisitCancelTransferResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetCredentialRequestObject struct {
 	CredentialId CredentialId `json:"credential_id"`
 }
@@ -4986,6 +5838,46 @@ func (response RevokeCredentialdefaultJSONResponse) VisitRevokeCredentialRespons
 	return err
 }
 
+type IssueShareCodeRequestObject struct {
+	CredentialId CredentialId `json:"credential_id"`
+	Params       IssueShareCodeParams
+}
+
+type IssueShareCodeResponseObject interface {
+	VisitIssueShareCodeResponse(w http.ResponseWriter) error
+}
+
+type IssueShareCode201JSONResponse ShareCodeView
+
+func (response IssueShareCode201JSONResponse) VisitIssueShareCodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IssueShareCodedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response IssueShareCodedefaultJSONResponse) VisitIssueShareCodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SuspendCredentialRequestObject struct {
 	CredentialId CredentialId `json:"credential_id"`
 	Params       SuspendCredentialParams
@@ -5016,6 +5908,174 @@ type SuspendCredentialdefaultJSONResponse struct {
 }
 
 func (response SuspendCredentialdefaultJSONResponse) VisitSuspendCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OpenHolderSessionRequestObject struct {
+	Params OpenHolderSessionParams
+	Body   *OpenHolderSessionJSONRequestBody
+}
+
+type OpenHolderSessionResponseObject interface {
+	VisitOpenHolderSessionResponse(w http.ResponseWriter) error
+}
+
+type OpenHolderSession201ResponseHeaders struct {
+	SetCookie *string
+}
+
+type OpenHolderSession201JSONResponse struct {
+	Body    HolderTransferView
+	Headers OpenHolderSession201ResponseHeaders
+}
+
+func (response OpenHolderSession201JSONResponse) VisitOpenHolderSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.SetCookie != nil {
+		w.Header().Set("Set-Cookie", fmt.Sprint(*response.Headers.SetCookie))
+	}
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OpenHolderSessiondefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response OpenHolderSessiondefaultJSONResponse) VisitOpenHolderSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetHolderSessionRequestObject struct {
+	Params GetHolderSessionParams
+}
+
+type GetHolderSessionResponseObject interface {
+	VisitGetHolderSessionResponse(w http.ResponseWriter) error
+}
+
+type GetHolderSession200JSONResponse struct{ HolderTransferJSONResponse }
+
+func (response GetHolderSession200JSONResponse) VisitGetHolderSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetHolderSessiondefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetHolderSessiondefaultJSONResponse) VisitGetHolderSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelHolderSessionRequestObject struct {
+	Params CancelHolderSessionParams
+}
+
+type CancelHolderSessionResponseObject interface {
+	VisitCancelHolderSessionResponse(w http.ResponseWriter) error
+}
+
+type CancelHolderSession200JSONResponse struct{ HolderTransferJSONResponse }
+
+func (response CancelHolderSession200JSONResponse) VisitCancelHolderSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelHolderSessiondefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response CancelHolderSessiondefaultJSONResponse) VisitCancelHolderSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SelectCredentialRequestObject struct {
+	Params SelectCredentialParams
+	Body   *SelectCredentialJSONRequestBody
+}
+
+type SelectCredentialResponseObject interface {
+	VisitSelectCredentialResponse(w http.ResponseWriter) error
+}
+
+type SelectCredential200JSONResponse struct{ HolderTransferJSONResponse }
+
+func (response SelectCredential200JSONResponse) VisitSelectCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SelectCredentialdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response SelectCredentialdefaultJSONResponse) VisitSelectCredentialResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -6144,6 +7204,15 @@ type StrictServerInterface interface {
 	// ListAuditRecords The tenant's own audit chain records, in order, for independent verification
 	// (GET /api/v1/audit/records)
 	ListAuditRecords(ctx context.Context, request ListAuditRecordsRequestObject) (ListAuditRecordsResponseObject, error)
+	// CreateTransfer A relier asks for claims: a catalogued purpose, portable claim names, a minimum assurance and a 128-bit nonce of its own, used once. No holder identifier is accepted.
+	// (POST /api/v1/credential-transfer-sessions)
+	CreateTransfer(ctx context.Context, request CreateTransferRequestObject) (CreateTransferResponseObject, error)
+	// GetTransfer The relier's projection of its transfer — no credential status, issuer or reason before the holder is verified
+	// (GET /api/v1/credential-transfer-sessions/{presentation_id})
+	GetTransfer(ctx context.Context, request GetTransferRequestObject) (GetTransferResponseObject, error)
+	// CancelTransfer The relier cancels its transfer before authorization
+	// (POST /api/v1/credential-transfer-sessions/{presentation_id}/cancel)
+	CancelTransfer(ctx context.Context, request CancelTransferRequestObject) (CancelTransferResponseObject, error)
 	// GetCredential One of the caller's credentials — the portable envelope, its status and the issuer's own record
 	// (GET /api/v1/credentials/{credential_id})
 	GetCredential(ctx context.Context, request GetCredentialRequestObject) (GetCredentialResponseObject, error)
@@ -6153,9 +7222,24 @@ type StrictServerInterface interface {
 	// RevokeCredential Revoke one of the caller's credentials (ISSUER_REVOKED, KEY_COMPROMISE_REISSUED, HOLDER_REFERENCE_REVOKED, ADMINISTRATIVE)
 	// (POST /api/v1/credentials/{credential_id}/revoke)
 	RevokeCredential(ctx context.Context, request RevokeCredentialRequestObject) (RevokeCredentialResponseObject, error)
+	// IssueShareCode Issue a one-time holder share code for one of the caller's ACTIVE credentials, after the issuer has authenticated its customer in its own channel. The code names the credential and nothing else.
+	// (POST /api/v1/credentials/{credential_id}/share-codes)
+	IssueShareCode(ctx context.Context, request IssueShareCodeRequestObject) (IssueShareCodeResponseObject, error)
 	// SuspendCredential Suspend one of the caller's credentials (INVESTIGATION, HOLDER_REQUEST)
 	// (POST /api/v1/credentials/{credential_id}/suspend)
 	SuspendCredential(ctx context.Context, request SuspendCredentialRequestObject) (SuspendCredentialResponseObject, error)
+	// OpenHolderSession The holder redeems a request code and opens a holder session with its transfer, carried in an HttpOnly, Secure, SameSite=Strict cookie. Every failure to redeem is the same NOT_FOUND.
+	// (POST /api/v1/holder/sessions)
+	OpenHolderSession(ctx context.Context, request OpenHolderSessionRequestObject) (OpenHolderSessionResponseObject, error)
+	// GetHolderSession The holder's transfer — the recipient by its registry name, the purpose, the claims asked, and the exact state and reason
+	// (GET /api/v1/holder/sessions/current)
+	GetHolderSession(ctx context.Context, request GetHolderSessionRequestObject) (GetHolderSessionResponseObject, error)
+	// CancelHolderSession The holder cancels the transfer before authorization
+	// (POST /api/v1/holder/sessions/current/cancel)
+	CancelHolderSession(ctx context.Context, request CancelHolderSessionRequestObject) (CancelHolderSessionResponseObject, error)
+	// SelectCredential The holder redeems the issuer's share code, selecting its credential (scope ENGAGED)
+	// (POST /api/v1/holder/sessions/current/credential-selection)
+	SelectCredential(ctx context.Context, request SelectCredentialRequestObject) (SelectCredentialResponseObject, error)
 	// GetIdentityBlock Block state, current version and claim names; never claim values
 	// (GET /api/v1/identity-blocks/{block_id})
 	GetIdentityBlock(ctx context.Context, request GetIdentityBlockRequestObject) (GetIdentityBlockResponseObject, error)
@@ -6701,6 +7785,92 @@ func (sh *strictHandler) ListAuditRecords(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// CreateTransfer operation middleware
+func (sh *strictHandler) CreateTransfer(w http.ResponseWriter, r *http.Request, params CreateTransferParams) {
+	var request CreateTransferRequestObject
+
+	request.Params = params
+
+	var body CreateTransferJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateTransfer(ctx, request.(CreateTransferRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateTransfer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateTransferResponseObject); ok {
+		if err := validResponse.VisitCreateTransferResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetTransfer operation middleware
+func (sh *strictHandler) GetTransfer(w http.ResponseWriter, r *http.Request, presentationId PresentationId) {
+	var request GetTransferRequestObject
+
+	request.PresentationId = presentationId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetTransfer(ctx, request.(GetTransferRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetTransfer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetTransferResponseObject); ok {
+		if err := validResponse.VisitGetTransferResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelTransfer operation middleware
+func (sh *strictHandler) CancelTransfer(w http.ResponseWriter, r *http.Request, presentationId PresentationId, params CancelTransferParams) {
+	var request CancelTransferRequestObject
+
+	request.PresentationId = presentationId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CancelTransfer(ctx, request.(CancelTransferRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelTransfer")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelTransferResponseObject); ok {
+		if err := validResponse.VisitCancelTransferResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetCredential operation middleware
 func (sh *strictHandler) GetCredential(w http.ResponseWriter, r *http.Request, credentialId CredentialId) {
 	var request GetCredentialRequestObject
@@ -6795,6 +7965,33 @@ func (sh *strictHandler) RevokeCredential(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// IssueShareCode operation middleware
+func (sh *strictHandler) IssueShareCode(w http.ResponseWriter, r *http.Request, credentialId CredentialId, params IssueShareCodeParams) {
+	var request IssueShareCodeRequestObject
+
+	request.CredentialId = credentialId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.IssueShareCode(ctx, request.(IssueShareCodeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "IssueShareCode")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(IssueShareCodeResponseObject); ok {
+		if err := validResponse.VisitIssueShareCodeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // SuspendCredential operation middleware
 func (sh *strictHandler) SuspendCredential(w http.ResponseWriter, r *http.Request, credentialId CredentialId, params SuspendCredentialParams) {
 	var request SuspendCredentialRequestObject
@@ -6822,6 +8019,124 @@ func (sh *strictHandler) SuspendCredential(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SuspendCredentialResponseObject); ok {
 		if err := validResponse.VisitSuspendCredentialResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// OpenHolderSession operation middleware
+func (sh *strictHandler) OpenHolderSession(w http.ResponseWriter, r *http.Request, params OpenHolderSessionParams) {
+	var request OpenHolderSessionRequestObject
+
+	request.Params = params
+
+	var body OpenHolderSessionJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.OpenHolderSession(ctx, request.(OpenHolderSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "OpenHolderSession")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(OpenHolderSessionResponseObject); ok {
+		if err := validResponse.VisitOpenHolderSessionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetHolderSession operation middleware
+func (sh *strictHandler) GetHolderSession(w http.ResponseWriter, r *http.Request, params GetHolderSessionParams) {
+	var request GetHolderSessionRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetHolderSession(ctx, request.(GetHolderSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetHolderSession")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetHolderSessionResponseObject); ok {
+		if err := validResponse.VisitGetHolderSessionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CancelHolderSession operation middleware
+func (sh *strictHandler) CancelHolderSession(w http.ResponseWriter, r *http.Request, params CancelHolderSessionParams) {
+	var request CancelHolderSessionRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CancelHolderSession(ctx, request.(CancelHolderSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelHolderSession")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelHolderSessionResponseObject); ok {
+		if err := validResponse.VisitCancelHolderSessionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SelectCredential operation middleware
+func (sh *strictHandler) SelectCredential(w http.ResponseWriter, r *http.Request, params SelectCredentialParams) {
+	var request SelectCredentialRequestObject
+
+	request.Params = params
+
+	var body SelectCredentialJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SelectCredential(ctx, request.(SelectCredentialRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SelectCredential")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SelectCredentialResponseObject); ok {
+		if err := validResponse.VisitSelectCredentialResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

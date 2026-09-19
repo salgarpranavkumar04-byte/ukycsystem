@@ -9,11 +9,15 @@ package api
 
 import (
 	"log/slog"
+	"net"
 	"net/http"
+	"time"
 
 	"ukyc/services/api-gateway/internal/authz"
+	"ukyc/services/api-gateway/internal/domain/transfer"
 	"ukyc/services/api-gateway/internal/httpapi"
 	"ukyc/services/api-gateway/internal/idempotency"
+	"ukyc/services/api-gateway/internal/ratelimit"
 )
 
 // RouteSpec is how one route is protected.
@@ -33,7 +37,25 @@ type RouteSpec struct {
 	// the platform tenant's governance principals change it. The BOLA suite
 	// does not apply; TestPlatformRoutesRefuseOtherTenants does.
 	Platform bool
+
+	// Holder routes are the holder channel (§34.2 E): authenticated by the
+	// holder session cookie, not a tenant key, at no less than this scope.
+	Holder transfer.Scope
+	// HolderEntry is the route that opens a holder session: it takes no
+	// cookie, and is a holder route in every other way.
+	HolderEntry bool
+	// Redeems routes redeem a code, and are rate-limited per source (§24.6).
+	Redeems bool
 }
+
+// IsHolder reports whether a route is in the holder channel.
+func (s RouteSpec) IsHolder() bool { return s.Holder != "" || s.HolderEntry }
+
+// Code redemption limit per source (§24.6: 20 per IP per minute).
+const (
+	RedemptionsPerSource = 20
+	redemptionWindow     = time.Minute
+)
 
 // Routes is every route the contract defines, keyed by the pattern the router
 // registers ("METHOD /path/{param}").
@@ -90,14 +112,37 @@ var Routes = map[string]RouteSpec{
 	// An issuer's lists are for every relier: the whole list, never one index.
 	"GET /api/v1/trust/status-lists/{issuer_institution_id}/{list_id}": {Action: authz.ActionInstitutionRead, Platform: true},
 
+	// §34.2 C: the issuer hands its customer a share code for its credential.
+	"POST /api/v1/credentials/{credential_id}/share-codes": {Action: authz.ActionShareCodeIssue, Idempotent: true, Object: true},
+	// §34.2 D: the relier's transfer, found by its own institution only.
+	"POST /api/v1/credential-transfer-sessions":                          {Action: authz.ActionTransferCreate, Idempotent: true},
+	"GET /api/v1/credential-transfer-sessions/{presentation_id}":         {Action: authz.ActionTransferRead, Object: true},
+	"POST /api/v1/credential-transfer-sessions/{presentation_id}/cancel": {Action: authz.ActionTransferCancel, Idempotent: true, Object: true},
+	// §34.2 E: the holder channel.
+	"POST /api/v1/holder/sessions":                              {HolderEntry: true, Idempotent: true, Redeems: true},
+	"GET /api/v1/holder/sessions/current":                       {Holder: transfer.ScopeEngaged},
+	"POST /api/v1/holder/sessions/current/credential-selection": {Holder: transfer.ScopeEngaged, Idempotent: true, Redeems: true},
+	"POST /api/v1/holder/sessions/current/cancel":               {Holder: transfer.ScopeEngaged, Idempotent: true},
+
 	"GET /api/v1/audit/checkpoints/latest":                        {Action: authz.ActionCheckpointRead},
 	"POST /api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge": {Action: authz.ActionCheckpointAck, Idempotent: true, Object: true},
 	"GET /api/v1/audit/records":                                   {Action: authz.ActionAuditExport},
 }
 
+// ProtectOptions are what Protect checks requests with.
+type ProtectOptions struct {
+	Authenticator httpapi.Authenticator
+	Idempotency   *idempotency.Store
+	// Holders authenticates holder sessions; Limiter counts code redemptions.
+	Holders HolderAuthenticator
+	Limiter ratelimit.Limiter
+	Logger  *slog.Logger
+}
+
 // Protect applies each route's protection from Routes. It must run inside the
 // router, where the matched pattern is known (after httpapi.Route).
-func Protect(authn httpapi.Authenticator, store *idempotency.Store, logger *slog.Logger) func(http.Handler) http.Handler {
+func Protect(o ProtectOptions) func(http.Handler) http.Handler {
+	authn, store, logger := o.Authenticator, o.Idempotency, o.Logger
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			route := httpapi.RouteFrom(r.Context())
@@ -110,6 +155,10 @@ func Protect(authn httpapi.Authenticator, store *idempotency.Store, logger *slog
 			}
 			if spec.Public {
 				next.ServeHTTP(w, r)
+				return
+			}
+			if spec.IsHolder() {
+				protectHolder(o, spec, next).ServeHTTP(w, r)
 				return
 			}
 			if authn == nil || (spec.Idempotent && store == nil) {
@@ -125,4 +174,71 @@ func Protect(authn httpapi.Authenticator, store *idempotency.Store, logger *slog
 			h.ServeHTTP(w, r)
 		})
 	}
+}
+
+// holderHeaders are the holder channel's (§24.6): not framed, not sniffed, no
+// referrer, not cached.
+func holderHeaders(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cache-Control", "no-store")
+}
+
+var scopeRank = map[transfer.Scope]int{transfer.ScopeEngaged: 1, transfer.ScopeSelected: 2, transfer.ScopeVerifiedHolder: 3}
+
+// protectHolder protects a holder route: its headers, the redemption limit
+// (failing closed), an Idempotency-Key, and the holder session at the route's
+// scope. The idempotency key is not stored: a holder is no API principal, and
+// the handlers derive their domain command ids from it instead.
+func protectHolder(o ProtectOptions, spec RouteSpec, next http.Handler) http.Handler {
+	logger := o.Logger
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		holderHeaders(w)
+		if o.Holders == nil || o.Limiter == nil {
+			httpapi.Write(w, r, logger, httpapi.Errorf(httpapi.CodeDependencyUnavailable, "the holder channel is not configured"))
+			return
+		}
+		if spec.Redeems {
+			source, _, err := net.SplitHostPort(r.RemoteAddr)
+			if err != nil {
+				source = r.RemoteAddr
+			}
+			allowed, err := o.Limiter.Allow(r.Context(), "redeem:"+source, RedemptionsPerSource, redemptionWindow)
+			switch {
+			case err != nil:
+				httpapi.Write(w, r, logger, httpapi.Errorf(httpapi.CodeDependencyUnavailable, "codes cannot be redeemed now").WithCause(err))
+				return
+			case !allowed:
+				httpapi.Write(w, r, logger, httpapi.Errorf(httpapi.CodeRateLimited, "too many codes tried; wait a minute"))
+				return
+			}
+		}
+		if spec.Idempotent && !httpapi.ValidIdempotencyKey(r.Header.Get(httpapi.IdempotencyKeyHeader)) {
+			httpapi.Write(w, r, logger, httpapi.Errorf(httpapi.CodeIdempotencyKeyRequired,
+				"%s is required on mutating requests", httpapi.IdempotencyKeyHeader))
+			return
+		}
+		if spec.HolderEntry {
+			next.ServeHTTP(w, r)
+			return
+		}
+		cookie, err := r.Cookie(HolderCookie)
+		if err != nil {
+			httpapi.Write(w, r, logger, httpapi.Errorf(httpapi.CodeUnauthenticated, "a holder session is required"))
+			return
+		}
+		holder, err := o.Holders.Authenticate(r.Context(), cookie.Value)
+		if err != nil {
+			httpapi.Write(w, r, logger, httpapi.Errorf(httpapi.CodeUnauthenticated, "the holder session is not valid").WithCause(err))
+			return
+		}
+		if scopeRank[holder.Scope] < scopeRank[spec.Holder] {
+			httpapi.Write(w, r, logger, httpapi.Errorf(httpapi.CodeForbidden, "this step needs a holder session at %s", spec.Holder).
+				WithDetails(map[string]string{"reason_code": transfer.ReasonHolderScope}))
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(withHolder(r.Context(), holder)))
+	})
 }

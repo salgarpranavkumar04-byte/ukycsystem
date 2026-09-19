@@ -33,12 +33,14 @@ import (
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
 	"ukyc/services/api-gateway/internal/domain/scoring"
+	"ukyc/services/api-gateway/internal/domain/transfer"
 	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/idempotency"
 	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/checkpoint"
 	"ukyc/services/api-gateway/internal/kernel/outbox"
+	"ukyc/services/api-gateway/internal/ratelimit"
 	"ukyc/services/api-gateway/internal/reconcile"
 )
 
@@ -62,6 +64,9 @@ type Settings struct {
 	Routes    map[verification.EvidenceType]string
 	// Source is the signed-document source behind the ovd-sources route.
 	Source api.DocumentSource
+	// Limiter counts code redemptions per source. Nil fails closed: no code
+	// is redeemed while nothing can count them.
+	Limiter ratelimit.Limiter
 	// Templates extracts enrollment templates from initial-KYC captures. Nil
 	// means no holder reference is enrolled: until the liveness engine's
 	// adapter (P1.12), only the development stand-in provides one.
@@ -122,6 +127,10 @@ type Service struct {
 	Receipts *trust.Receipts
 	// Issuer runs issuance jobs; nil unless institutions issue.
 	Issuer *credential.Issuer
+	// Transfers runs credential transfers and the holder channel; nil without
+	// a trust registry. Limiter counts code redemptions.
+	Transfers *transfer.Service
+	Limiter   ratelimit.Limiter
 	// Statuses changes credentials' status.
 	Statuses *credential.Statuses
 	// Publisher signs and anchors status lists; nil unless institutions issue.
@@ -291,6 +300,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		trustLog   *trust.Log
 		gov        *trust.Governance
 		reconciler *reconcile.Runner
+		transfers  *transfer.Service
 	)
 	if s.RegistryID != "" {
 		if s.TrustAgent.URL == "" {
@@ -304,6 +314,9 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			return nil, err
 		}
 		if gov, err = trust.NewGovernance(trustLog); err != nil {
+			return nil, err
+		}
+		if transfers, err = transfer.NewService(app, pool, digests, platform, "svc_transfer", transfer.Options{Env: s.Env}); err != nil {
 			return nil, err
 		}
 		if reconciler, err = reconcile.NewRunner(pool, s.RegistryID, trustAgent, app, platform, s.Logger); err != nil {
@@ -378,21 +391,26 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		return nil, err
 	}
 
+	limiter := s.Limiter
+	if limiter == nil {
+		limiter = ratelimit.NewValkey(nil) // counts nothing, so redeems nothing
+	}
 	svc := &Service{
 		API: api.New(api.Deps{
 			DB: pool, Orchestrator: orch, Consents: consents, Records: records,
 			Blocks: blocks, Checkpoints: checkpoints, Source: s.Source,
-			Governance: gov, Registry: trustLog, Issuer: issuer, Statuses: statuses,
+			Governance: gov, Registry: trustLog, Issuer: issuer, Statuses: statuses, Transfers: transfers,
 		}),
 		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
 		Agents: agents, Receipts: receipts, Issuer: issuer, Statuses: statuses, Publisher: publisher,
+		Transfers: transfers, Limiter: limiter,
 		pool: pool, worker: worker, logger: s.Logger,
 	}
 	svc.jobs = jobs(s.JobInterval, sweeps{
 		pool: pool, tenants: s.Tenants, orch: orch, consents: consents, references: references, blocks: blocks,
 		materials: materials, checkpoints: checkpoints, idempotency: idem, leases: sweeper, registry: trustLog,
 		registryCadence: s.RegistryCheckpoint, governance: gov, reconciler: reconciler, issuer: issuer, policies: policies,
-		statuses: statuses, publisher: publisher,
+		statuses: statuses, publisher: publisher, transfers: transfers,
 	})
 	return svc, nil
 }

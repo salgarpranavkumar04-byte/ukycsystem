@@ -40,9 +40,14 @@ type RelierView struct {
 	IssuerInstitutionID *uuid.UUID
 }
 
+// Reader is what the projections read with.
+type Reader interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
 // RelierProjection reads a transfer as its relier may see it. Another
 // institution's transfer is not found.
-func RelierProjection(ctx context.Context, db DB, relierInstitutionID, transferID uuid.UUID) (RelierView, error) {
+func RelierProjection(ctx context.Context, db Reader, relierInstitutionID, transferID uuid.UUID) (RelierView, error) {
 	var (
 		v           RelierView
 		state       string
@@ -118,7 +123,7 @@ type HolderView struct {
 }
 
 // HolderProjection reads the holder's transfer.
-func HolderProjection(ctx context.Context, db DB, h Holder) (HolderView, error) {
+func HolderProjection(ctx context.Context, db Reader, h Holder) (HolderView, error) {
 	v := HolderView{TransferID: h.TransferID, Scope: h.Scope}
 	var (
 		state  string

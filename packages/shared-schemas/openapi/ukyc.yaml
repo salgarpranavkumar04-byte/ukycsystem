@@ -622,8 +622,128 @@ paths:
               schema: { $ref: '#/components/schemas/StatusListView' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/credentials/{credential_id}/share-codes:
+    post:
+      summary: >
+        Issue a one-time holder share code for one of the caller's ACTIVE credentials, after the issuer has
+        authenticated its customer in its own channel. The code names the credential and nothing else.
+      operationId: IssueShareCode
+      parameters: [{ $ref: '#/components/parameters/CredentialId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      responses:
+        '201':
+          description: The share code, shown once; it expires in 10 minutes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShareCodeView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/credential-transfer-sessions:
+    post:
+      summary: >
+        A relier asks for claims: a catalogued purpose, portable claim names, a minimum assurance and a 128-bit
+        nonce of its own, used once. No holder identifier is accepted.
+      operationId: CreateTransfer
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransferRequest' }
+      responses:
+        '201':
+          description: The transfer and its request code, shown once
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferCreated' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/credential-transfer-sessions/{presentation_id}:
+    get:
+      summary: The relier's projection of its transfer — no credential status, issuer or reason before the holder is verified
+      operationId: GetTransfer
+      parameters: [{ $ref: '#/components/parameters/PresentationId' }]
+      responses:
+        '200': { $ref: '#/components/responses/RelierTransfer' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/credential-transfer-sessions/{presentation_id}/cancel:
+    post:
+      summary: The relier cancels its transfer before authorization
+      operationId: CancelTransfer
+      parameters: [{ $ref: '#/components/parameters/PresentationId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      responses:
+        '200': { $ref: '#/components/responses/RelierTransfer' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions:
+    post:
+      summary: >
+        The holder redeems a request code and opens a holder session with its transfer, carried in an
+        HttpOnly, Secure, SameSite=Strict cookie. Every failure to redeem is the same NOT_FOUND.
+      operationId: OpenHolderSession
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RequestCodeRedemption' }
+      responses:
+        '201':
+          description: The session is open
+          headers:
+            Set-Cookie:
+              description: The holder session cookie
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HolderTransferView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current:
+    get:
+      summary: The holder's transfer — the recipient by its registry name, the purpose, the claims asked, and the exact state and reason
+      operationId: GetHolderSession
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }]
+      responses:
+        '200': { $ref: '#/components/responses/HolderTransfer' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/credential-selection:
+    post:
+      summary: The holder redeems the issuer's share code, selecting its credential (scope ENGAGED)
+      operationId: SelectCredential
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ShareCodeRedemption' }
+      responses:
+        '200': { $ref: '#/components/responses/HolderTransfer' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/cancel:
+    post:
+      summary: The holder cancels the transfer before authorization
+      operationId: CancelHolderSession
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      responses:
+        '200': { $ref: '#/components/responses/HolderTransfer' }
+        default: { $ref: '#/components/responses/Error' }
+
 components:
   parameters:
+    PresentationId:
+      name: presentation_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    HolderSession:
+      name: ukyc_holder
+      in: cookie
+      required: false
+      description: The holder session cookie; the gateway authenticates it before the handler runs
+      schema: { type: string }
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -705,8 +825,94 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/CredentialView' }
+    RelierTransfer:
+      description: The relier's projection of the transfer
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RelierTransferView' }
+    HolderTransfer:
+      description: The holder's view of the transfer
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/HolderTransferView' }
 
   schemas:
+    Code:
+      description: A single-use code, shown once
+      type: object
+      required: [qr, human]
+      properties:
+        qr: { description: 128 random bits, base64url, for a QR code, type: string }
+        human: { description: 'The typed form, LLLL-SSSSSS (Crockford base32)', type: string }
+    ShareCodeView:
+      type: object
+      required: [share_code, expires_at]
+      properties:
+        share_code: { $ref: '#/components/schemas/Code' }
+        expires_at: { type: string, format: date-time }
+    TransferRequest:
+      type: object
+      additionalProperties: false
+      required: [purpose_code, min_assurance, rp_nonce]
+      properties:
+        purpose_code: { type: string, enum: [ACCOUNT_OPENING, LOAN_ORIGINATION, INSURANCE_ONBOARDING, LINK_EXISTING_RELATIONSHIP] }
+        requested_claims:
+          type: array
+          items: { type: string, enum: [legal_name, date_of_birth, address, nationality, subject_token] }
+        min_assurance: { type: string, enum: [AL1, AL2, AL3] }
+        rp_nonce: { description: 128 bits the relier chose, base64url; never used twice, type: string }
+        link_only: { type: boolean }
+    TransferCreated:
+      type: object
+      required: [presentation_id, request_code, expires_at]
+      properties:
+        presentation_id: { type: string, format: uuid }
+        request_code: { $ref: '#/components/schemas/Code' }
+        expires_at: { type: string, format: date-time }
+    RelierTransferView:
+      description: >
+        The relier's projection (docs/phase-1/04-credential-and-presentation.md §15.6). Before the holder is
+        verified it is IN_PROGRESS or NOT_COMPLETED, with a coarse reason that says nothing of the credential.
+      type: object
+      required: [presentation_id, status, purpose_code, requested_claims, min_assurance, link_only, expires_at]
+      properties:
+        presentation_id: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [IN_PROGRESS, NOT_COMPLETED, HOLDER_VERIFIED, POLICY_REJECTED, AUTHORIZED, DELIVERED, CONSENT_REVOKED,
+                 AUTHORIZATION_REVOKED, DELIVERY_EXPIRED, CANCELLED, EXPIRED]
+        coarse_reason: { type: string, enum: [HOLDER_DID_NOT_COMPLETE, HOLDER_VERIFICATION_NOT_PASSED] }
+        purpose_code: { type: string }
+        requested_claims: { type: array, items: { type: string } }
+        min_assurance: { type: string }
+        link_only: { type: boolean }
+        expires_at: { type: string, format: date-time }
+        issuer_institution_id: { description: Shown once the holder is verified, type: string, format: uuid }
+    RequestCodeRedemption:
+      type: object
+      additionalProperties: false
+      required: [request_code]
+      properties:
+        request_code: { description: Either form of the request code, type: string }
+    ShareCodeRedemption:
+      type: object
+      additionalProperties: false
+      required: [share_code]
+      properties:
+        share_code: { description: Either form of the share code, type: string }
+    HolderTransferView:
+      type: object
+      required: [presentation_id, state, scope, recipient_name, purpose_code, requested_claims, link_only, expires_at]
+      properties:
+        presentation_id: { type: string, format: uuid }
+        state: { description: The transfer's exact state, type: string }
+        reason_code: { type: string }
+        scope: { type: string, enum: [ENGAGED, SELECTED, VERIFIED_HOLDER] }
+        recipient_name: { description: The relier, as the trust registry names it, type: string }
+        purpose_code: { type: string }
+        requested_claims: { type: array, items: { type: string } }
+        link_only: { type: boolean }
+        expires_at: { type: string, format: date-time }
     RegisterInstitutionRequest:
       type: object
       additionalProperties: false

@@ -17,6 +17,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
+	"ukyc/services/api-gateway/internal/domain/transfer"
 	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/httpapi"
@@ -66,6 +67,8 @@ type Deps struct {
 	// nil on a gateway that does not issue.
 	Issuer   *credential.Issuer
 	Statuses *credential.Statuses
+	// Transfers serves the credential transfer and the holder channel.
+	Transfers *transfer.Service
 }
 
 // Handlers implements the generated server interface, except the health check.

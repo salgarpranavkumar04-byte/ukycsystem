@@ -15,7 +15,7 @@ import (
 func TestAnUnclassifiedRouteIsRefusedNotServed(t *testing.T) {
 	served := false
 	next := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served = true })
-	h := api.Protect(nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))(next)
+	h := api.Protect(api.ProtectOptions{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})(next)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/unclassified", nil)
 	req = req.WithContext(httpapi.WithRoute(req.Context(), "GET /api/v1/unclassified"))

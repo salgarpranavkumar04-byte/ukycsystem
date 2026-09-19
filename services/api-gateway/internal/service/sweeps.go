@@ -16,6 +16,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
+	"ukyc/services/api-gateway/internal/domain/transfer"
 	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/idempotency"
@@ -48,6 +49,8 @@ type sweeps struct {
 	// statuses records credential expiry; publisher publishes status lists.
 	statuses  *credential.Statuses
 	publisher *credential.Publisher
+	// transfers ends transfers and codes whose time ran out.
+	transfers *transfer.Service
 }
 
 const (
@@ -91,6 +94,11 @@ func jobs(unit time.Duration, s sweeps) []Job {
 			}
 			return 0, err
 		}})
+	}
+	if s.transfers != nil {
+		all = append(all,
+			Job{Name: "transfer-expiry", Every: 2 * unit, Run: s.expireTransfers},
+			Job{Name: "code-expiry", Every: 6 * unit, Run: s.expireCodes})
 	}
 	if s.governance != nil {
 		// RETIRING keys become RETIRED once their grace window has passed
@@ -354,4 +362,39 @@ func (s sweeps) issueCheckpoints(ctx context.Context) (int, error) {
 		}
 	}
 	return issued, failed
+}
+
+// expireTransfers ends open transfers whose time ran out (§30.14). A transfer
+// is the platform's, so the tenant scope is its relier's.
+func (s sweeps) expireTransfers(ctx context.Context) (int, error) {
+	return s.sweep(ctx, `
+		SELECT i.tenant_id, t.transfer_session_id FROM credential_transfer_sessions t
+		  JOIN institutions i ON i.institution_id = t.relying_institution_id
+		 WHERE `+fmt.Sprintf(scoped, "i")+` AND t.transfer_session_id > $3
+		   AND t.expires_at <= now()
+		   AND t.state IN ('REQUESTED', 'HOLDER_ENGAGED', 'CREDENTIAL_SELECTED', 'ISSUER_SIGNATURE_VERIFIED', 'CREDENTIAL_VALIDATED',
+		                   'CONSENT_CAPTURED', 'HOLDER_VERIFICATION_PENDING', 'HOLDER_VERIFIED', 'PRE_DISCLOSURE_ACCEPTED')
+		 ORDER BY t.transfer_session_id LIMIT $2`,
+		func(it item) error { return s.transfers.Expire(ctx, it.id) })
+}
+
+// expireCodes ends codes whose time ran out (§30.21): share codes, and request
+// codes whose transfer is still open.
+func (s sweeps) expireCodes(ctx context.Context) (int, error) {
+	shares, err := s.sweep(ctx, `
+		SELECT c.tenant_id, c.code_id FROM share_codes c
+		 WHERE `+fmt.Sprintf(scoped, "c")+` AND c.code_id > $3 AND c.state = 'ISSUED' AND c.expires_at <= now()
+		 ORDER BY c.code_id LIMIT $2`,
+		func(it item) error { return s.transfers.ExpireCode(ctx, "share_codes", it.id, it.tenant) })
+	if err != nil {
+		return shares, err
+	}
+	requests, err := s.sweep(ctx, `
+		SELECT c.tenant_id, c.code_id FROM request_codes c
+		  JOIN credential_transfer_sessions t ON t.transfer_session_id = c.transfer_session_id
+		  JOIN institutions i ON i.institution_id = t.relying_institution_id
+		 WHERE `+fmt.Sprintf(scoped, "i")+` AND c.code_id > $3 AND c.state = 'ISSUED' AND c.expires_at <= now()
+		 ORDER BY c.code_id LIMIT $2`,
+		func(it item) error { return s.transfers.ExpireCode(ctx, "request_codes", it.id, it.tenant) })
+	return shares + requests, err
 }

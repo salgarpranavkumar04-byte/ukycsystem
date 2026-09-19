@@ -301,6 +301,14 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
       `feature/phase-1b-sprint-1.6-transfer`, stacked on the Sprint 1.5 branch. Includes the stand-in
       minimum of P1.12's orchestrated enrollment (product owner, 2026-09-19). Before the rest of P1.12
       (liveness adapter, Sprint 1.8), ask the product owner for the liveness engine's current path.
+  - [x] Batch 1: foundations. Transfer, token, authorization and delivery machines; consent's transfer
+        rows (GRANTED re-enterable). Migration 000025. `verify.sh` 692 + 38; drills 23/23 and 25/25;
+        12 SQL mutations caught.
+  - [x] Batch 2: stand-in holder enrollment at initial KYC, so credentials are bound. `verify.sh`
+        696 + 39; drills 23/23 and 25/25; 7 of 8 mutations caught, the survivor's redundant check removed.
+  - [x] Batch 3: codes, holder sessions, the relier's request and projection, share codes, selection, and
+        the holder channel's cookie, headers and redemption limit (migration 000026). The transfer's
+        records are the platform tenant's. `verify.sh` 709 + 39; 30 of 33 mutations caught.
 
 ## Decisions Log
 

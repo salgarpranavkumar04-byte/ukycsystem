@@ -11,6 +11,7 @@ import (
 	"ukyc/services/api-gateway/internal/config"
 	"ukyc/services/api-gateway/internal/httpapi"
 	"ukyc/services/api-gateway/internal/idempotency"
+	"ukyc/services/api-gateway/internal/ratelimit"
 )
 
 type HealthPinger interface {
@@ -35,6 +36,10 @@ type Options struct {
 	API           *api.Handlers
 	Authenticator httpapi.Authenticator
 	Idempotency   *idempotency.Store
+	// Holders authenticates holder sessions and Limiter counts code
+	// redemptions; without them the holder channel is refused.
+	Holders api.HolderAuthenticator
+	Limiter ratelimit.Limiter
 }
 
 // Server timeouts. WriteTimeout runs from the end of the request headers to the
@@ -108,7 +113,8 @@ func (s *Server) router() http.Handler {
 	// Protection runs before the generated wrapper parses parameters, so an
 	// unauthenticated caller learns nothing from validation errors. The matched
 	// pattern is resolved from the mux first; api.Protect needs it.
-	protect := api.Protect(s.opts.Authenticator, s.opts.Idempotency, s.logger)
+	protect := api.Protect(api.ProtectOptions{Authenticator: s.opts.Authenticator, Idempotency: s.opts.Idempotency,
+		Holders: s.opts.Holders, Limiter: s.opts.Limiter, Logger: s.logger})
 	protected := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, pattern := mux.Handler(r)
 		r = r.WithContext(httpapi.WithRoute(r.Context(), pattern))

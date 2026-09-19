@@ -50,7 +50,14 @@ func TestEveryContractRouteIsClassified(t *testing.T) {
 		if !inSpec[op] {
 			stale = append(stale, op)
 		}
-		if !spec.Public && !slicesContains(authz.Actions(), spec.Action) {
+		switch {
+		case spec.IsHolder():
+			// The holder channel is authenticated by the holder session: a
+			// tenant action there would mean a tenant key could open it.
+			if spec.Action != "" || spec.Object || spec.Platform || !strings.HasPrefix(op[strings.Index(op, " ")+1:], "/api/v1/holder/") {
+				t.Errorf("%s is a holder route with tenant protection, or outside the holder channel", op)
+			}
+		case !spec.Public && !slicesContains(authz.Actions(), spec.Action):
 			t.Errorf("%s names action %q, which the authorization table does not define", op, spec.Action)
 		}
 		if strings.HasPrefix(op, "POST ") && !spec.Idempotent {

@@ -27,19 +27,21 @@ var bodies = map[string]any{
 		"capture_ref": "intruder:capture:" + uuid.NewString()},
 	"POST /api/v1/verification-sessions/{session_id}/manual-review-resolutions": map[string]any{
 		"resolution": "VERIFIED", "reason_codes": []string{"INTRUDER"}},
-	"POST /api/v1/verification-sessions/{session_id}/cancel":        nil,
-	"POST /api/v1/ovds/{ovd_id}/claims:read":                        map[string]any{"purpose_of_use": "CDD_REVIEW"},
-	"POST /api/v1/identity-blocks/{block_id}/claims:read":           map[string]any{"purpose_of_use": "CDD_REVIEW"},
-	"POST /api/v1/identity-blocks/{block_id}/suspend":               map[string]any{"reason_code": "INTRUDER"},
-	"POST /api/v1/identity-blocks/{block_id}/reinstate":             map[string]any{"reason_code": "INTRUDER"},
-	"POST /api/v1/identity-blocks/{block_id}/close":                 map[string]any{"reason_code": "INTRUDER"},
-	"POST /api/v1/identity-blocks/{block_id}/revoke":                map[string]any{"reason_code": "INTRUDER"},
-	"POST /api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge":   map[string]any{"head_hash": "AAAA"},
-	"POST /api/v1/trust/keys/{key_id}/revoke":                       map[string]any{"revocation_reason": "ADMINISTRATIVE", "admin_signature": "AAAA"},
-	"POST /api/v1/verification-sessions/{session_id}/issuance-jobs": nil,
-	"POST /api/v1/credentials/{credential_id}/suspend":              map[string]any{"reason_code": "INVESTIGATION"},
-	"POST /api/v1/credentials/{credential_id}/reinstate":            map[string]any{"reason_code": "INVESTIGATION_CLOSED"},
-	"POST /api/v1/credentials/{credential_id}/revoke":               map[string]any{"reason_code": "ISSUER_REVOKED"},
+	"POST /api/v1/verification-sessions/{session_id}/cancel":             nil,
+	"POST /api/v1/ovds/{ovd_id}/claims:read":                             map[string]any{"purpose_of_use": "CDD_REVIEW"},
+	"POST /api/v1/identity-blocks/{block_id}/claims:read":                map[string]any{"purpose_of_use": "CDD_REVIEW"},
+	"POST /api/v1/identity-blocks/{block_id}/suspend":                    map[string]any{"reason_code": "INTRUDER"},
+	"POST /api/v1/identity-blocks/{block_id}/reinstate":                  map[string]any{"reason_code": "INTRUDER"},
+	"POST /api/v1/identity-blocks/{block_id}/close":                      map[string]any{"reason_code": "INTRUDER"},
+	"POST /api/v1/identity-blocks/{block_id}/revoke":                     map[string]any{"reason_code": "INTRUDER"},
+	"POST /api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge":        map[string]any{"head_hash": "AAAA"},
+	"POST /api/v1/trust/keys/{key_id}/revoke":                            map[string]any{"revocation_reason": "ADMINISTRATIVE", "admin_signature": "AAAA"},
+	"POST /api/v1/verification-sessions/{session_id}/issuance-jobs":      nil,
+	"POST /api/v1/credentials/{credential_id}/suspend":                   map[string]any{"reason_code": "INVESTIGATION"},
+	"POST /api/v1/credentials/{credential_id}/reinstate":                 map[string]any{"reason_code": "INVESTIGATION_CLOSED"},
+	"POST /api/v1/credentials/{credential_id}/revoke":                    map[string]any{"reason_code": "ISSUER_REVOKED"},
+	"POST /api/v1/credentials/{credential_id}/share-codes":               nil,
+	"POST /api/v1/credential-transfer-sessions/{presentation_id}/cancel": nil,
 }
 
 var idPattern = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b\d+\b`)
@@ -73,18 +75,20 @@ func TestEveryObjectRouteHidesAnotherTenantsResources(t *testing.T) {
 	// intruder is neither.
 	key := registeredKeyOverAPI(t, w)
 	job, credential := ownedCredential(t, w, session, block)
+	// A transfer belongs to the relier that asked; the intruder is not it.
+	transferID := ownedTransfer(t, w)
 	owned := map[string]string{"session_id": session, "ovd_id": ovd, "block_id": block, "checkpoint_seq": "2", "key_id": key,
-		"job_id": job, "credential_id": credential}
+		"job_id": job, "credential_id": credential, "presentation_id": transferID}
 	absent := map[string]string{"session_id": uuid.NewString(), "ovd_id": uuid.NewString(), "block_id": uuid.NewString(),
 		"checkpoint_seq": "999999", "key_id": uuid.NewString() + ".credential_signing.v1", "job_id": uuid.NewString(),
-		"credential_id": uuid.NewString()}
+		"credential_id": uuid.NewString(), "presentation_id": uuid.NewString()}
 
 	// The intruder: another tenant, every role the matrix has, and an
-	// institution that may issue — so the credential routes answer on
-	// ownership, not on a missing capability.
+	// institution that may issue and rely — so the credential and transfer
+	// routes answer on ownership, not on a missing capability.
 	other := w.stack.IssuingTenant(t, false).Tenant
 	intruder := client{t, w.srv, w.stack.Key(t, other,
-		auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin, auth.RoleAuditReader)}
+		auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin, auth.RoleAuditReader, auth.RoleRelier)}
 
 	before := w.snapshot(t, session, block)
 
@@ -142,6 +146,25 @@ func TestEveryObjectRouteHidesAnotherTenantsResources(t *testing.T) {
 	if err := w.stack.Pool.QueryRow(ctx, `SELECT state FROM credentials WHERE credential_id = $1`, credential).Scan(&state); err != nil || state != "ACTIVE" {
 		t.Fatalf("the intruder changed the owner's credential: %s, %v", state, err)
 	}
+	var shared int
+	if err := w.stack.Pool.QueryRow(ctx, `SELECT count(*) FROM share_codes WHERE credential_id = $1`, credential).Scan(&shared); err != nil || shared != 0 {
+		t.Fatalf("the intruder issued a share code for the owner's credential: %d, %v", shared, err)
+	}
+	if err := w.stack.Pool.QueryRow(ctx, `SELECT state FROM credential_transfer_sessions WHERE transfer_session_id = $1`, transferID).
+		Scan(&state); err != nil || state != "REQUESTED" {
+		t.Fatalf("the intruder changed the relier's transfer: %s, %v", state, err)
+	}
+}
+
+// ownedTransfer is a transfer a relying bank asked for.
+func ownedTransfer(t *testing.T, w *world) string {
+	t.Helper()
+	relier := w.stack.RelyingTenant(t)
+	r := client{t, w.srv, w.stack.Key(t, relier, auth.RoleRelier)}
+	created := r.post("/api/v1/credential-transfer-sessions", map[string]any{
+		"purpose_code": "ACCOUNT_OPENING", "requested_claims": []string{"legal_name"}, "min_assurance": "AL1", "rp_nonce": rpNonce(),
+	}).must(t, http.StatusCreated)
+	return created.str("presentation_id")
 }
 
 // snapshot is everything an intruder's request could have changed.
