@@ -29,7 +29,7 @@ without either bank learning more than the design allows. By the end of the spri
 
 | # | Serves | Batch |
 |---|---|---|
-| 1 | T-SM (transfer FSMs), I5 | **Foundations.** The machines: Credential Transfer Session (§30.14), Single-Use Token (§30.21) for request codes, share codes and capture challenges, Authorization (§30.16), Delivery (§30.17), and Consent's `TRANSFER_DISCLOSURE` rows (§30.15). Migration: `credential_transfer_sessions`, `holder_sessions`, `request_codes`, `share_codes`, `capture_challenges`, `authorizations`, `deliveries`, `delivered_claims`, `lineage_throttles`, and the consent artefact columns. All in the conformance suite |
+| 1 | T-SM (transfer FSMs), I5 | ✅ **Foundations.** The machines: Credential Transfer Session (§30.14), Single-Use Token (§30.21) for request codes, share codes and capture challenges, Authorization (§30.16), Delivery (§30.17), and Consent's `TRANSFER_DISCLOSURE` rows (§30.15). Migration: `credential_transfer_sessions`, `request_codes`, `share_codes`, `capture_challenges`, `authorizations`, `deliveries`, and the consent artefact columns; holder sessions, delivered claims and lineage throttles land with the batches that use them. All in the conformance suite |
 | 2 | Gate 1B item 4 (minimum of P1.12) | **Stand-in holder enrollment.** When a holder gives `BIOMETRIC_REUSE_ENROLLMENT` consent at initial KYC, the onboarding orchestrator has the stand-in extract a template from the live capture that passed liveness and identity match, and enrolls it through `References.Enroll` before the block activates. Development issuance then binds credentials (`require_holder_binding`). Dev stand-in only: the engine adapter, contract files and conformance stay in P1.12 |
 | 3 | T-CN, T-TR-20 (part), EP1–EP2 | **Codes and holder sessions.** Bank B's request (`POST /credential-transfer-sessions`: `can_rely`, catalogued purpose, a 128-bit `rp_nonce` it has not used, no holder identifier) with a request code. Bank A's share code (`POST /credentials/{id}/share-codes`). Request-code redemption opens a cookie-bound holder session. Share-code redemption selects the credential: bound, not throttled, and recorded in Bank A's chain without the relier. Codes are stored hashed, answer a uniform 404, count attempts and are rate-limited (fail-closed). The projection, cancellation and expiry sweeps |
 | 4 | T-TR-04, -05, -06, -10, -11; HG-CRED-*, HG-ENV, HG-ASSURANCE | **Validation.** The transfer worker runs the isolated verifier over a snapshot read through the `ukyc_verifier` role, then evaluates status from the anchored list, validity and assurance. It records `CREDENTIAL_AUTHENTICITY` and `CREDENTIAL_VALIDITY` evidence. UNKNOWN is retried three times over at least two minutes, then `INCONCLUSIVE`. On success the consent artefact is `REQUESTED` |
@@ -39,6 +39,53 @@ without either bank learning more than the design allows. By the end of the spri
 | 8 | T-TR-08, -16, -18, -21; EP6 | **Delivery.** A delivery made `AVAILABLE`. Retrieval re-checks at release, unwraps only the disclosed claims under `MATERIALIZATION`, and re-encrypts them under Bank B's `pii` KEK; a repeat retrieval returns the stored copy. Withdrawal after consumption revokes the delivery and invalidates the authorization. Credential status changes, key compromise and institution suspension invalidate open authorizations (carried from Sprint 1.5). Expiry sweeps |
 | 9 | T-AZ-03, T-AZ-04, T-TR-20, T-TR-23, T-CA-01…04 | **API and security.** Groups D, E and F in the contract and the routes table; holder scopes; the BOLA suite; the projection over every terminal; issuer blindness across events, audit and records; cache and Valkey failure behaviour |
 | 10 | Gate 1B items 4–5 | **Drill, docs, review.** A committed drill with the real binaries: Bank A issues a bound credential; Bank B requests; the holder selects, consents and is verified; Bank B retrieves and checks the presentation receipt and commitments. Also: a mismatching presenter, a revocation mid-flow, and a replay. Mutation checks. Docs as built. The pass against the design, including other machines' effects on the new aggregates, before the sprint is called done |
+
+**Practical note on Batch 1 (foundations).**
+
+- **Machines.** 21 are now in the conformance suite:
+  - the transfer (26 states, 28 triggers);
+  - request codes, share codes and capture challenges, each §30.21 from one constructor;
+  - the authorization and the delivery;
+  - consent, with its transfer rows. `GRANTED` is declared re-enterable, so onboarding consents are
+    still created `GRANTED` and a transfer consent reaches it from `CAPTURED`. That closes the Phase 1A
+    carry note without a new kernel rule.
+  - Each is restated by hand from the design in a test, including who may move it: the relier can only
+    ask and cancel, the holder only engage, select, consent, ask for a challenge and cancel, and the
+    issuer nothing.
+- **Deviations, recorded.**
+  - One package, `internal/domain/transfer`, holds the transfer, its tokens, authorization and
+    delivery. They change together in single units; separate packages would import each other.
+  - The transfer's event names differ from §30.14's where the consent or the delivery changes in the
+    same unit and already emits that name (`TransferConsentCaptured`, `TransferDeliveryPending`). An
+    event name belongs to one aggregate, as in Sprint 1.5.
+  - §30.14's retry row is two self-loops: the service records an UNKNOWN attempt, and the holder asks
+    for a new challenge.
+- **Migration 000025.**
+  - `credential_transfer_sessions`: what was requested, and whom for, is immutable; a relier's nonce is
+    used once; past selection a credential is named and stays selected.
+  - `request_codes` and `share_codes` keep only keyed digests: of the 128-bit form, and of the secret
+    part of the 10-character human form, found by a 4-character locator so wrong guesses count against
+    that code. A share code names its credential and no transfer; a test pins its columns, so the
+    issuer's records cannot say which relier a code went to.
+  - `capture_challenges` embed the consent artefact's digest. A capture's digest answers one challenge
+    ever, and a transfer has one live challenge. Only the presentation context is built; initial-KYC
+    challenges are not.
+  - `consents` gains the transfer artefact (JCS) and its digest, the transfer binding, and capture,
+    denial and withdrawal times. A transfer consent's grant is written once, from `CAPTURED`. The
+    onboarding types can never take the transfer's states.
+  - `authorizations` (terms immutable) and `deliveries`.
+  - Holder sessions, delivered claims, lineage throttles and the evidence changes arrive with the
+    batches that use them, not here.
+- **Tests.** Design restatements for all six machines and consent; schema tests for every trigger and
+  constraint above. A `testenv.Issued` helper issues a credential for later batches.
+- **Mutation checks.** Twelve against the migration's rules, all caught.
+  - **A harness defect, and what it did.** Two mutations let a test insert a row the down migration's
+    constraints then refused. The harness restored the file only after migrating back down, so it left
+    those two mutations in the migration file, and one of them was applied to the development database.
+  - Found by checking the installed constraints. Both lines were restored, every mutation pattern was
+    checked absent from the file, the junk rows were removed, the schema was rebuilt and re-tested, and
+    the four affected mutations were rerun.
+  - The harness now restores the file before any migration and clears rows a mutation let in.
 
 ## Decisions Recorded Up Front
 

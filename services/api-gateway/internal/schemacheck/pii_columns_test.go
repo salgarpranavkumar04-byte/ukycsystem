@@ -18,6 +18,8 @@ var piiShaped = regexp.MustCompile(`name|dob|birth|phone|mobile|email|address|pa
 // clear, each with the reason. A new entry is a design decision, and belongs in
 // review with the migration that needs it.
 var reviewedColumns = map[string]string{
+	"authorizations.disclosed_claims":                  "names of the claims consented to, never values (§24.5)",
+	"credential_transfer_sessions.requested_claims":    "names of the claims a relier asked for, never values (§15.12)",
 	"holder_biometric_references.template_ct":          "AES-256-GCM envelope under the biometric key (C4); emptied on destruction",
 	"holder_biometric_references.template_dek_id":      "id of the wrapped key for that envelope",
 	"holder_biometric_references.template_format":      "the template encoding's name, not the template",

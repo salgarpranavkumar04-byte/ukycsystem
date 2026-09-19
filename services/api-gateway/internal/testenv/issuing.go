@@ -13,8 +13,11 @@ import (
 
 	"ukyc/services/api-gateway/internal/crypto/keyprovider"
 	"ukyc/services/api-gateway/internal/crypto/signing"
+	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/policy"
 	"ukyc/services/api-gateway/internal/domain/trust"
+	"ukyc/services/api-gateway/internal/kernel/applier"
+	"ukyc/services/api-gateway/internal/kernel/fsm"
 )
 
 // IssuingTenant is an institution registered in the stack's trust registry,
@@ -159,4 +162,26 @@ func (s *Stack) TrustLog(t testing.TB) (*signing.LocalSigner, *trust.Receipts) {
 	r, err := trust.NewReceipts(s.Registry, key)
 	must(t, err)
 	return key, r
+}
+
+// Issued onboards a person at an issuing tenant and issues their credential,
+// returning it and its block. The stack must be Issuing, with the tenant's
+// keys in its agents.
+func (s *Stack) Issued(t testing.TB, tn IssuingTenant, person string) (credentialID, blockID uuid.UUID) {
+	t.Helper()
+	if s.Issuer == nil {
+		t.Fatal("testenv: Issued needs an Issuing stack")
+	}
+	ctx := context.Background()
+	session, block := s.Verified(t, tn.Tenant, person)
+	job, err := s.Issuer.Request(ctx, credential.IssueRequest{TenantID: tn.ID, SessionID: session, CommandID: uuid.NewString(),
+		Actor: applier.Actor{Kind: fsm.ActorService, ID: "svc_issuance"}})
+	must(t, err)
+	must(t, s.Issuer.Advance(ctx, job))
+	v, err := credential.LoadJob(ctx, s.Pool, tn.ID, job)
+	must(t, err)
+	if v.State != credential.JobCompleted || v.CredentialID == nil {
+		t.Fatalf("testenv: issuance for %s ended %s", person, v.State)
+	}
+	return *v.CredentialID, block
 }
