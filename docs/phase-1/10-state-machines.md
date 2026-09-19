@@ -562,6 +562,14 @@ stateDiagram-v2
 - **A lapsed consent** expires the reference and leaves its credentials to run to their validity, which
   §14.4 already bounds by the reference's expiry.
 
+**Phase 1B implementation note (§30.10, Sprint 1.6 batch 2).** The ENROLLED row now has its orchestrator.
+Just before an initial session's block activates, the onboarding orchestrator enrolls the reference if
+the holder consented, from the capture whose LIVENESS and IDENTITY_MATCH both passed. It uses a
+`TemplateExtractor`: in development the stand-in, whose template names the fixture; outside dev none,
+until P1.12. The product owner brought this minimum of P1.12 forward on 2026-09-19. Enrollment is
+optional for the holder: no consent, no template, or a quality below the minimum leaves the block
+unbound. An unreachable extractor is retried.
+
 ### 30.11 Reliance Link
 
 | State | Kind | Meaning |

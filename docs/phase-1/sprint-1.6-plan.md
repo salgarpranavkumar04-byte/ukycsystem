@@ -30,7 +30,7 @@ without either bank learning more than the design allows. By the end of the spri
 | # | Serves | Batch |
 |---|---|---|
 | 1 | T-SM (transfer FSMs), I5 | ✅ **Foundations.** The machines: Credential Transfer Session (§30.14), Single-Use Token (§30.21) for request codes, share codes and capture challenges, Authorization (§30.16), Delivery (§30.17), and Consent's `TRANSFER_DISCLOSURE` rows (§30.15). Migration: `credential_transfer_sessions`, `request_codes`, `share_codes`, `capture_challenges`, `authorizations`, `deliveries`, and the consent artefact columns; holder sessions, delivered claims and lineage throttles land with the batches that use them. All in the conformance suite |
-| 2 | Gate 1B item 4 (minimum of P1.12) | **Stand-in holder enrollment.** When a holder gives `BIOMETRIC_REUSE_ENROLLMENT` consent at initial KYC, the onboarding orchestrator has the stand-in extract a template from the live capture that passed liveness and identity match, and enrolls it through `References.Enroll` before the block activates. Development issuance then binds credentials (`require_holder_binding`). Dev stand-in only: the engine adapter, contract files and conformance stay in P1.12 |
+| 2 | Gate 1B item 4 (minimum of P1.12) | ✅ **Stand-in holder enrollment.** When a holder gives `BIOMETRIC_REUSE_ENROLLMENT` consent at initial KYC, the onboarding orchestrator has the stand-in extract a template from the live capture that passed liveness and identity match, and enrolls it through `References.Enroll` before the block activates. Issuance binds a credential whenever its block has an ACTIVE reference. Dev stand-in only: the engine adapter, contract files and conformance stay in P1.12 |
 | 3 | T-CN, T-TR-20 (part), EP1–EP2 | **Codes and holder sessions.** Bank B's request (`POST /credential-transfer-sessions`: `can_rely`, catalogued purpose, a 128-bit `rp_nonce` it has not used, no holder identifier) with a request code. Bank A's share code (`POST /credentials/{id}/share-codes`). Request-code redemption opens a cookie-bound holder session. Share-code redemption selects the credential: bound, not throttled, and recorded in Bank A's chain without the relier. Codes are stored hashed, answer a uniform 404, count attempts and are rate-limited (fail-closed). The projection, cancellation and expiry sweeps |
 | 4 | T-TR-04, -05, -06, -10, -11; HG-CRED-*, HG-ENV, HG-ASSURANCE | **Validation.** The transfer worker runs the isolated verifier over a snapshot read through the `ukyc_verifier` role, then evaluates status from the anchored list, validity and assurance. It records `CREDENTIAL_AUTHENTICITY` and `CREDENTIAL_VALIDITY` evidence. UNKNOWN is retried three times over at least two minutes, then `INCONCLUSIVE`. On success the consent artefact is `REQUESTED` |
 | 5 | T-CN-01, -06, T-TR-01, -15 | **Consent and the holder page.** Platform catalogues for purposes and consent text; the rendered text and its digest; capture, decline and revocation before authorization. A minimal development holder page on the platform origin, with the §24.6 headers and an anti-CSRF token |
@@ -86,6 +86,35 @@ without either bank learning more than the design allows. By the end of the spri
     checked absent from the file, the junk rows were removed, the schema was rebuilt and re-tested, and
     the four affected mutations were rerun.
   - The harness now restores the file before any migration and clears rows a mutation let in.
+
+**Practical note on Batch 2 (stand-in holder enrollment).**
+
+- **The contract.** `biometricref.TemplateExtractor` derives a template from a capture that passed
+  liveness and identity match at initial KYC. `ErrNoTemplate` is an outcome (nothing to enroll), not an
+  outage. The development stand-in implements it: a fixture's template names the fixture and carries its
+  liveness quality. There is no face in it, and it is sealed like any template. The gateway has no
+  extractor outside dev until P1.12.
+- **The orchestrator.** Just before an initial session's block activates, it enrolls the holder's
+  reference if the holder gave current `BIOMETRIC_REUSE_ENROLLMENT` consent. The reference comes from the
+  capture whose liveness and identity match both passed, and activates with the block.
+  - Enrollment is the holder's option, not a condition of onboarding. No consent, no template, or a
+    template below the quality minimum each leaves the block to activate unbound, and its credentials
+    unpresentable.
+  - An extractor that cannot be reached is an error: the step is retried, rather than the option being
+    silently lost.
+- **Binding.** Assembly already binds a credential to its block's ACTIVE reference whenever there is
+  one, so no policy change was needed. The development policy keeps `require_holder_binding: false`, and
+  the existing unbound flows and drills are unchanged.
+- **Tests.**
+  - Enrollment from the verified capture, sealed and activated with the block.
+  - No reference without consent, with no template, or below the quality minimum.
+  - An unreachable extractor holds the session (`testenv.TryEnrolled`, `DriveErr`).
+  - A bound credential through the whole path, with nothing written by hand.
+  - The stand-in extractor, which refuses to run outside dev.
+  - The end-to-end issuance test now enrolls through the real development wiring and checks the
+    credential is bound.
+- **Mutation checks.** Eight. Seven were caught. The survivor was a subtype check inside `enroll` that
+  repeated its only call site and the database's own admissibility rule, so it was removed.
 
 ## Decisions Recorded Up Front
 

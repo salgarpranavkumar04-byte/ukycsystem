@@ -62,6 +62,10 @@ type Settings struct {
 	Routes    map[verification.EvidenceType]string
 	// Source is the signed-document source behind the ovd-sources route.
 	Source api.DocumentSource
+	// Templates extracts enrollment templates from initial-KYC captures. Nil
+	// means no holder reference is enrolled: until the liveness engine's
+	// adapter (P1.12), only the development stand-in provides one.
+	Templates biometricref.TemplateExtractor
 
 	// Tenants restricts every piece of background work — the outbox relay and
 	// the sweeps — to these tenants. Empty means all of them, which is what a
@@ -270,6 +274,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	orch, err := onboarding.New(onboarding.Deps{
 		App: app, DB: pool, Checks: checks, Records: records, Materials: materials,
 		Scorer: scorer, Decisions: decisions, Blocks: blocks, Policies: policies,
+		References: references, Templates: s.Templates,
 	}, onboarding.Config{Env: s.Env, ActorID: actor, Routes: routes})
 	if err != nil {
 		return nil, err

@@ -201,6 +201,7 @@ func New(t testing.TB) *Stack {
 	s.Orchestrator, err = onboarding.New(onboarding.Deps{
 		App: s.App, DB: pool, Checks: s.Checks, Records: s.Records, Materials: s.Materials,
 		Scorer: scorer, Decisions: s.Decisions, Blocks: s.Blocks, Policies: s.Policies,
+		References: s.References, Templates: Templates{},
 	}, onboarding.Config{Env: "dev", ActorID: "svc_orchestrator", Routes: routes})
 	must(t, err)
 	return s
@@ -294,6 +295,15 @@ func (s *Stack) Server(t testing.TB) *httptest.Server {
 // for something other than checks.
 func (s *Stack) Drive(t testing.TB, tn Tenant, sessionID uuid.UUID) onboarding.Step {
 	t.Helper()
+	step, err := s.DriveErr(t, tn, sessionID)
+	must(t, err)
+	return step
+}
+
+// DriveErr is Drive, returning the error an advance met instead of failing on
+// it: for tests of what stops a session.
+func (s *Stack) DriveErr(t testing.TB, tn Tenant, sessionID uuid.UUID) (onboarding.Step, error) {
+	t.Helper()
 	ctx := context.Background()
 	for range 50 {
 		outstanding, err := verification.OutstandingChecks(ctx, s.Pool, tn.ID, sessionID)
@@ -302,13 +312,15 @@ func (s *Stack) Drive(t testing.TB, tn Tenant, sessionID uuid.UUID) onboarding.S
 			must(t, s.Worker.Run(ctx, ref))
 		}
 		step, err := s.Orchestrator.Advance(ctx, tn.ID, sessionID)
-		must(t, err)
+		if err != nil {
+			return step, err
+		}
 		if !step.Moved() && step.Waiting != onboarding.WaitingForChecks && step.Waiting != onboarding.WaitingRaced {
-			return step
+			return step, nil
 		}
 	}
 	t.Fatal("the session did not settle")
-	return onboarding.Step{}
+	return onboarding.Step{}, nil
 }
 
 // Answer is what a scripted provider returns.

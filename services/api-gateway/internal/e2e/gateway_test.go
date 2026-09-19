@@ -332,14 +332,16 @@ func TestTheGatewayRunsOnboardingWithoutBeingDriven(t *testing.T) {
 // onboard takes a fixture subject through the API the way an institution
 // would, and returns the session once it has stopped moving: decided, in
 // review, or waiting for a document that will not come.
-func (g *gateway) onboard(t *testing.T, key, fixture string) call {
+func (g *gateway) onboard(t *testing.T, key, fixture string, consents ...string) call {
 	t.Helper()
 	created := g.expect(t, key, http.MethodPost, "/api/v1/verification-sessions",
 		map[string]any{"subtype": "INITIAL"}, http.StatusCreated)
 	path := "/api/v1/verification-sessions/" + created.str("session_id")
-	g.expect(t, key, http.MethodPost, path+"/consents", map[string]any{
-		"consent_type": "SOURCE_DOCUMENT_FETCH", "text_version": "fetch-v1", "valid_until": "2099-01-01T00:00:00Z",
-	}, http.StatusCreated)
+	for _, c := range append([]string{"SOURCE_DOCUMENT_FETCH"}, consents...) {
+		g.expect(t, key, http.MethodPost, path+"/consents", map[string]any{
+			"consent_type": c, "text_version": strings.ToLower(c) + "-v1", "valid_until": "2099-01-01T00:00:00Z",
+		}, http.StatusCreated)
+	}
 	g.expect(t, key, http.MethodPost, path+"/ovd-sources", map[string]any{
 		"subject_ref": fixture, "document_type": "DRIVING_LICENCE",
 	}, http.StatusCreated)

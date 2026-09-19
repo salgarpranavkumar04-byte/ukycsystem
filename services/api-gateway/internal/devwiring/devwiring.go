@@ -16,8 +16,10 @@ import (
 	"ukyc/services/api-gateway/internal/service"
 )
 
-// Extend adds the stand-in evidence providers, their routes and the stand-in
-// document source. The stand-ins refuse to build unless the environment is dev.
+// Extend adds the stand-in evidence providers, their routes, the stand-in
+// document source and the stand-in template extractor, which enrolls holder
+// references at initial KYC. The stand-ins refuse to build unless the
+// environment is dev.
 func Extend(_ context.Context, _ *pgxpool.Pool, s *service.Settings) error {
 	set, err := standin.All(s.Env, verification.ThresholdsV0)
 	if err != nil {
@@ -45,7 +47,8 @@ func Extend(_ context.Context, _ *pgxpool.Pool, s *service.Settings) error {
 		return err
 	}
 	s.Source = source
-	return nil
+	s.Templates, err = standin.NewTemplateExtractor(s.Env)
+	return err
 }
 
 // SeedIssuerSQL registers the stand-in document issuer's public key in the

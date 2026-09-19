@@ -26,6 +26,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"ukyc/services/api-gateway/internal/domain/biometricref"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
@@ -69,6 +70,11 @@ type Deps struct {
 	Decisions *policy.Decisions
 	Blocks    *identityblock.Blocks
 	Policies  *PolicySet
+	// References and Templates enroll a holder's biometric reference at
+	// initial KYC, when the holder consented to it (§16). Both are optional:
+	// without them, blocks activate with no reference.
+	References *biometricref.References
+	Templates  biometricref.TemplateExtractor
 }
 
 // Orchestrator drives onboarding sessions.
