@@ -118,6 +118,10 @@ type Service struct {
 	Receipts *trust.Receipts
 	// Issuer runs issuance jobs; nil unless institutions issue.
 	Issuer *credential.Issuer
+	// Statuses changes credentials' status.
+	Statuses *credential.Statuses
+	// Publisher signs and anchors status lists; nil unless institutions issue.
+	Publisher *credential.Publisher
 
 	pool   *pgxpool.Pool
 	worker *outbox.Worker
@@ -321,10 +325,22 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			return nil, err
 		}
 	}
-	var issuer *credential.Issuer
+	statuses, err := credential.NewStatuses(app, pool, issuanceActor)
+	if err != nil {
+		return nil, err
+	}
+	var (
+		issuer    *credential.Issuer
+		publisher *credential.Publisher
+	)
 	if receipts != nil {
 		if issuer, err = credential.NewIssuer(app, pool, keys, blocks, policies, agentSigners{agents: agents}, receipts, credential.Options{
 			Env: s.Env, RegistryID: s.RegistryID, ActorID: issuanceActor, Name: s.Name,
+		}); err != nil {
+			return nil, err
+		}
+		if publisher, err = credential.NewPublisher(app, pool, agentSigners{agents: agents}, trustLog, credential.PublisherOptions{
+			RegistryID: s.RegistryID,
 		}); err != nil {
 			return nil, err
 		}
@@ -364,13 +380,14 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			Governance: gov, Registry: trustLog,
 		}),
 		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
-		Agents: agents, Receipts: receipts, Issuer: issuer,
+		Agents: agents, Receipts: receipts, Issuer: issuer, Statuses: statuses, Publisher: publisher,
 		pool: pool, worker: worker, logger: s.Logger,
 	}
 	svc.jobs = jobs(s.JobInterval, sweeps{
 		pool: pool, tenants: s.Tenants, orch: orch, consents: consents, references: references, blocks: blocks,
 		materials: materials, checkpoints: checkpoints, idempotency: idem, leases: sweeper, registry: trustLog,
 		registryCadence: s.RegistryCheckpoint, governance: gov, reconciler: reconciler, issuer: issuer, policies: policies,
+		statuses: statuses, publisher: publisher,
 	})
 	return svc, nil
 }

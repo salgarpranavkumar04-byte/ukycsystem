@@ -18,11 +18,12 @@ import (
 )
 
 // IssuingTenant is an institution registered in the stack's trust registry,
-// approved to issue, with an ACTIVE credential_signing key.
+// approved to issue, with ACTIVE credential_signing and status_signing keys.
 type IssuingTenant struct {
 	Tenant
 	Admin         *signing.LocalSigner
 	CredentialKey *signing.LocalSigner
+	StatusKey     *signing.LocalSigner
 }
 
 const issuanceSection = `issuance:
@@ -45,7 +46,8 @@ func LocalKey(t testing.TB, id string, purpose signing.Purpose) *signing.LocalSi
 // IssuingTenant registers an institution through governance, the way
 // trustctl and the API do: registered with its admin key, the key proven,
 // approved to issue, a credential_signing key registered with the admin
-// co-signature and activated. Its policy issues credentials.
+// co-signature and activated, and a status_signing key likewise. Its policy
+// issues credentials.
 func (s *Stack) IssuingTenant(t testing.TB, requireHolderBinding bool) IssuingTenant {
 	t.Helper()
 	ctx := context.Background()
@@ -69,6 +71,8 @@ func (s *Stack) IssuingTenant(t testing.TB, requireHolderBinding bool) IssuingTe
 
 	key := s.RegisterKey(t, reg.InstitutionID, admin, signing.PurposeCredentialSigning, 1, nil)
 	s.ActivateKey(t, key.KeyID())
+	status := s.RegisterKey(t, reg.InstitutionID, admin, signing.PurposeStatusSigning, 1, nil)
+	s.ActivateKey(t, status.KeyID())
 
 	tn := Tenant{ID: reg.TenantID, InstitutionID: reg.InstitutionID}
 	for _, p := range keyprovider.KEKPurposes() {
@@ -78,7 +82,7 @@ func (s *Stack) IssuingTenant(t testing.TB, requireHolderBinding bool) IssuingTe
 	pol, err := policy.Parse([]byte(fmt.Sprintf(policyTemplate, tn.InstitutionID)+fmt.Sprintf(issuanceSection, requireHolderBinding)), "dev")
 	must(t, err)
 	must(t, s.Policies.Add(pol))
-	return IssuingTenant{Tenant: tn, Admin: admin, CredentialKey: key}
+	return IssuingTenant{Tenant: tn, Admin: admin, CredentialKey: key, StatusKey: status}
 }
 
 // RegisterKey registers a new key of an institution's, co-signed by its admin

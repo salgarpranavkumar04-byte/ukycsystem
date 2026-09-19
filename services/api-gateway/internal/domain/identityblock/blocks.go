@@ -542,10 +542,9 @@ func (b *Blocks) Discard(ctx context.Context, tenantID, blockID uuid.UUID, comma
 	})
 }
 
-// Archive retires a closed or revoked block from operational use.
-//
-// Phase 1A has no credentials, so "no active credential remains" (§30.9) holds
-// by construction; Phase 1B adds that guard with the credentials themselves.
+// Archive retires a closed or revoked block from operational use. "No active
+// credential remains" (§30.9) is the credentials' dependent's to refuse: it
+// fails the cascade, and the archive with it.
 func (b *Blocks) Archive(ctx context.Context, tenantID, blockID uuid.UUID, commandID string) error {
 	return b.inUnit(ctx, tenantID, blockID, TriggerArchive, func(ctx context.Context, u *applier.Unit, cascade func(Cascade) error) error {
 		res, err := applier.ApplyIn(ctx, u, applier.Change[State]{

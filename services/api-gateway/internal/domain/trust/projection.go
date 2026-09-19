@@ -33,7 +33,9 @@ type Projection struct {
 //   - an institution revokes its own key only with its admin key's co-signature;
 //   - no position has two ACTIVE keys for one institution and purpose;
 //   - a credential is logged once, only under its issuer's ACTIVE
-//     credential_signing key while the issuer is ACTIVE and may issue.
+//     credential_signing key while the issuer is ACTIVE and may issue;
+//   - a status list version is anchored only under its issuer's ACTIVE
+//     status_signing key, each list's versions increasing.
 //
 // So a key the registry operator slipped in without Bank A's admin key is not
 // just unapproved: the log that contains it does not project.
@@ -43,6 +45,7 @@ func Project(entries []Entry) (Projection, error) {
 	// key id: one key, one owner, one purpose.
 	held := keyMaterial{publicKeys: map[string]string{}, keyIDs: map[string]bool{}}
 	logged := map[string]bool{}
+	versions := map[string]int64{}
 	for _, e := range entries {
 		var err error
 		switch e.Type {
@@ -54,6 +57,8 @@ func Project(entries []Entry) (Projection, error) {
 			err = p.keyTransition(e)
 		case EntryCredentialLogged:
 			err = p.credentialLogged(e, logged)
+		case EntryStatusListPublished:
+			err = p.statusListPublished(e, versions)
 		}
 		if err != nil {
 			return Projection{}, err

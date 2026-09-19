@@ -121,7 +121,7 @@ func newFixture(t *testing.T, holderBinding bool, opts ...func(*credential.Optio
 	var receipts *trust.Receipts
 	f.trustLog, receipts = s.TrustLog(t)
 	f.registry = &registry{inner: receipts}
-	f.agents.add(t, f.tn.InstitutionID, "dev", f.tn.CredentialKey)
+	f.agents.add(t, f.tn.InstitutionID, "dev", f.tn.CredentialKey, f.tn.StatusKey)
 	o := credential.Options{Env: "dev", RegistryID: s.Registry.RegistryID(), ActorID: "svc_issuance",
 		Name: "issuer-test-" + uuid.NewString()[:8], MaxAttempts: 3, BackoffBase: time.Millisecond, BackoffMax: time.Millisecond}
 	for _, fn := range opts {

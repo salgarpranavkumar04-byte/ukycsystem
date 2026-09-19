@@ -282,6 +282,40 @@ status column is a projection.
 | Stale or unavailable | `CREDENTIAL_VALIDITY = UNKNOWN(TRUST_DATA_STALE)` → retry within transfer TTL → `INCONCLUSIVE` |
 | Verification | Status-list signature by an issuer `status_signing` key valid at the list's registry `log_seq`; `list_version` monotonic per relier (rollback rejected) |
 
+**Phase 1B implementation notes (Sprint 1.5 batch 5)** (`internal/domain/credential`,
+`internal/domain/trust/statuslists.go`, migration 000023).
+
+- **Status changes.** An issuer suspends (`INVESTIGATION`, `HOLDER_REQUEST`), reinstates (past validity:
+  `EXPIRED` instead) and revokes (`ISSUER_REVOKED`, `KEY_COMPROMISE_REISSUED`, `HOLDER_REFERENCE_REVOKED`,
+  `ADMINISTRATIVE`). The block's reasons (`BLOCK_SUSPENDED`, `BLOCK_REVOKED`, `MATERIAL_CHANGE`) are given
+  by its cascade alone. Each change is one unit: the event, the projection and the list marked dirty.
+  Expiry is recorded by a sweep and does not mark the list.
+- **Block cascades (02 §7.4).**
+  - Suspension suspends ACTIVE credentials under the block's `suspension_id`; reinstatement restores
+    exactly those, so an issuer's own suspension survives it.
+  - Revocation revokes every credential.
+  - A version with a material change revokes those that commit to the old claims.
+  - Closure leaves credentials to run out, and archive is refused while one is live.
+  - Purge shreds disclosure keys and keeps signed bytes and receipts.
+- **List bits.** Each entry is the credential's latest non-expiry status event. Expiry is not a list status,
+  because the signed validity already says it.
+- **Publication.**
+  - A list is published when it is dirty, has never been published, or is within a third of its
+    heartbeat (15 min) of its promised `next_publication_by`.
+  - It is signed in the bank's agent by its ACTIVE `status_signing` key, and the signature is checked
+    under the registry's key.
+  - It is anchored in one unit with its stored version.
+  - A status change while a version is signed leaves the list dirty for the next run. A list that cannot
+    be published waits 5 min.
+- **Anchoring.** The registry anchors `STATUS_LIST_PUBLISHED` only for a well-formed list:
+  - signed by the issuer's ACTIVE `status_signing` key;
+  - newer than the version last anchored;
+  - from an issuer that is ACTIVE or SUSPENDED. A suspended issuer's revocations must still flow; a
+    revoked one's keys are revoked with it.
+  - The same bytes return the same entry.
+  - The entry adds `key_id` to §21.2's fields, so the log names the key behind each list.
+  - The projection re-checks all of it except the list's signature, which is not in the log.
+
 ### 25.3 Point-of-Reuse Checks
 
 Revocation is checked at the point of reuse three times: at validation, at authorization, and at release

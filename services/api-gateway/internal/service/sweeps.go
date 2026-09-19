@@ -44,6 +44,9 @@ type sweeps struct {
 	// issuer requests and advances issuance jobs, when institutions issue.
 	issuer   *credential.Issuer
 	policies *onboarding.PolicySet
+	// statuses records credential expiry; publisher publishes status lists.
+	statuses  *credential.Statuses
+	publisher *credential.Publisher
 }
 
 const (
@@ -103,6 +106,18 @@ func jobs(unit time.Duration, s sweeps) []Job {
 			Job{Name: "issuance-worker", Every: unit, Run: func(ctx context.Context) (int, error) {
 				return s.issuer.RunDue(ctx, s.tenants, batch)
 			}})
+	}
+	if s.statuses != nil {
+		// §30.13: time enforces expiry; the event records it.
+		all = append(all, Job{Name: "credential-expiry", Every: 12 * unit, Run: func(ctx context.Context) (int, error) {
+			return s.statuses.ExpireDue(ctx, s.tenants, batch)
+		}})
+	}
+	if s.publisher != nil {
+		// 08 §25.2: within minutes of a change, and at least every heartbeat.
+		all = append(all, Job{Name: "status-list-publication", Every: unit, Run: func(ctx context.Context) (int, error) {
+			return s.publisher.PublishDue(ctx, s.tenants, batch)
+		}})
 	}
 	if s.reconciler != nil {
 		// T-SIG-15: every registry signature the trust agent's key made must be

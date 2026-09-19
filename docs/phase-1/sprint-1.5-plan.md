@@ -29,7 +29,7 @@ freshness. By the end of the sprint:
 | 2 | Gate 1B item 2 | ✅ **Signing through each bank's agent.** The core reaches each institution's own agent (`INSTITUTION_AGENTS`), accepting only that institution's certificate. Agent schemas for `ukyc/credential/v1` and `ukyc/status-list/v1` in institution mode, and `ukyc/issuance-receipt/v1` in trust mode, so none is a generic signer. The `trust_log` key certified by the root, like `registry_ops` |
 | 3 | Gate 1B item 2; I1 | ✅ **Receipts.** The trust signer checks Bank A's signature against Bank A's ACTIVE `credential_signing` key in the registry, appends `CREDENTIAL_LOGGED` (a digest, never content), and returns a receipt signed by `trust_log` naming its `log_seq`. It refuses a signature it cannot verify |
 | 4 | Gate 1B item 2; T-FR-08…10 | ✅ **The issuance pipeline.** Policy gains an `issuance` section. Steps: request on a VERIFIED session (idempotent per block version); assemble (portable claims, fresh salts, commitments, disclosure encryption, a random status index, `valid_until` per §14.4); sign; receipt; complete, inserting the credential and its first status event in one unit. A worker drives it with leases and backoff. Failures leave no credential and record an orphan signature digest; cancellation follows the block |
-| 5 | Gate 1B item 2 | **Credential status and lists.** Suspend, reinstate, revoke, supersede, expire, and block cascades — as events, with a projection. Status lists: 2 bits per entry, ≥ 131,072 entries, gzip, uniformly random indexes, a new list at 80%. Published within 5 minutes of a change and every 15 minutes regardless, signed by the bank's `status_signing` key, anchored as `STATUS_LIST_PUBLISHED` |
+| 5 | Gate 1B item 2 | ✅ **Credential status and lists.** Suspend, reinstate, revoke, supersede, expire, and block cascades — as events, with a projection. Status lists: 2 bits per entry, ≥ 131,072 entries, gzip, uniformly random indexes, a new list at 80%. Published within 5 minutes of a change and every 15 minutes regardless, signed by the bank's `status_signing` key, anchored as `STATUS_LIST_PUBLISHED` |
 | 6 | Gate 1B item 2 | **API.** `GET /api/v1/credentials/{credential_id}` and `/suspend · /reinstate · /revoke` for the issuer; `GET /api/v1/trust/status-lists/{issuer_institution_id}/{list_id}` for everyone (the full list, never an index). Signing-log reconciliation joins issuance receipts: a credential signature with no receipt, or a receipt with no signature, is a key-compromise indicator (T-SIG-15 complete) |
 | 7 | T-SIG-02…12, T-SIG-16 | **The isolated verifier.** A snapshot type with no dependencies, built by a snapshot provider from a verified registry at a signed checkpoint; rollback against the last accepted checkpoint is detected. `internal/verifier` runs V1–V10 (06 §20.4) and status evaluation (08 §25.2: freshness, monotonic `list_version`). Depguard forbids its importing domain or database packages |
 | 8 | Gate 1B items 2, 11 | **Drills, docs, review.** A committed drill: Bank A issues through its agent; Bank B's verifier accepts the credential; revocation, a planned key rotation, and a declared compromise (`SUSPECT`) each change the verdict as designed. Mutation checks. Docs as built. Sprint review and retrospective, including a pass against the design before it is called done |
@@ -211,6 +211,49 @@ freshness. By the end of the sprint:
   - The wording is restored and pinned by a unit test.
   - `verify.sh` does not run the drills; the drills are run for each batch.
 
+**Practical note on Batch 5 (status and lists).**
+
+- **Statuses.** `credential.Statuses`:
+  - the issuer's suspend, reinstate and revoke, each with the reasons §25.5 gives it;
+  - an expiry sweep;
+  - a reinstatement past validity that becomes EXPIRED, recorded as the service.
+  - Every change is its event, the projection and the list marked dirty (but for expiry), in one unit.
+- **Cascades.** The block dependent now carries the block's lifecycle to credentials as 02 §7.4 says
+  (details in 08 §25.2). It also adds §30.9's archive guard, which Phase 1A left for the credentials to
+  bring.
+- **Lineage.** A re-issuance names the block's latest credential as the one it supersedes, whatever its
+  state, so a credential revoked by a material change still has its successor in the lineage; only an
+  ACTIVE or SUSPENDED predecessor becomes SUPERSEDED.
+- **Publication.** `credential.Publisher`:
+  - reads each list's bits from the status events;
+  - has the bank's agent sign with its `status_signing` key;
+  - anchors via `trust.Log.AnchorStatusListIn` in one unit with the stored version;
+  - publishes on change and on a 15-minute heartbeat; a failed list waits 5 minutes.
+  - The gateway runs it, and the expiry sweep, on its timer.
+- **Migration 000023.**
+  - `credentials.suspension_id`: the block suspension that suspended it.
+  - `status_lists.publish_after`: backoff after a failed publication.
+- **Tests.**
+  - Issuer changes and their refusals.
+  - Expiry: reinstatement and the sweep, leaving live credentials alone.
+  - Every cascade: an issuer's suspension surviving the block's; archive refused, then allowed; purge
+    shredding.
+  - A material change revoking and the lineage continuing.
+  - Publication: signed, anchored and verified as a relier will; the SUPERSEDED bit; the heartbeat; a
+    missing key backing off; a change mid-publication not lost.
+  - Anchoring refusals, including a key revoked after signing.
+  - Forged anchoring entries.
+  - The end-to-end test now also sees the gateway publish the credential's list, signed in the bank's
+    agent.
+- **Mutation checks.** 31: 28 caught, 3 layered survivors.
+  - The cascade's check that a reinstatement ends this suspension. The query already selects only
+    cascade-suspended credentials, and a block has one suspension at a time.
+  - The publisher's own check of the agent's signature, which the registry repeats.
+  - The anchor's check that the issuer is not revoked: revoking an institution revokes its keys, which
+    is refused first.
+  - One mutation (the archive guard) first survived because the test archived an ACTIVE block, which
+    the block machine refuses by itself; a test now closes the block first.
+
 ## Decisions Recorded Up Front
 
 | Topic | Decision |
@@ -222,6 +265,7 @@ freshness. By the end of the sprint:
 | Evidence basis | Phase 1B issues `DIRECT_VERIFICATION` only. `RELIANCE`-basis issuance (§14.6) is refused until P1.11, and then allowed only by explicit policy |
 | Holder binding | `ISSUER_ENROLLED_FACE_1TO1` from the block's ACTIVE holder biometric reference, when policy requires it. Without an ACTIVE reference, issuance is refused, not issued unbound |
 | Status-list privacy | Indexes are uniformly random among unused ones. Lists are served whole. The per-index endpoint stays forbidden (12 §34.3) |
+| `STATUS_LIST_PUBLISHED` | Adds `key_id` to §21.2's fields, so the log says which key vouched for each list version |
 | Document commitments | Over each document material's keyed digest, not a plain SHA-256: issuance may open `pii` keys only (07 §22.7), and an unkeyed document hash would correlate customers across institutions. Recorded in 04 §14.7 |
 | Liveness | Not in this sprint. Before P1.12 (Sprint 1.8), ask the product owner for the liveness engine's current path |
 

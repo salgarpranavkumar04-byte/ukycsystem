@@ -504,14 +504,16 @@ func (is *Issuer) holderReference(ctx context.Context, j job) (holderReference, 
 	return r, true, nil
 }
 
-// lineage continues the block's standing credential's lineage, superseding it
-// (§14.5), or starts a new one.
+// lineage continues the lineage of the block's latest credential, naming it
+// as the one superseded (§14.5), or starts a new one. The predecessor may
+// already be REVOKED — by a material change — and then stays so; completion
+// supersedes it only if it is still ACTIVE or SUSPENDED.
 func (is *Issuer) lineage(ctx context.Context, j job) (uuid.UUID, uuid.UUID, error) {
 	var lineage, previous uuid.UUID
 	err := is.db.QueryRow(ctx, `
 		SELECT lineage_id, credential_id FROM credentials
-		 WHERE tenant_id = $1 AND block_id = $2 AND state IN ('ACTIVE', 'SUSPENDED')
-		 ORDER BY issued_at DESC LIMIT 1`, j.tenant, j.block).Scan(&lineage, &previous)
+		 WHERE tenant_id = $1 AND block_id = $2
+		 ORDER BY issued_at DESC, credential_id LIMIT 1`, j.tenant, j.block).Scan(&lineage, &previous)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.New(), uuid.Nil, nil
 	}
