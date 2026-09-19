@@ -81,6 +81,15 @@ var Routes = map[string]RouteSpec{
 	"GET /api/v1/trust/registry/entries":                            {Action: authz.ActionInstitutionRead, Platform: true},
 	"GET /api/v1/trust/registry/checkpoints/latest":                 {Action: authz.ActionInstitutionRead, Platform: true},
 
+	"POST /api/v1/verification-sessions/{session_id}/issuance-jobs": {Action: authz.ActionCredentialIssue, Idempotent: true, Object: true},
+	"GET /api/v1/issuance-jobs/{job_id}":                            {Action: authz.ActionCredentialRead, Object: true},
+	"GET /api/v1/credentials/{credential_id}":                       {Action: authz.ActionCredentialRead, Object: true},
+	"POST /api/v1/credentials/{credential_id}/suspend":              {Action: authz.ActionCredentialStatus, Idempotent: true, Object: true},
+	"POST /api/v1/credentials/{credential_id}/reinstate":            {Action: authz.ActionCredentialStatus, Idempotent: true, Object: true},
+	"POST /api/v1/credentials/{credential_id}/revoke":               {Action: authz.ActionCredentialStatus, Idempotent: true, Object: true},
+	// An issuer's lists are for every relier: the whole list, never one index.
+	"GET /api/v1/trust/status-lists/{issuer_institution_id}/{list_id}": {Action: authz.ActionInstitutionRead, Platform: true},
+
 	"GET /api/v1/audit/checkpoints/latest":                        {Action: authz.ActionCheckpointRead},
 	"POST /api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge": {Action: authz.ActionCheckpointAck, Idempotent: true, Object: true},
 	"GET /api/v1/audit/records":                                   {Action: authz.ActionAuditExport},

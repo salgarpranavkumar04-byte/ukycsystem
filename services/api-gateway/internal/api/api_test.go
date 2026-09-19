@@ -88,6 +88,7 @@ func (r response) str(field string) string {
 
 type world struct {
 	stack      *testenv.Stack
+	agents     *testenv.Agents
 	tenant     testenv.Tenant
 	srv        *httptest.Server
 	onboarding client
@@ -100,6 +101,7 @@ func newWorld(t *testing.T) *world {
 	t.Helper()
 	s := testenv.New(t)
 	w := &world{stack: s, tenant: s.Tenant(t)}
+	w.agents = s.Issuing(t)
 	w.srv = s.Server(t)
 	w.onboarding = client{t, w.srv, s.Key(t, w.tenant, auth.RoleOnboarding)}
 	w.reviewer = client{t, w.srv, s.Key(t, w.tenant, auth.RoleReviewer)}

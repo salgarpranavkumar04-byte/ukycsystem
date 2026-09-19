@@ -27,11 +27,20 @@ type IssuingTenant struct {
 }
 
 const issuanceSection = `issuance:
-  issue_credential: true
+  issue_credential: %t
   portable_claims: [legal_name, date_of_birth, subject_token]
   max_credential_age_days: 365
   require_holder_binding: %t
 `
+
+// IssuingOption varies an issuing tenant's policy.
+type IssuingOption func(*issuingPolicy)
+
+type issuingPolicy struct{ manual bool }
+
+// ManualIssuance is a policy that issues only when the institution asks:
+// issue_credential false.
+func ManualIssuance() IssuingOption { return func(p *issuingPolicy) { p.manual = true } }
 
 // LocalKey is a fresh Ed25519 key of a purpose, held in process.
 func LocalKey(t testing.TB, id string, purpose signing.Purpose) *signing.LocalSigner {
@@ -48,8 +57,12 @@ func LocalKey(t testing.TB, id string, purpose signing.Purpose) *signing.LocalSi
 // approved to issue, a credential_signing key registered with the admin
 // co-signature and activated, and a status_signing key likewise. Its policy
 // issues credentials.
-func (s *Stack) IssuingTenant(t testing.TB, requireHolderBinding bool) IssuingTenant {
+func (s *Stack) IssuingTenant(t testing.TB, requireHolderBinding bool, opts ...IssuingOption) IssuingTenant {
 	t.Helper()
+	var ip issuingPolicy
+	for _, o := range opts {
+		o(&ip)
+	}
 	ctx := context.Background()
 	const gov = "prin_testenv-governance"
 	registryID := s.Registry.RegistryID()
@@ -79,7 +92,7 @@ func (s *Stack) IssuingTenant(t testing.TB, requireHolderBinding bool) IssuingTe
 		_, err := s.Keys.GenerateKEK(tn.InstitutionID.String(), p)
 		must(t, err)
 	}
-	pol, err := policy.Parse([]byte(fmt.Sprintf(policyTemplate, tn.InstitutionID)+fmt.Sprintf(issuanceSection, requireHolderBinding)), "dev")
+	pol, err := policy.Parse([]byte(fmt.Sprintf(policyTemplate, tn.InstitutionID)+fmt.Sprintf(issuanceSection, !ip.manual, requireHolderBinding)), "dev")
 	must(t, err)
 	must(t, s.Policies.Add(pol))
 	return IssuingTenant{Tenant: tn, Admin: admin, CredentialKey: key, StatusKey: status}

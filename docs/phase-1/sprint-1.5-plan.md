@@ -30,7 +30,7 @@ freshness. By the end of the sprint:
 | 3 | Gate 1B item 2; I1 | ✅ **Receipts.** The trust signer checks Bank A's signature against Bank A's ACTIVE `credential_signing` key in the registry, appends `CREDENTIAL_LOGGED` (a digest, never content), and returns a receipt signed by `trust_log` naming its `log_seq`. It refuses a signature it cannot verify |
 | 4 | Gate 1B item 2; T-FR-08…10 | ✅ **The issuance pipeline.** Policy gains an `issuance` section. Steps: request on a VERIFIED session (idempotent per block version); assemble (portable claims, fresh salts, commitments, disclosure encryption, a random status index, `valid_until` per §14.4); sign; receipt; complete, inserting the credential and its first status event in one unit. A worker drives it with leases and backoff. Failures leave no credential and record an orphan signature digest; cancellation follows the block |
 | 5 | Gate 1B item 2 | ✅ **Credential status and lists.** Suspend, reinstate, revoke, supersede, expire, and block cascades — as events, with a projection. Status lists: 2 bits per entry, ≥ 131,072 entries, gzip, uniformly random indexes, a new list at 80%. Published within 5 minutes of a change and every 15 minutes regardless, signed by the bank's `status_signing` key, anchored as `STATUS_LIST_PUBLISHED` |
-| 6 | Gate 1B item 2 | **API.** `GET /api/v1/credentials/{credential_id}` and `/suspend · /reinstate · /revoke` for the issuer; `GET /api/v1/trust/status-lists/{issuer_institution_id}/{list_id}` for everyone (the full list, never an index). Signing-log reconciliation joins issuance receipts: a credential signature with no receipt, or a receipt with no signature, is a key-compromise indicator (T-SIG-15 complete) |
+| 6 | Gate 1B item 2 | ✅ **API.** `GET /api/v1/credentials/{credential_id}` and `/suspend · /reinstate · /revoke` for the issuer; `GET /api/v1/trust/status-lists/{issuer_institution_id}/{list_id}` for everyone (the full list, never an index). Signing-log reconciliation joins issuance receipts: a credential signature with no receipt, or a receipt with no signature, is a key-compromise indicator (T-SIG-15 complete) |
 | 7 | T-SIG-02…12, T-SIG-16 | **The isolated verifier.** A snapshot type with no dependencies, built by a snapshot provider from a verified registry at a signed checkpoint; rollback against the last accepted checkpoint is detected. `internal/verifier` runs V1–V10 (06 §20.4) and status evaluation (08 §25.2: freshness, monotonic `list_version`). Depguard forbids its importing domain or database packages |
 | 8 | Gate 1B items 2, 11 | **Drills, docs, review.** A committed drill: Bank A issues through its agent; Bank B's verifier accepts the credential; revocation, a planned key rotation, and a declared compromise (`SUSPECT`) each change the verdict as designed. Mutation checks. Docs as built. Sprint review and retrospective, including a pass against the design before it is called done |
 
@@ -253,6 +253,32 @@ freshness. By the end of the sprint:
     is refused first.
   - One mutation (the archive guard) first survived because the test archived an ACTIVE block, which
     the block machine refuses by itself; a test now closes the block first.
+
+**Practical note on Batch 6 (API and receipt reconciliation).**
+
+- **Routes.**
+  - §34.2 C: `POST /verification-sessions/{id}/issuance-jobs`, `GET /issuance-jobs/{id}`,
+    `GET /credentials/{id}` and its `/suspend · /reinstate · /revoke`.
+  - §34.2 H: `GET /trust/status-lists/{issuer}/{list}`, which returns the whole list and has no per-index
+    route.
+  - Three authorization actions for `issuer_admin` with `can_issue`.
+- **Envelopes and receipts.** Returned as exact base64url bytes.
+- **Tenant scoping.** A request for another tenant's session is now not-found rather than a refusal, like
+  every tenant-owned object. The BOLA suite covers all six routes, against a real job and credential and
+  an intruder that may issue, so the answer comes from ownership rather than a missing capability.
+- **Explicit issuance.** An `issuance` section makes a policy issue; `issue_credential` makes it
+  automatic. The timer's sweep takes auto-issuing policies only; the API serves the rest.
+- **Reconciliation (T-SIG-15 complete).** An institution's agent log is compared with the
+  `CREDENTIAL_LOGGED` and `STATUS_LIST_PUBLISHED` entries in its name:
+  - an entry its agent never signed is critical;
+  - a credential signature never logged is critical, or a warning when it is one of the issuer's recorded
+    orphans.
+- **Test support.** `testenv` shares the in-process agents and wires issuance (`Issuing`). The API test
+  world issues, and the credential tests use the same agents.
+- **Tests.** The API flow end to end: request, read, verify the envelope under the bank's key, change
+  status, and read the list from another tenant. Also BOLA, authorization and capability, reconciliation
+  of receipts and lists, a manual policy issuing on request, and the sweep's policy filter.
+- **Mutation checks.** Twelve, all caught.
 
 ## Decisions Recorded Up Front
 

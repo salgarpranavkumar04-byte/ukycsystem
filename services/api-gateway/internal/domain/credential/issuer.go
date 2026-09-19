@@ -186,7 +186,7 @@ type IssueRequest struct {
 // version and policy, so a repeated request returns the job already made.
 //
 // Only what the request itself decides is checked here: the session VERIFIED,
-// its block ACTIVE, its policy issuing. Whether the issuer may issue, has a
+// its block ACTIVE, its policy one that issues. Whether the issuer may issue, has a
 // key and — when policy requires it — a holder reference is checked at
 // assembly, so an issuance that cannot proceed is a FAILED job with its
 // reason rather than a request silently not made.
@@ -199,7 +199,16 @@ func (is *Issuer) Request(ctx context.Context, req IssueRequest) (uuid.UUID, err
 		sessionState, blockState, pv       string
 		version                            int
 	)
-	err := is.db.QueryRow(ctx, `
+	// Another tenant's session reads as absent, as every tenant-owned object does.
+	err := is.db.QueryRow(ctx, `SELECT state FROM verification_sessions WHERE session_id = $1 AND tenant_id = $2`,
+		req.SessionID, req.TenantID).Scan(&sessionState)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, fsm.NotFound("session %s does not exist", req.SessionID)
+	}
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("credential: read the session: %w", err)
+	}
+	err = is.db.QueryRow(ctx, `
 		SELECT s.institution_id, s.state, v.block_id, v.version_no, v.source_decision_id, d.policy_version, b.state
 		  FROM verification_sessions s
 		  JOIN identity_block_versions v ON v.source_session_id = s.session_id AND v.tenant_id = s.tenant_id
@@ -208,7 +217,7 @@ func (is *Issuer) Request(ctx context.Context, req IssueRequest) (uuid.UUID, err
 		 WHERE s.session_id = $1 AND s.tenant_id = $2`, req.SessionID, req.TenantID).Scan(
 		&institutionID, &sessionState, &blockID, &version, &decisionID, &pv, &blockState)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return uuid.Nil, fsm.PreconditionFailed(ReasonSessionNotVerified, "session %s produced no block version", req.SessionID)
+		return uuid.Nil, fsm.PreconditionFailed(ReasonSessionNotVerified, "session %s is %s and produced no block version", req.SessionID, sessionState)
 	}
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("credential: read the session's block version: %w", err)
@@ -223,7 +232,9 @@ func (is *Issuer) Request(ctx context.Context, req IssueRequest) (uuid.UUID, err
 	if err != nil {
 		return uuid.Nil, err
 	}
-	if iss, ok := p.Issuance(); !ok || !iss.IssueCredential {
+	// An issuance section makes the policy issue; issue_credential makes it
+	// issue on its own. Without it, the issuer asks (§34.2 C).
+	if _, ok := p.Issuance(); !ok {
 		return uuid.Nil, fsm.PreconditionFailed(ReasonIssuanceNotConfigured, "policy %s does not issue credentials", pv)
 	}
 	if id, found, err := is.jobFor(ctx, blockID, version, pv); err != nil || found {

@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"net/http"
 	"regexp"
 	"sort"
@@ -26,15 +27,19 @@ var bodies = map[string]any{
 		"capture_ref": "intruder:capture:" + uuid.NewString()},
 	"POST /api/v1/verification-sessions/{session_id}/manual-review-resolutions": map[string]any{
 		"resolution": "VERIFIED", "reason_codes": []string{"INTRUDER"}},
-	"POST /api/v1/verification-sessions/{session_id}/cancel":      nil,
-	"POST /api/v1/ovds/{ovd_id}/claims:read":                      map[string]any{"purpose_of_use": "CDD_REVIEW"},
-	"POST /api/v1/identity-blocks/{block_id}/claims:read":         map[string]any{"purpose_of_use": "CDD_REVIEW"},
-	"POST /api/v1/identity-blocks/{block_id}/suspend":             map[string]any{"reason_code": "INTRUDER"},
-	"POST /api/v1/identity-blocks/{block_id}/reinstate":           map[string]any{"reason_code": "INTRUDER"},
-	"POST /api/v1/identity-blocks/{block_id}/close":               map[string]any{"reason_code": "INTRUDER"},
-	"POST /api/v1/identity-blocks/{block_id}/revoke":              map[string]any{"reason_code": "INTRUDER"},
-	"POST /api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge": map[string]any{"head_hash": "AAAA"},
-	"POST /api/v1/trust/keys/{key_id}/revoke":                     map[string]any{"revocation_reason": "ADMINISTRATIVE", "admin_signature": "AAAA"},
+	"POST /api/v1/verification-sessions/{session_id}/cancel":        nil,
+	"POST /api/v1/ovds/{ovd_id}/claims:read":                        map[string]any{"purpose_of_use": "CDD_REVIEW"},
+	"POST /api/v1/identity-blocks/{block_id}/claims:read":           map[string]any{"purpose_of_use": "CDD_REVIEW"},
+	"POST /api/v1/identity-blocks/{block_id}/suspend":               map[string]any{"reason_code": "INTRUDER"},
+	"POST /api/v1/identity-blocks/{block_id}/reinstate":             map[string]any{"reason_code": "INTRUDER"},
+	"POST /api/v1/identity-blocks/{block_id}/close":                 map[string]any{"reason_code": "INTRUDER"},
+	"POST /api/v1/identity-blocks/{block_id}/revoke":                map[string]any{"reason_code": "INTRUDER"},
+	"POST /api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge":   map[string]any{"head_hash": "AAAA"},
+	"POST /api/v1/trust/keys/{key_id}/revoke":                       map[string]any{"revocation_reason": "ADMINISTRATIVE", "admin_signature": "AAAA"},
+	"POST /api/v1/verification-sessions/{session_id}/issuance-jobs": nil,
+	"POST /api/v1/credentials/{credential_id}/suspend":              map[string]any{"reason_code": "INVESTIGATION"},
+	"POST /api/v1/credentials/{credential_id}/reinstate":            map[string]any{"reason_code": "INVESTIGATION_CLOSED"},
+	"POST /api/v1/credentials/{credential_id}/revoke":               map[string]any{"reason_code": "ISSUER_REVOKED"},
 }
 
 var idPattern = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b\d+\b`)
@@ -67,12 +72,17 @@ func TestEveryObjectRouteHidesAnotherTenantsResources(t *testing.T) {
 	// A signing key belongs to a registry bank, not to the world's tenant; the
 	// intruder is neither.
 	key := registeredKeyOverAPI(t, w)
-	owned := map[string]string{"session_id": session, "ovd_id": ovd, "block_id": block, "checkpoint_seq": "2", "key_id": key}
+	job, credential := ownedCredential(t, w, session, block)
+	owned := map[string]string{"session_id": session, "ovd_id": ovd, "block_id": block, "checkpoint_seq": "2", "key_id": key,
+		"job_id": job, "credential_id": credential}
 	absent := map[string]string{"session_id": uuid.NewString(), "ovd_id": uuid.NewString(), "block_id": uuid.NewString(),
-		"checkpoint_seq": "999999", "key_id": uuid.NewString() + ".credential_signing.v1"}
+		"checkpoint_seq": "999999", "key_id": uuid.NewString() + ".credential_signing.v1", "job_id": uuid.NewString(),
+		"credential_id": uuid.NewString()}
 
-	// The intruder: another tenant, every role the matrix has.
-	other := w.stack.Tenant(t)
+	// The intruder: another tenant, every role the matrix has, and an
+	// institution that may issue — so the credential routes answer on
+	// ownership, not on a missing capability.
+	other := w.stack.IssuingTenant(t, false).Tenant
 	intruder := client{t, w.srv, w.stack.Key(t, other,
 		auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin, auth.RoleAuditReader)}
 
@@ -128,6 +138,10 @@ func TestEveryObjectRouteHidesAnotherTenantsResources(t *testing.T) {
 	if after := w.snapshot(t, session, block); after != before {
 		t.Fatalf("the intruder changed the owner's data:\nbefore %s\nafter  %s", before, after)
 	}
+	var state string
+	if err := w.stack.Pool.QueryRow(ctx, `SELECT state FROM credentials WHERE credential_id = $1`, credential).Scan(&state); err != nil || state != "ACTIVE" {
+		t.Fatalf("the intruder changed the owner's credential: %s, %v", state, err)
+	}
 }
 
 // snapshot is everything an intruder's request could have changed.
@@ -148,4 +162,40 @@ func (w *world) snapshot(t *testing.T, session, block string) string {
 		t.Fatalf("snapshot: %v", err)
 	}
 	return out
+}
+
+// ownedCredential gives the owner an issuance job and its credential, written
+// directly: the rows the credential routes read, owned by the world's tenant.
+func ownedCredential(t *testing.T, w *world, session, block string) (job, credential string) {
+	t.Helper()
+	ctx := context.Background()
+	signed := []byte(`{"ctx":"ukyc/credential/v1","run":"` + uuid.NewString() + `"}`)
+	digest := sha256.Sum256(signed)
+	jobID, credentialID, list := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), "sl-bola-"+uuid.NewString()[:8]
+	if _, err := w.stack.Pool.Exec(ctx, `
+		INSERT INTO issuance_jobs (issuance_job_id, tenant_id, institution_id, block_id, block_version, session_id, decision_id,
+			policy_version, state, credential_id, lineage_id, key_id, signing_object, credential_digest, status_list_id,
+			status_index, valid_until, signature)
+		VALUES ($1,$2,$3,$4,1,$5,$6,'policy-v1.0.0','RECEIPT_PENDING',$7,$8,'bank.credential_signing.v1',$9,$10,$11,7,
+			now() + interval '1 year', $12)`,
+		jobID, w.tenant.ID, w.tenant.InstitutionID, block, session, uuid.New(), credentialID, uuid.New(), signed, digest[:],
+		list, make([]byte, 64)); err != nil {
+		t.Fatalf("insert job: %v", err)
+	}
+	if _, err := w.stack.Pool.Exec(ctx, `
+		INSERT INTO credentials (credential_id, tenant_id, institution_id, issuance_job_id, lineage_id, block_id, block_version,
+			session_id, decision_id, policy_version, signed_bytes, signature, receipt, credential_digest, key_id, receipt_log_seq,
+			status_list_id, status_index, valid_until, state)
+		VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8,'policy-v1.0.0',$9,$10,'{"sig":"x"}',$11,'bank.credential_signing.v1',42,$12,7,
+			now() + interval '1 year','ACTIVE')`,
+		credentialID, w.tenant.ID, w.tenant.InstitutionID, jobID, uuid.New(), block, session, uuid.New(), signed,
+		make([]byte, 64), digest[:], list); err != nil {
+		t.Fatalf("insert credential: %v", err)
+	}
+	if _, err := w.stack.Pool.Exec(ctx, `
+		INSERT INTO status_lists (list_id, tenant_id, institution_id, size) VALUES ($1,$2,$3,131072)`,
+		list, w.tenant.ID, w.tenant.InstitutionID); err != nil {
+		t.Fatalf("insert status list: %v", err)
+	}
+	return jobID.String(), credentialID.String()
 }

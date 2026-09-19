@@ -543,6 +543,85 @@ paths:
               schema: { $ref: '#/components/schemas/RegistryCheckpointView' }
         default: { $ref: '#/components/responses/Error' }
 
+  # ------------------------------------------------------------ Phase 1B: credentials (§34.2 C)
+  /api/v1/verification-sessions/{session_id}/issuance-jobs:
+    post:
+      summary: Request the credential of a VERIFIED session's block version, under the policy its decision used
+      operationId: RequestIssuance
+      parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      responses:
+        '201': { $ref: '#/components/responses/IssuanceJob' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/issuance-jobs/{job_id}:
+    get:
+      summary: One of the caller's issuance jobs
+      operationId: GetIssuanceJob
+      parameters: [{ $ref: '#/components/parameters/JobId' }]
+      responses:
+        '200': { $ref: '#/components/responses/IssuanceJob' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/credentials/{credential_id}:
+    get:
+      summary: One of the caller's credentials — the portable envelope, its status and the issuer's own record
+      operationId: GetCredential
+      parameters: [{ $ref: '#/components/parameters/CredentialId' }]
+      responses:
+        '200': { $ref: '#/components/responses/Credential' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/credentials/{credential_id}/suspend:
+    post:
+      summary: Suspend one of the caller's credentials (INVESTIGATION, HOLDER_REQUEST)
+      operationId: SuspendCredential
+      parameters: [{ $ref: '#/components/parameters/CredentialId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { $ref: '#/components/requestBodies/Lifecycle' }
+      responses:
+        '200': { $ref: '#/components/responses/Credential' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/credentials/{credential_id}/reinstate:
+    post:
+      summary: Reinstate a suspended credential; past its validity it becomes EXPIRED instead
+      operationId: ReinstateCredential
+      parameters: [{ $ref: '#/components/parameters/CredentialId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { $ref: '#/components/requestBodies/Lifecycle' }
+      responses:
+        '200': { $ref: '#/components/responses/Credential' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/credentials/{credential_id}/revoke:
+    post:
+      summary: Revoke one of the caller's credentials (ISSUER_REVOKED, KEY_COMPROMISE_REISSUED, HOLDER_REFERENCE_REVOKED, ADMINISTRATIVE)
+      operationId: RevokeCredential
+      parameters: [{ $ref: '#/components/parameters/CredentialId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody: { $ref: '#/components/requestBodies/Lifecycle' }
+      responses:
+        '200': { $ref: '#/components/responses/Credential' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/trust/status-lists/{issuer_institution_id}/{list_id}:
+    get:
+      summary: An issuer's status list, whole — never one index, which would reveal the credential checked (any authenticated tenant)
+      operationId: GetStatusList
+      parameters:
+        - name: issuer_institution_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: list_id
+          in: path
+          required: true
+          schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' }
+      responses:
+        '200':
+          description: The latest published version, as signed and anchored
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StatusListView' }
+        default: { $ref: '#/components/responses/Error' }
+
 components:
   parameters:
     IdempotencyKey:
@@ -576,6 +655,16 @@ components:
       in: path
       required: true
       schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$' }
+    JobId:
+      name: job_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    CredentialId:
+      name: credential_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
 
   requestBodies:
     Lifecycle:
@@ -606,6 +695,16 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/SigningKeyView' }
+    IssuanceJob:
+      description: The issuance job
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/IssuanceJobView' }
+    Credential:
+      description: The credential
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/CredentialView' }
 
   schemas:
     RegisterInstitutionRequest:
@@ -795,6 +894,79 @@ components:
         last_log_seq: { type: integer, format: int64 }
         emergency_path: { description: Replaces a key that worked without its continuity signature; the registry's own finding, type: boolean }
         last_entry_hash: { description: base64url hash of the latest registry entry about the key, type: string }
+
+    # ------------------------------------------------------------ Phase 1B credentials
+    IssuanceJobView:
+      type: object
+      required: [issuance_job_id, session_id, block_id, block_version, policy_version, state, attempts, created_at, updated_at]
+      properties:
+        issuance_job_id: { type: string, format: uuid }
+        session_id: { type: string, format: uuid }
+        block_id: { type: string, format: uuid }
+        block_version: { type: integer }
+        policy_version: { type: string }
+        state: { type: string, enum: [REQUESTED, PAYLOAD_ASSEMBLED, SIGNATURE_PENDING, RECEIPT_PENDING, COMPLETED, FAILED, CANCELLED] }
+        credential_id: { type: string, format: uuid }
+        failure_reason: { type: string }
+        attempts: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    SignedBytes:
+      description: A signing object exactly as signed, and its detached signature — both base64url, so nothing in transit re-serialises what was signed
+      type: object
+      required: [signed_bytes, sig]
+      properties:
+        signed_bytes: { type: string }
+        sig: { type: string }
+
+    CredentialReceipt:
+      type: object
+      required: [signed_bytes, sig, key_id, log_seq]
+      properties:
+        signed_bytes: { description: base64url of the trust_log's signing object, type: string }
+        sig: { type: string }
+        key_id: { description: The trust_log key that signed it, type: string }
+        log_seq: { type: integer, format: int64 }
+
+    CredentialView:
+      description: >
+        A credential as its issuer sees it. The envelope and receipt are the PortableCredential a relier
+        verifies; everything else is the issuer's own record and never leaves the issuer.
+      type: object
+      required: [credential_id, lineage_id, state, envelope, receipt, credential_digest, key_id, status_list_id, status_index,
+                 valid_until, issued_at, issuance_job_id, block_id, block_version, session_id, decision_id, policy_version]
+      properties:
+        credential_id: { type: string, format: uuid }
+        lineage_id: { type: string, format: uuid }
+        supersedes: { type: string, format: uuid }
+        state: { type: string, enum: [ACTIVE, SUSPENDED, SUPERSEDED, EXPIRED, REVOKED] }
+        envelope: { $ref: '#/components/schemas/SignedBytes' }
+        receipt: { $ref: '#/components/schemas/CredentialReceipt' }
+        credential_digest: { description: base64url SHA-256 of the signed bytes, type: string }
+        key_id: { type: string }
+        status_list_id: { type: string }
+        status_index: { type: integer }
+        valid_until: { type: string, format: date-time }
+        issued_at: { type: string, format: date-time }
+        issuance_job_id: { type: string, format: uuid }
+        block_id: { type: string, format: uuid }
+        block_version: { type: integer }
+        session_id: { type: string, format: uuid }
+        decision_id: { type: string, format: uuid }
+        policy_version: { type: string }
+
+    StatusListView:
+      type: object
+      required: [issuer_institution_id, list_id, list_version, signed_bytes, sig, key_id, registry_log_seq]
+      properties:
+        issuer_institution_id: { type: string, format: uuid }
+        list_id: { type: string }
+        list_version: { type: integer, format: int64 }
+        signed_bytes: { description: base64url of the issuer-signed list, exactly as signed, type: string }
+        sig: { type: string }
+        key_id: { description: The issuer's status_signing key, type: string }
+        registry_log_seq: { description: The STATUS_LIST_PUBLISHED entry anchoring this version, type: integer, format: int64 }
 
     # ------------------------------------------------------------ Phase 1A API
     CreateVerificationSessionRequest:

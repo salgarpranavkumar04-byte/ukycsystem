@@ -356,8 +356,30 @@ func registryReconcile(ctx context.Context, args []string) error {
 	var report reconcile.Report
 	if *institution == "" {
 		report = reconcile.TrustAgent(snapshot)
-	} else if report, err = reconcile.Institution(snapshot, *institution); err != nil {
-		return err
+	} else {
+		// The bank's own record of signatures its failed issuances left, so a
+		// known orphan is not reported as an unexplained signature.
+		rows, err := pool.Query(ctx, `
+			SELECT orphan_signature_digest FROM issuance_jobs
+			 WHERE institution_id::text = $1 AND orphan_signature_digest IS NOT NULL`, *institution)
+		if err != nil {
+			return fmt.Errorf("read orphan signatures: %w", err)
+		}
+		for rows.Next() {
+			var d []byte
+			if err := rows.Scan(&d); err != nil {
+				rows.Close()
+				return err
+			}
+			snapshot.Orphans = append(snapshot.Orphans, base64.RawURLEncoding.EncodeToString(d))
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if report, err = reconcile.Institution(snapshot, *institution); err != nil {
+			return err
+		}
 	}
 	for _, f := range report.Findings {
 		fmt.Printf("%-8s %-28s log_seq %-6d agent line %-6d key %s\n         %s\n",

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -433,5 +434,65 @@ func TestAnEmptiedLogDoesNotPass(t *testing.T) {
 	must(t, err)
 	if n != 2 || w.mismatches(t) != 2 {
 		t.Fatalf("an emptied log: %d findings (%d audited); want both registry entries", n, w.mismatches(t))
+	}
+}
+
+// T-SIG-15 for an issuer: every credential and status list the registry holds
+// in the institution's name must be in its own agent's log, and every
+// credential its agent signed must have been logged — or be an orphan the
+// institution knows, from an issuance that failed after signing.
+func TestAnIssuersSignaturesAreReconciledWithItsReceiptsAndLists(t *testing.T) {
+	readAt := time.Now()
+	old := readAt.Add(-time.Hour)
+	inst, other := uuid.NewString(), uuid.NewString()
+	body := func(v any) []byte { b, _ := json.Marshal(v); return b }
+	digest := func(s string) []byte { return []byte("object-" + s) }
+	registered := trust.Entry{LogSeq: 1, Type: trust.EntryInstitutionRegistered,
+		Body: body(trust.InstitutionRegisteredBody{InstitutionID: inst, AdminKeyID: "admin.v1"})}
+	logged := func(seq int64, institution, object string) trust.Entry {
+		return trust.Entry{LogSeq: seq, Type: trust.EntryCredentialLogged, Body: body(trust.CredentialLoggedBody{
+			CredentialDigest: hashOf(digest(object)), IssuerInstitutionID: institution, KeyID: "cred.v1", CredentialSchemaVersion: "1"})}
+	}
+	anchored := func(seq int64, object string) trust.Entry {
+		return trust.Entry{LogSeq: seq, Type: trust.EntryStatusListPublished, Body: body(trust.StatusListPublishedBody{
+			IssuerInstitutionID: inst, ListID: "sl-1", ListVersion: seq, ListDigest: hashOf(digest(object)), KeyID: "status.v1"})}
+	}
+	entries := []trust.Entry{registered,
+		logged(2, inst, "signed-and-logged"), logged(3, inst, "logged-never-signed"), logged(4, other, "another-bank's"),
+		anchored(5, "list-signed"), anchored(6, "list-never-signed")}
+	log := []agent.LogRecord{
+		line(1, signing.CtxCredential, "cred.v1", digest("signed-and-logged"), old),
+		line(2, signing.CtxCredential, "cred.v1", digest("signed-never-logged"), old),
+		line(3, signing.CtxCredential, "cred.v1", digest("known-orphan"), old),
+		line(4, signing.CtxStatusList, "status.v1", digest("list-signed"), old),
+		line(5, signing.CtxStatusList, "status.v1", digest("list-never-anchored"), old),
+		line(6, signing.CtxCredential, "cred.v1", digest("still-committing"), readAt.Add(-time.Second)),
+	}
+	report, err := reconcile.Institution(reconcile.Snapshot{Entries: entries, RegistryReadAt: readAt, Log: log,
+		Settle: reconcile.DefaultSettle, Orphans: []string{hashOf(digest("known-orphan"))}}, inst)
+	must(t, err)
+
+	type want struct {
+		kind     reconcile.Kind
+		severity reconcile.Severity
+	}
+	got := map[string]want{}
+	for _, f := range report.Findings {
+		got[f.ObjectHash] = want{f.Kind, f.Severity}
+	}
+	for object, w := range map[string]want{
+		"logged-never-signed": {reconcile.ReceiptWithoutSignature, reconcile.Critical},
+		"signed-never-logged": {reconcile.SignatureWithoutReceipt, reconcile.Critical},
+		"known-orphan":        {reconcile.SignatureWithoutReceipt, reconcile.Warning},
+		"list-never-signed":   {reconcile.ListWithoutSignature, reconcile.Critical},
+		"list-never-anchored": {reconcile.SignatureWithoutRecord, reconcile.Warning},
+	} {
+		if got[hashOf(digest(object))] != w {
+			t.Errorf("%s: %+v, want %+v", object, got[hashOf(digest(object))], w)
+		}
+		delete(got, hashOf(digest(object)))
+	}
+	if len(got) != 0 {
+		t.Errorf("unexpected findings %+v (matched, another bank's and in-flight objects are not findings)", got)
 	}
 }

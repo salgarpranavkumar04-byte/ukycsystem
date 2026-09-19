@@ -100,7 +100,7 @@ func (is *Issuer) assemble(ctx context.Context, j job) error {
 		return err
 	}
 	iss, ok := p.Issuance()
-	if !ok || !iss.IssueCredential {
+	if !ok {
 		return fail(ReasonIssuanceNotConfigured, "policy %s does not issue", j.policyVersion)
 	}
 	block, err := identityblock.Load(ctx, is.db, j.tenant, j.block)

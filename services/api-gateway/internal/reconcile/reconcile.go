@@ -10,7 +10,8 @@
 // for something else; either way someone should look.
 //
 // A trust agent is reconciled against the registry's entries, checkpoints and
-// issuance receipts; an institution's agent against its co-signatures.
+// issuance receipts; an institution's agent against its co-signatures, the
+// credentials logged in its name and the status lists anchored in its name.
 package reconcile
 
 import (
@@ -18,6 +19,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -52,6 +54,17 @@ const (
 	// UninitiatedSuspension: a suspension in the institution's own name whose
 	// co-signature its agent never made.
 	UninitiatedSuspension Kind = "UNINITIATED_SUSPENSION"
+	// ReceiptWithoutSignature: a credential logged in the institution's name
+	// whose signature its agent never made — its credential key signed
+	// outside it (§20.3).
+	ReceiptWithoutSignature Kind = "RECEIPT_WITHOUT_SIGNATURE"
+	// SignatureWithoutReceipt: a credential the agent signed that was never
+	// logged. An issuance that failed after signing leaves one, and the issuer
+	// knows it as an orphan; any other is unexplained.
+	SignatureWithoutReceipt Kind = "SIGNATURE_WITHOUT_RECEIPT"
+	// ListWithoutSignature: a status list anchored in the institution's name
+	// that its agent never signed.
+	ListWithoutSignature Kind = "STATUS_LIST_WITHOUT_SIGNATURE"
 )
 
 // Severity is how urgently a finding needs a person.
@@ -116,6 +129,11 @@ type Snapshot struct {
 	RegistryReadAt time.Time
 	Log            []agent.LogRecord
 	Settle         time.Duration
+	// Orphans are the institution's own record of credential signatures made
+	// for issuances that then failed (issuance_jobs.orphan_signature_digest),
+	// base64url. Reconciling an institution, a signature without a receipt that
+	// is one of these is expected; any other is not.
+	Orphans []string
 }
 
 // DefaultSettle comfortably exceeds the registry's signing deadline.
@@ -265,6 +283,38 @@ func Institution(s Snapshot, institutionID string) (Report, error) {
 						Detail: "key " + r.PreviousKeyID + " vouched for " + r.KeyID + " outside this agent"})
 				}
 			}
+		case trust.EntryCredentialLogged:
+			var b trust.CredentialLoggedBody
+			if err := json.Unmarshal(e.Body, &b); err != nil {
+				return Report{}, fmt.Errorf("reconcile: entry %d: %w", e.LogSeq, err)
+			}
+			if b.IssuerInstitutionID != institutionID {
+				continue
+			}
+			out.Compared++
+			if r, ok := logged[b.CredentialDigest]; ok && r.Ctx == string(signing.CtxCredential) {
+				matched[b.CredentialDigest] = true
+				continue
+			}
+			out.Findings = append(out.Findings, Finding{Kind: ReceiptWithoutSignature, Severity: Critical,
+				Ctx: string(signing.CtxCredential), ObjectHash: b.CredentialDigest, KeyID: b.KeyID, LogSeq: e.LogSeq,
+				Detail: "a credential was logged in this institution's name under " + b.KeyID + ", and its agent never signed it"})
+		case trust.EntryStatusListPublished:
+			var b trust.StatusListPublishedBody
+			if err := json.Unmarshal(e.Body, &b); err != nil {
+				return Report{}, fmt.Errorf("reconcile: entry %d: %w", e.LogSeq, err)
+			}
+			if b.IssuerInstitutionID != institutionID {
+				continue
+			}
+			out.Compared++
+			if r, ok := logged[b.ListDigest]; ok && r.Ctx == string(signing.CtxStatusList) {
+				matched[b.ListDigest] = true
+				continue
+			}
+			out.Findings = append(out.Findings, Finding{Kind: ListWithoutSignature, Severity: Critical,
+				Ctx: string(signing.CtxStatusList), ObjectHash: b.ListDigest, KeyID: b.KeyID, LogSeq: e.LogSeq,
+				Detail: "status list " + b.ListID + " was anchored in this institution's name under " + b.KeyID + ", and its agent never signed it"})
 		case trust.EntryKeyActivated:
 			var b trust.KeyDecisionBody
 			if err := json.Unmarshal(e.Body, &b); err != nil {
@@ -313,11 +363,24 @@ func Institution(s Snapshot, institutionID string) (Report, error) {
 			continue
 		}
 		out.Compared++
-		if s.settled(r) {
-			out.Findings = append(out.Findings, Finding{Kind: SignatureWithoutRecord, Severity: Warning, Ctx: r.Ctx,
-				ObjectHash: r.ObjectHash, KeyID: r.KeyID, AgentCounter: r.Counter,
-				Detail: "the agent signed this " + strings.TrimPrefix(r.Ctx, "ukyc/") + " object, and the registry does not hold it"})
+		if !s.settled(r) {
+			continue
 		}
+		if r.Ctx == string(signing.CtxCredential) {
+			// T-SIG-15: a credential signature with no receipt is a
+			// compromise indicator, unless the issuer knows the failed
+			// issuance behind it.
+			f := Finding{Kind: SignatureWithoutReceipt, Severity: Critical, Ctx: r.Ctx, ObjectHash: r.ObjectHash, KeyID: r.KeyID,
+				AgentCounter: r.Counter, Detail: "the agent signed a credential that was never logged, and no failed issuance explains it"}
+			if slices.Contains(s.Orphans, r.ObjectHash) {
+				f.Severity, f.Detail = Warning, "the agent signed a credential for an issuance that then failed (a known orphan)"
+			}
+			out.Findings = append(out.Findings, f)
+			continue
+		}
+		out.Findings = append(out.Findings, Finding{Kind: SignatureWithoutRecord, Severity: Warning, Ctx: r.Ctx,
+			ObjectHash: r.ObjectHash, KeyID: r.KeyID, AgentCounter: r.Counter,
+			Detail: "the agent signed this " + strings.TrimPrefix(r.Ctx, "ukyc/") + " object, and the registry does not hold it"})
 	}
 	out.Findings = sorted(out.Findings)
 	return out, nil

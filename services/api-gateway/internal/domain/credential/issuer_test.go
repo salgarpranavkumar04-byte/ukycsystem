@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -16,13 +15,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"ukyc/services/api-gateway/internal/agent"
 	"ukyc/services/api-gateway/internal/crypto/commit"
 	"ukyc/services/api-gateway/internal/crypto/envelope"
 	"ukyc/services/api-gateway/internal/crypto/keyprovider"
 	"ukyc/services/api-gateway/internal/crypto/signing"
 	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
+	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
@@ -35,51 +34,6 @@ func must(t *testing.T, err error) {
 	if err != nil {
 		t.Fatalf("%v", err)
 	}
-}
-
-// agents stands in for INSTITUTION_AGENTS: each institution's own agent, in
-// process, so every credential the pipeline assembles passes the agent's
-// schema before it is signed.
-type agents struct {
-	mu   sync.Mutex
-	by   map[uuid.UUID]*agent.Agent
-	down bool
-}
-
-func (a *agents) Sign(_ context.Context, institutionID uuid.UUID, _ string, signed []byte, jobID string) ([]byte, error) {
-	a.mu.Lock()
-	ag, down := a.by[institutionID], a.down
-	a.mu.Unlock()
-	if down {
-		return nil, errors.New("dial tcp: the agent is not answering")
-	}
-	if ag == nil {
-		return nil, &credential.AgentRefusal{Code: "NO_AGENT"}
-	}
-	resp, err := ag.Sign(agent.SignRequest{SigningObject: base64.RawURLEncoding.EncodeToString(signed),
-		Authorization: agent.Authorization{JobID: jobID, RequestID: uuid.NewString(), RequestedBy: "svc_issuance"}})
-	var refusal *agent.Refusal
-	if errors.As(err, &refusal) {
-		return nil, &credential.AgentRefusal{Code: refusal.Reason}
-	}
-	if err != nil {
-		return nil, err
-	}
-	return base64.RawURLEncoding.DecodeString(resp.Signature)
-}
-
-func (a *agents) set(down bool) { a.mu.Lock(); a.down = down; a.mu.Unlock() }
-
-func (a *agents) add(t *testing.T, institutionID uuid.UUID, env string, keys ...agent.Key) {
-	t.Helper()
-	log, err := agent.OpenSigningLog(filepath.Join(t.TempDir(), "signing-log.jsonl"))
-	must(t, err)
-	ag, err := agent.New(agent.Config{Mode: agent.ModeInstitution, InstitutionID: institutionID.String(), Environment: env,
-		PerMinute: 1000, PerDay: 10000}, keys, log)
-	must(t, err)
-	a.mu.Lock()
-	a.by[institutionID] = ag
-	a.mu.Unlock()
 }
 
 // registry is the trust signer, which a test can take down or interrupt.
@@ -108,7 +62,7 @@ func (r *registry) set(down bool) { r.mu.Lock(); r.down = down; r.mu.Unlock() }
 type fixture struct {
 	s        *testenv.Stack
 	tn       testenv.IssuingTenant
-	agents   *agents
+	agents   *testenv.Agents
 	registry *registry
 	trustLog *signing.LocalSigner
 	issuer   *credential.Issuer
@@ -117,11 +71,11 @@ type fixture struct {
 func newFixture(t *testing.T, holderBinding bool, opts ...func(*credential.Options)) *fixture {
 	t.Helper()
 	s := testenv.New(t)
-	f := &fixture{s: s, tn: s.IssuingTenant(t, holderBinding), agents: &agents{by: map[uuid.UUID]*agent.Agent{}}}
+	f := &fixture{s: s, tn: s.IssuingTenant(t, holderBinding), agents: testenv.NewAgents()}
 	var receipts *trust.Receipts
 	f.trustLog, receipts = s.TrustLog(t)
 	f.registry = &registry{inner: receipts}
-	f.agents.add(t, f.tn.InstitutionID, "dev", f.tn.CredentialKey, f.tn.StatusKey)
+	f.agents.Add(t, f.tn.InstitutionID, "dev", f.tn.CredentialKey, f.tn.StatusKey)
 	o := credential.Options{Env: "dev", RegistryID: s.Registry.RegistryID(), ActorID: "svc_issuance",
 		Name: "issuer-test-" + uuid.NewString()[:8], MaxAttempts: 3, BackoffBase: time.Millisecond, BackoffMax: time.Millisecond}
 	for _, fn := range opts {
@@ -347,8 +301,16 @@ func TestAnIssuanceRequestNeedsAVerifiedSessionAndAnIssuingPolicy(t *testing.T) 
 	f := newFixture(t, false)
 	actor := applier.Actor{Kind: fsm.ActorService, ID: "svc_issuance"}
 	_, err := f.issuer.Request(ctx, credential.IssueRequest{TenantID: f.tn.ID, SessionID: uuid.New(), CommandID: uuid.NewString(), Actor: actor})
-	if !fsm.IsCode(err, fsm.CodePreconditionFailed) {
-		t.Fatalf("a session with no block version: %v", err)
+	if !fsm.IsCode(err, fsm.CodeNotFound) {
+		t.Fatalf("a session that does not exist: %v", err)
+	}
+	open, err := f.s.Orchestrator.CreateSession(ctx, onboarding.CreateRequest{TenantID: f.tn.ID, InstitutionID: f.tn.InstitutionID,
+		Subtype: "INITIAL", Principal: "prin_onboarding", CommandID: uuid.NewString()})
+	must(t, err)
+	_, err = f.issuer.Request(ctx, credential.IssueRequest{TenantID: f.tn.ID, SessionID: open.SessionID, CommandID: uuid.NewString(), Actor: actor})
+	var notVerified *fsm.Error
+	if !errors.As(err, &notVerified) || notVerified.Reason != credential.ReasonSessionNotVerified {
+		t.Fatalf("a session not yet verified: %v", err)
 	}
 	plain := f.s.Tenant(t)
 	session, _ := f.s.Verified(t, plain, "no-issuance-"+uuid.NewString()[:8])
@@ -402,7 +364,7 @@ func TestAnUnreachableAgentIsRetriedThenFails(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, false)
 	_, _, id := f.verified(t)
-	f.agents.set(true)
+	f.agents.SetDown(true)
 	for attempt := 1; attempt <= 2; attempt++ {
 		if err := f.issuer.Advance(ctx, id); err == nil {
 			t.Fatal("an unreachable agent reported no error")
@@ -422,7 +384,7 @@ func TestAnUnreachableAgentIsRetriedThenFails(t *testing.T) {
 
 	_, _, recovered := f.verified(t)
 	_ = f.issuer.Advance(ctx, recovered)
-	f.agents.set(false)
+	f.agents.SetDown(false)
 	must(t, f.issuer.Advance(ctx, recovered))
 	if j := f.job(t, recovered); j.state != "COMPLETED" {
 		t.Fatalf("an agent back within the budget: %+v", j)
@@ -435,7 +397,7 @@ func TestAnUnreachableAgentIsRetriedThenFails(t *testing.T) {
 func TestARefusingAgentFailsTheJob(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, false)
-	f.agents.add(t, f.tn.InstitutionID, "test", f.tn.CredentialKey)
+	f.agents.Add(t, f.tn.InstitutionID, "test", f.tn.CredentialKey)
 	_, _, id := f.verified(t)
 	must(t, f.issuer.Advance(ctx, id))
 	if j := f.job(t, id); j.state != "FAILED" || j.failure != credential.ReasonAgentRefused || j.signature != nil || j.attempts != 0 {
@@ -457,7 +419,7 @@ func TestASignatureMustVerifyUnderTheRegistryKey(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, false)
 	impostor := testenv.LocalKey(t, f.tn.CredentialKey.KeyID(), signing.PurposeCredentialSigning)
-	f.agents.add(t, f.tn.InstitutionID, "dev", impostor)
+	f.agents.Add(t, f.tn.InstitutionID, "dev", impostor)
 	_, _, id := f.verified(t)
 	must(t, f.issuer.Advance(ctx, id))
 	if j := f.job(t, id); j.state != "FAILED" || j.failure != credential.ReasonSignatureInvalid {
@@ -515,10 +477,10 @@ func TestIssuanceFollowsItsBlock(t *testing.T) {
 	f.leftNothing(t, id)
 
 	_, block2, waiting := f.verified(t)
-	f.agents.set(true)
+	f.agents.SetDown(true)
 	_ = f.issuer.Advance(ctx, waiting)
 	f.suspend(t, block2)
-	f.agents.set(false)
+	f.agents.SetDown(false)
 	must(t, f.issuer.Advance(ctx, waiting))
 	if j := f.job(t, waiting); j.state != "FAILED" || j.failure != credential.ReasonBlockNotActive || j.signature != nil {
 		t.Fatalf("a dispatched job on a suspended block: %+v", j)
@@ -700,10 +662,10 @@ func TestASignatureByAKeyRevokedMeanwhileIsAnOrphan(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, false)
 	_, _, id := f.verified(t)
-	f.agents.set(true)
+	f.agents.SetDown(true)
 	_ = f.issuer.Advance(ctx, id)
 	f.compromise(t)
-	f.agents.set(false)
+	f.agents.SetDown(false)
 	must(t, f.issuer.Advance(ctx, id))
 	j := f.job(t, id)
 	if j.state != "FAILED" || j.failure != credential.ReasonKeyNotActive || j.signature == nil || string(j.orphan) != string(j.digest) {
@@ -729,4 +691,24 @@ func TestAJobForASupersededBlockVersionFails(t *testing.T) {
 		t.Fatalf("job %+v", j)
 	}
 	f.leftNothing(t, stale)
+}
+
+// §34.2 C: a policy that issues but not on its own leaves issuance to the
+// institution's request, which then runs like any other.
+func TestAManualPolicyIssuesOnRequest(t *testing.T) {
+	ctx := context.Background()
+	s := testenv.New(t)
+	agents := s.Issuing(t)
+	bank := s.IssuingTenant(t, false, testenv.ManualIssuance())
+	agents.Add(t, bank.InstitutionID, "dev", bank.CredentialKey, bank.StatusKey)
+	session, _ := s.Verified(t, bank.Tenant, "manual-"+uuid.NewString()[:8])
+	id, err := s.Issuer.Request(ctx, credential.IssueRequest{TenantID: bank.ID, SessionID: session, CommandID: uuid.NewString(),
+		Actor: applier.Actor{Kind: fsm.ActorIssuer, ID: "prin_bank-officer"}})
+	must(t, err)
+	must(t, s.Issuer.Advance(ctx, id))
+	var state string
+	must(t, s.Pool.QueryRow(ctx, `SELECT state FROM issuance_jobs WHERE issuance_job_id = $1`, id).Scan(&state))
+	if state != "COMPLETED" {
+		t.Fatalf("a requested issuance under a manual policy: %s", state)
+	}
 }

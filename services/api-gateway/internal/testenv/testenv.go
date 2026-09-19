@@ -76,6 +76,12 @@ type Stack struct {
 	Registry   *trust.Log
 	Governance *trust.Governance
 	Platform   uuid.UUID
+
+	// Credentials (Phase 1B): Statuses always; Issuer and Publisher once
+	// Issuing has wired them.
+	Statuses  *credential.Statuses
+	Issuer    *credential.Issuer
+	Publisher *credential.Publisher
 }
 
 // New builds a stack, or skips the test when no database is configured.
@@ -154,6 +160,8 @@ func New(t testing.TB) *Stack {
 	_, err = s.Registry.Append(context.Background(), trust.EntryRootCertification, cert)
 	must(t, err)
 	s.Governance, err = trust.NewGovernance(s.Registry)
+	must(t, err)
+	s.Statuses, err = credential.NewStatuses(s.App, pool, "svc_issuance")
 	must(t, err)
 
 	_, issuer, err := ed25519.GenerateKey(rand.Reader)
@@ -264,7 +272,7 @@ func (s *Stack) Server(t testing.TB) *httptest.Server {
 	handlers := api.New(api.Deps{
 		DB: s.Pool, Orchestrator: s.Orchestrator, Consents: s.Consents, Records: s.Records,
 		Blocks: s.Blocks, Checkpoints: s.Checkpoints, Source: s.Source,
-		Governance: s.Governance, Registry: s.Registry,
+		Governance: s.Governance, Registry: s.Registry, Issuer: s.Issuer, Statuses: s.Statuses,
 	})
 	srv := server.NewServer(&config.Config{Port: "0"}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil,
 		server.Options{API: handlers, Authenticator: store, Idempotency: idem})

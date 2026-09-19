@@ -15,6 +15,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
+	"ukyc/services/api-gateway/internal/domain/policy"
 	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/idempotency"
@@ -128,13 +129,19 @@ func jobs(unit time.Duration, s sweeps) []Job {
 }
 
 func (s sweeps) requestIssuance(ctx context.Context) (int, error) {
-	var issuing []credential.IssuingPolicy
-	for _, p := range s.policies.All() {
+	return s.issuer.RequestDue(ctx, autoIssuing(s.policies.All()), s.tenants, batch)
+}
+
+// autoIssuing are the policy versions under which a VERIFIED onboarding issues
+// on its own. A policy that issues only on request is not among them.
+func autoIssuing(policies []*policy.Policy) []credential.IssuingPolicy {
+	var out []credential.IssuingPolicy
+	for _, p := range policies {
 		if iss, ok := p.Issuance(); ok && iss.IssueCredential {
-			issuing = append(issuing, credential.IssuingPolicy{InstitutionID: p.InstitutionID(), Version: p.Version()})
+			out = append(out, credential.IssuingPolicy{InstitutionID: p.InstitutionID(), Version: p.Version()})
 		}
 	}
-	return s.issuer.RequestDue(ctx, issuing, s.tenants, batch)
+	return out
 }
 
 type item struct{ tenant, id uuid.UUID }

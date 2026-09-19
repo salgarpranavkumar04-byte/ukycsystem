@@ -87,7 +87,8 @@ type issuanceFile struct {
 
 // Issuance is what a policy says about issuing PortableCredentials (04 §14).
 type Issuance struct {
-	// IssueCredential: a VERIFIED onboarding issues a credential.
+	// IssueCredential: a VERIFIED onboarding issues a credential on its own.
+	// Without it, credentials are issued when the institution asks (§34.2 C).
 	IssueCredential bool
 	// PortableClaims are the claims a credential commits to, where the block
 	// holds them.

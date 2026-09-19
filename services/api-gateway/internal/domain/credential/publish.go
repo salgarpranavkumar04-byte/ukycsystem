@@ -250,7 +250,7 @@ type PublishedList struct {
 }
 
 // LatestList reads a list's latest published version.
-func LatestList(ctx context.Context, db DB, institutionID uuid.UUID, listID string) (PublishedList, error) {
+func LatestList(ctx context.Context, db Reader, institutionID uuid.UUID, listID string) (PublishedList, error) {
 	var l PublishedList
 	err := db.QueryRow(ctx, `
 		SELECT list_id, list_version, institution_id, signed_bytes, signature, key_id, registry_log_seq

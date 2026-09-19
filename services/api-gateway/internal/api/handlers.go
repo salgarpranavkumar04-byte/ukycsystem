@@ -13,6 +13,7 @@ import (
 	"ukyc/services/api-gateway/internal/auth"
 	"ukyc/services/api-gateway/internal/crypto/keyprovider"
 	"ukyc/services/api-gateway/internal/domain/consent"
+	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
@@ -61,6 +62,10 @@ type Deps struct {
 	// Governance and Registry serve the trust registry routes (Phase 1B).
 	Governance *trust.Governance
 	Registry   *trust.Log
+	// Issuer and Statuses serve the credential routes (Phase 1B). Issuer is
+	// nil on a gateway that does not issue.
+	Issuer   *credential.Issuer
+	Statuses *credential.Statuses
 }
 
 // Handlers implements the generated server interface, except the health check.

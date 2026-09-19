@@ -318,6 +318,12 @@ deterministically from entries. The log is the source of truth.
   issuer's ACTIVE `credential_signing` key while the issuer is ACTIVE and may issue. The issuer's signature is
   not in the log (the credential never is), so it is the one check a replay cannot repeat.
 - **Reconciliation.** The trust agent's receipt signatures are reconciled like its entries and checkpoints.
+  An institution's agent log is reconciled against what the registry holds in its name (T-SIG-15,
+  Sprint 1.5 batch 6):
+  - a `CREDENTIAL_LOGGED` or `STATUS_LIST_PUBLISHED` its agent never signed is critical;
+  - a credential it signed that was never logged is critical, unless it is one of the issuer's recorded
+    orphans (an issuance that failed after signing), which is a warning;
+  - `trustctl registry reconcile --institution` passes those orphans from the issuer's own jobs.
 
 ### 21.3 Checkpoints and Consistency
 
