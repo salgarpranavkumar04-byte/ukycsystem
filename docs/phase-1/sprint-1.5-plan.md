@@ -31,7 +31,7 @@ freshness. By the end of the sprint:
 | 4 | Gate 1B item 2; T-FR-08…10 | ✅ **The issuance pipeline.** Policy gains an `issuance` section. Steps: request on a VERIFIED session (idempotent per block version); assemble (portable claims, fresh salts, commitments, disclosure encryption, a random status index, `valid_until` per §14.4); sign; receipt; complete, inserting the credential and its first status event in one unit. A worker drives it with leases and backoff. Failures leave no credential and record an orphan signature digest; cancellation follows the block |
 | 5 | Gate 1B item 2 | ✅ **Credential status and lists.** Suspend, reinstate, revoke, supersede, expire, and block cascades — as events, with a projection. Status lists: 2 bits per entry, ≥ 131,072 entries, gzip, uniformly random indexes, a new list at 80%. Published within 5 minutes of a change and every 15 minutes regardless, signed by the bank's `status_signing` key, anchored as `STATUS_LIST_PUBLISHED` |
 | 6 | Gate 1B item 2 | ✅ **API.** `GET /api/v1/credentials/{credential_id}` and `/suspend · /reinstate · /revoke` for the issuer; `GET /api/v1/trust/status-lists/{issuer_institution_id}/{list_id}` for everyone (the full list, never an index). Signing-log reconciliation joins issuance receipts: a credential signature with no receipt, or a receipt with no signature, is a key-compromise indicator (T-SIG-15 complete) |
-| 7 | T-SIG-02…12, T-SIG-16 | **The isolated verifier.** A snapshot type with no dependencies, built by a snapshot provider from a verified registry at a signed checkpoint; rollback against the last accepted checkpoint is detected. `internal/verifier` runs V1–V10 (06 §20.4) and status evaluation (08 §25.2: freshness, monotonic `list_version`). Depguard forbids its importing domain or database packages |
+| 7 | T-SIG-02…12, T-SIG-16 | ✅ **The isolated verifier.** A snapshot type with no dependencies, built by a snapshot provider from a verified registry at a signed checkpoint; rollback against the last accepted checkpoint is detected. `internal/verifier` runs V1–V10 (06 §20.4) and status evaluation (08 §25.2: freshness, monotonic `list_version`). Depguard forbids its importing domain or database packages |
 | 8 | Gate 1B items 2, 11 | **Drills, docs, review.** A committed drill: Bank A issues through its agent; Bank B's verifier accepts the credential; revocation, a planned key rotation, and a declared compromise (`SUSPECT`) each change the verdict as designed. Mutation checks. Docs as built. Sprint review and retrospective, including a pass against the design before it is called done |
 
 **Practical note on Batch 1 (foundations).**
@@ -279,6 +279,41 @@ freshness. By the end of the sprint:
   status, and read the list from another tenant. Also BOLA, authorization and capability, reconciliation
   of receipts and lists, a manual policy issuing on request, and the sweep's policy filter.
 - **Mutation checks.** Twelve, all caught.
+
+**Practical note on Batch 7 (the isolated verifier).**
+
+- **Packages.**
+  - `internal/snapshot`: dependency-free values, and the §21.2 entry hash for consistency proofs.
+  - `internal/verifier`: V1–V10, status and validity.
+  - `trust.SnapshotProvider`: the relier's registry verification, outside the verifier.
+- **The verifier's own state.** The last checkpoint it accepted (rollback and fork detection) and the
+  newest version of each list it has seen (list rollback).
+- **Issuer capability by position.** The first design of the snapshot carried an institution's current
+  `can_issue`. That would have invalidated every credential of an issuer revoked today, including those
+  logged long before, which the design leaves to relier policy. The snapshot now carries the capability's
+  history, and V4 reads it at the receipt's position.
+- **Tests.**
+  - The verifier's own tests build their world from keys and bytes alone (they may not import the domain
+    either).
+  - They cover T-SIG-02 (any byte), -03, -04, -05 (rotation), -06 (compromise window by position),
+    -07 (receipts), -08 (non-canonical, duplicate keys, floats, escapes, non-NFC), -09 (rollback, forks,
+    unproven growth), -10, -11 and -12 (another context).
+  - Also V4 by position, snapshot freshness and signature, status (anchoring, key window, freshness,
+    rollback, the list and issuer being the credential's) and validity tolerance.
+  - Integration tests run the real pipeline: Bank A issues; Bank B's provider snapshots the real
+    registry; the verifier answers VALID and ACTIVE, then REVOKED after revocation. A planned rotation
+    leaves the old credential VALID, and a declared compromise makes the new key's credential SUSPECT
+    while the old stays VALID.
+  - T-SIG-16: depguard, plus a dependency-closure test.
+- **Mutation checks.** 42.
+  - 37 caught, after four gaps gained tests (another context with the right type, an unknown schema
+    version, two lists under one anchored version, and the wrong-size checkpoint case).
+  - Five survive as equivalent or layered:
+    - a failed checkpoint signature leaves nothing to parse;
+    - the accepted checkpoint only ever grows;
+    - the entry hash already covers each link's position;
+    - the head hash already covers the tree size;
+    - an institution's revocation position already covers its lost capability.
 
 ## Decisions Recorded Up Front
 

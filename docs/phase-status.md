@@ -3,7 +3,7 @@
 _Last updated: 2026-09-19 — **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** by product-owner acceptance.
 **Phase 1B IN PROGRESS: Sprint 1.4 (P1.6, trust registry and signing agents) complete and pushed; its PR
 and CI are pending.** Plan and review in `docs/phase-1/sprint-1.4-plan.md`. **Sprint 1.5 (P1.7 issuance,
-P1.8 verifier) in progress: batches 1–6 of 8 done locally**, plan in `docs/phase-1/sprint-1.5-plan.md`.
+P1.8 verifier) in progress: batches 1–7 of 8 done locally**, plan in `docs/phase-1/sprint-1.5-plan.md`.
 Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness adapter), ask the product owner
 for the current liveness engine path._
 
@@ -273,6 +273,12 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
           tenant; the BOLA suite covers them.
         - Institution reconciliation of credential and status-list signatures (T-SIG-15 complete).
         - `verify.sh` 656 + 38; drill 25/25; 12 mutations caught.
+  - [x] Batch 7: the isolated verifier.
+        - `internal/snapshot` (plain values) and `internal/verifier` (V1–V10, status, validity), with no
+          domain or database reachable (T-SIG-16).
+        - `trust.SnapshotProvider` builds snapshots from the verified registry.
+        - T-SIG-02…12 green, plus integration tests on real issuance, revocation, rotation and compromise.
+        - `verify.sh` 674 + 38; drill 25/25; 37 of 42 mutations caught (five equivalent or layered).
 - [ ] Next after the merge: Sprint 1.4 CI green. Then Sprint 1.5 — P1.7 issuance (credentials,
       receipts, status lists), which joins issuance receipts to reconciliation. Before P1.12 (liveness
       adapter), ask the product owner for the liveness engine's current path.

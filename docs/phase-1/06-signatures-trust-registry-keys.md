@@ -426,6 +426,40 @@ type SnapshotProvider interface {
 }
 ```
 
+**Phase 1B implementation notes (Sprint 1.5 batch 7)** (`internal/snapshot`, `internal/verifier`,
+`internal/domain/trust/snapshot.go`).
+
+- **The snapshot is values.** `internal/snapshot` depends on the standard library alone (depguard keeps it
+  free of the domain and the database). It carries:
+  - the signed checkpoint;
+  - the headers of the entries since the verifier's last accepted checkpoint (the consistency proof for a
+    hash chain);
+  - institutions, with their `can_issue` history by position and revocation position;
+  - keys, with every lifecycle position;
+  - root-certified platform-key windows;
+  - every anchored status-list version.
+- **The provider.** `trust.SnapshotProvider` verifies the registry from genesis against the pinned roots up
+  to its latest checkpoint and projects it. It refuses to serve a registry behind the verifier's last
+  checkpoint.
+- **What the verifier checks for itself.**
+  - The checkpoint's signature, under a root-certified `registry_ops` key, over what the snapshot says.
+  - That the checkpoint extends the last one it accepted: a smaller registry, a different head at the same
+    size, or links that do not grow from it is `TRUST_SNAPSHOT_ROLLBACK`.
+  - Freshness (10 minutes).
+  - V1–V10 as §20.4 has them. V1 also refuses strings that are not NFC: the verifier never normalises, so
+    it refuses rather than repairs.
+  - Issuer capability (V4) and key windows (V8, V9) are judged by the receipt's position.
+- **Status (08 §25.2).** The list must be:
+  - the issuer's, for the credential's list;
+  - a version anchored in the snapshot with exactly these bytes;
+  - signed by a `status_signing` key valid at the anchor's position;
+  - fresh (15 minutes, and not past its promised next publication);
+  - never older than a version this verifier has seen.
+- **Validity (§14.4).** `valid_from` and `valid_until` are checked with 60 s of tolerance.
+- **Isolation (T-SIG-16).** depguard refuses a direct import of the domain, the database, the kernel or the
+  HTTP layer from the verifier or the snapshot. A test refuses one reached through any dependency
+  (`go list -deps`). Both were checked by adding such an import.
+
 ### 21.6 Governance
 
 | Question (BL §33) | Phase 1 answer | Later |
