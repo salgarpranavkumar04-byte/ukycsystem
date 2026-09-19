@@ -237,6 +237,11 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
 - [ ] Sprint 1.5 — P1.7 issuance and status lists, P1.8 the isolated verifier (8 batches). Plan:
       `docs/phase-1/sprint-1.5-plan.md`. Branch `feature/phase-1b-sprint-1.5-issuance-verifier`, stacked on
       the Sprint 1.4 branch.
+  - [x] Batch 1: credential foundations.
+        - Issuance Job and Credential machines (a kernel rule for re-enterable initial states).
+        - Migration 000021 with invariant I1 and immutable credentials.
+        - The PortableCredential v1 format and the document and evidence commitments.
+        - T-SM-11 and T-TR-25 green; `verify.sh` 606 + 36.
 - [ ] Next after the merge: Sprint 1.4 CI green. Then Sprint 1.5 — P1.7 issuance (credentials,
       receipts, status lists), which joins issuance receipts to reconciliation. Before P1.12 (liveness
       adapter), ask the product owner for the liveness engine's current path.

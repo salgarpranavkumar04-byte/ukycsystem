@@ -25,7 +25,7 @@ freshness. By the end of the sprint:
 
 | # | Serves | Batch |
 |---|---|---|
-| 1 | T-SM-11, T-TR-25 | **Credential foundations.** The Issuance Job (§30.12) and Credential (§30.13) machines, in the conformance suite. Migration: `issuance_jobs`, `credentials` (signed columns immutable; a credential only from a job in `RECEIPT_PENDING`, invariant I1), `credential_status_events` (append-only), `credential_disclosures`, `credential_documents`, `credential_evidence`, `status_lists`, `status_list_allocations`. The PortableCredential v1 payload types and salted commitments (§14.3), with a test that the schema has no score, tier, decision, block id or subject reference |
+| 1 | T-SM-11, T-TR-25 | ✅ **Credential foundations.** The Issuance Job (§30.12) and Credential (§30.13) machines, in the conformance suite. Migration: `issuance_jobs`, `credentials` (signed columns immutable; a credential only from a job in `RECEIPT_PENDING`, invariant I1), `credential_status_events` (append-only), `credential_disclosures`, `credential_documents`, `credential_evidence`, `status_lists`, `status_list_allocations`. The PortableCredential v1 payload types and salted commitments (§14.3), with a test that the schema has no score, tier, decision, block id or subject reference |
 | 2 | Gate 1B item 2 | **Signing through each bank's agent.** The core reaches each institution's own agent (`INSTITUTION_AGENTS`), accepting only that institution's certificate. Agent schemas for `ukyc/credential/v1` and `ukyc/status-list/v1` in institution mode, and `ukyc/issuance-receipt/v1` in trust mode, so none is a generic signer. The `trust_log` key certified by the root, like `registry_ops` |
 | 3 | Gate 1B item 2; I1 | **Receipts.** The trust signer checks Bank A's signature against Bank A's ACTIVE `credential_signing` key in the registry, appends `CREDENTIAL_LOGGED` (a digest, never content), and returns a receipt signed by `trust_log` naming its `log_seq`. It refuses a signature it cannot verify |
 | 4 | Gate 1B item 2; T-FR-08…10 | **The issuance pipeline.** Policy gains an `issuance` section. Steps: request on a VERIFIED session (idempotent per block version); assemble (portable claims, fresh salts, commitments, disclosure encryption, a random status index, `valid_until` per §14.4); sign; receipt; complete, inserting the credential and its first status event in one unit. A worker drives it with leases and backoff. Failures leave no credential and record an orphan signature digest; cancellation follows the block |
@@ -33,6 +33,52 @@ freshness. By the end of the sprint:
 | 6 | Gate 1B item 2 | **API.** `GET /api/v1/credentials/{credential_id}` and `/suspend · /reinstate · /revoke` for the issuer; `GET /api/v1/trust/status-lists/{issuer_institution_id}/{list_id}` for everyone (the full list, never an index). Signing-log reconciliation joins issuance receipts: a credential signature with no receipt, or a receipt with no signature, is a key-compromise indicator (T-SIG-15 complete) |
 | 7 | T-SIG-02…12, T-SIG-16 | **The isolated verifier.** A snapshot type with no dependencies, built by a snapshot provider from a verified registry at a signed checkpoint; rollback against the last accepted checkpoint is detected. `internal/verifier` runs V1–V10 (06 §20.4) and status evaluation (08 §25.2: freshness, monotonic `list_version`). Depguard forbids its importing domain or database packages |
 | 8 | Gate 1B items 2, 11 | **Drills, docs, review.** A committed drill: Bank A issues through its agent; Bank B's verifier accepts the credential; revocation, a planned key rotation, and a declared compromise (`SUSPECT`) each change the verdict as designed. Mutation checks. Docs as built. Sprint review and retrospective, including a pass against the design before it is called done |
+
+**Practical note on Batch 1 (foundations).**
+
+- **Machines.** `internal/domain/credential` holds the Issuance Job (§30.12) and Credential (§30.13)
+  machines, and the conformance suite checks both: 14 machines now.
+- **A kernel rule, made explicit.** §30.13 creates a credential ACTIVE and reinstates it to ACTIVE, but
+  §30.0 rule 5 says an initial state is entered only by creation or a self-loop. The two contradict each
+  other.
+  - The kernel now lets a state be declared *re-enterable*: an initial state that is also a resting
+    state, and may be returned to.
+  - Only the credential's ACTIVE is declared so; every other initial state keeps the strict rule.
+  - Tested: returning to an undeclared initial state is still refused, and a re-enterable state must be
+    initial.
+- **One event name per aggregate.** The job's completion emits `IssuanceCompleted` / `ISSUANCE_COMPLETED`,
+  not `CredentialIssued` as the §30.12 table has it. The credential's own creation emits
+  `CredentialIssued` in the same unit, and one name for two aggregates would be ambiguous.
+- **Migration 000021.**
+  - `issuance_jobs`, with one job per block version and policy.
+  - `credentials`: I1 is enforced by trigger (a credential only from a job in `RECEIPT_PENDING` holding
+    exactly its bytes, digest, signature, key and index), and its signed and record columns are
+    immutable (K2).
+  - Append-only `credential_status_events`.
+  - `credential_disclosures`, keyed by the job, because they are written at assembly before the
+    credential exists.
+  - Commitment tables for documents and evidence.
+  - `status_lists`, `status_list_allocations`, and append-only `status_list_versions`. 11 §33 calls the
+    published versions `status_lists`; here the list and its versions are separate tables.
+- **The format.**
+  - `internal/portable` holds the PortableCredential v1 types and a strict parser, importing nothing from
+    the domain, so the isolated verifier can read it.
+  - `internal/crypto/commit` (Sprint 1.1) gains the document and evidence commitments of §14.3.
+- **Tests.**
+  - T-TR-25 walks every field reachable from the envelope, payload and receipt: no score, tier,
+    decision, block, session or subject field.
+  - T-SM-11 runs a real onboarding to a verified block, then shows the database refusing a credential
+    without a job, without a receipt, or with bytes that are not its job's; and refusing any change to
+    a written credential but its status.
+  - The exact commitment constructions are pinned, and payloads are parsed strictly.
+  - `testenv.Verified` onboards a stand-in person to VERIFIED, for later batches.
+- **Mutation checks.** Seven, all caught in the end, three of them against the SQL triggers (re-applying
+  the migration for each).
+- **A mistake, corrected.** I first wrote `internal/crypto/commit` with a shell redirect, over the existing
+  Sprint 1.1 package, without reading it. Nothing imported it, so nothing broke, but a tested design was
+  replaced. It was restored from git and extended in a new file. The replacement had also been weaker: a
+  mutation dropping its domain tag survived, which the extension's pinned-construction test now catches.
+  New files only from here, and existing files are read before they are edited.
 
 ## Decisions Recorded Up Front
 

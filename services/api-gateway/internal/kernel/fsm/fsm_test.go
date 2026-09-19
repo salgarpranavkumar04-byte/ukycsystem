@@ -459,3 +459,31 @@ func TestAnInitialStateMayLoopOnItself(t *testing.T) {
 		t.Fatalf("Find(NEW, reserve) = %v, %v", tr, err)
 	}
 }
+
+// An initial state is not returned to from elsewhere — unless the design marks
+// it re-enterable: a creation state that is also a resting state, as a
+// credential is created ACTIVE and reinstated to ACTIVE.
+func TestOnlyAReenterableInitialStateIsReturnedTo(t *testing.T) {
+	back := Transition[st]{Trigger: "reopen", From: []st{sOpen}, To: sNew,
+		Actors: []ActorKind{ActorService}, Event: "Reopened", Audit: "REOPENED"}
+	def := valid()
+	def.Transitions = append(def.Transitions, back)
+	if _, err := New(def); err == nil || !strings.Contains(err.Error(), "initial states are reached only by creation") {
+		t.Fatalf("returning to a plain initial state: %v", err)
+	}
+	def = valid()
+	def.States[0].Reenterable = true
+	def.Transitions = append(def.Transitions, back)
+	m, err := New(def)
+	if err != nil {
+		t.Fatalf("returning to a re-enterable initial state: %v", err)
+	}
+	if tr, err := m.Find(sOpen, "reopen"); err != nil || tr.To != sNew {
+		t.Fatalf("Find(OPEN, reopen) = %v, %v", tr, err)
+	}
+	def = valid()
+	def.States[1].Reenterable = true
+	if _, err := New(def); err == nil || !strings.Contains(err.Error(), "re-enterable but not initial") {
+		t.Fatalf("a re-enterable intermediate state: %v", err)
+	}
+}

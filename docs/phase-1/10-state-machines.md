@@ -51,7 +51,7 @@
    7. inserts `domain_events`, `audit_records`, `outbox`, all in the same transaction.
 3. **Command idempotency.** Every command carries `command_id` (from the `Idempotency-Key`, the outbox message id, or the timer run id). `domain_events` has a unique `(aggregate_id, command_id)`. A replayed command returns the original outcome without re-applying.
 4. **Cross-aggregate transitions** in one transaction lock rows in a fixed order: `(tenant_id, aggregate_type_rank, id)`. Audit chain heads are locked in ascending `tenant_id` order.
-5. **Terminal states are immutable.** No transition leaves a terminal state. **Initial states are entered only by creation**, or by a loop on themselves: a transition that changes the row but not the state, such as a provisional block reserving its subject ([§30.9](#309-identity-block)). Kinds used below: `initial`, `intermediate`, `terminal`.
+5. **Terminal states are immutable.** No transition leaves a terminal state. **Initial states are entered only by creation**, or by a loop on themselves: a transition that changes the row but not the state, such as a provisional block reserving its subject ([§30.9](#309-identity-block)). The one exception is an initial state the table declares *re-enterable*, one that is also a resting state: a credential is created ACTIVE and reinstated to ACTIVE ([§30.13](#3013-credential)). Kinds used below: `initial`, `intermediate`, `terminal`.
 6. **Time** comes from PostgreSQL `now()` inside the transaction. Timers (sweepers) select due rows with `FOR UPDATE SKIP LOCKED` in batches.
 7. **Provider calls, signing calls and other I/O never run inside a transaction.** Workers claim outbox rows, mark leases, call out, and apply the result in a new transaction.
 8. **Structured errors:** `{code, message, retryable, request_id}` with codes `ILLEGAL_TRANSITION` (409), `PRECONDITION_FAILED` (422), `CONFLICT` (409, retryable), `FORBIDDEN` / `NOT_FOUND` (404 for non-owned).
@@ -620,6 +620,10 @@ stateDiagram-v2
 | RECEIPT_PENDING | COMPLETED | Receipt returned | SYS:issuance (from TRUST) | Receipt valid; key not revoked at receipt `log_seq`; block still `ACTIVE` | `STD` + insert `credentials` (signed bytes, signature, receipt, IssuerCredentialRecord refs) + status event ACTIVE + status list marked dirty | CredentialIssued | CREDENTIAL_ISSUED | WORKER(backoff ≤ 24 h) | NAT(credential_digest) | Block not ACTIVE → FAILED; signed-but-unissued digest recorded for reconciliation |
 | REQUESTED, PAYLOAD_ASSEMBLED, SIGNATURE_PENDING, RECEIPT_PENDING | FAILED | Non-retryable error or retry budget exhausted | SYS:issuance | — | `STD` + release status index; destroy C5 DEK; if signed: record `orphan_signature_digest` for reconciliation | IssuanceFailed | ISSUANCE_FAILED | NONE | CMD | Alert when a signature exists without a credential |
 | REQUESTED, PAYLOAD_ASSEMBLED | CANCELLED | Block suspended / revoked / closed, or issuer cancels | SYS:orchestrator / ISSUER | Not yet dispatched to agent | `STD` + release index; destroy C5 DEK | IssuanceCancelled | ISSUANCE_CANCELLED | CLIENT / NONE | IK / CMD | Already dispatched → cannot cancel; goes FAILED on completion check |
+
+**Implementation note (Sprint 1.5 batch 1).** `complete` emits `IssuanceCompleted` / `ISSUANCE_COMPLETED`.
+The credential it creates emits `CredentialIssued` in the same unit, and an event name belongs to one
+aggregate.
 
 ### 30.13 Credential
 
