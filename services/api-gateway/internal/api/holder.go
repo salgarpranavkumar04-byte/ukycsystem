@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"time"
 
@@ -227,4 +228,47 @@ func (h *Handlers) RevokeConsent(ctx context.Context, req generated.RevokeConsen
 		return nil, err
 	}
 	return generated.RevokeConsent200JSONResponse{HolderTransferJSONResponse: generated.HolderTransferJSONResponse(view)}, nil
+}
+
+// IssueChallenge implements the generated interface.
+func (h *Handlers) IssueChallenge(ctx context.Context, req generated.IssueChallengeRequestObject) (generated.IssueChallengeResponseObject, error) {
+	holder, err := h.holder(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c, err := h.deps.Transfers.IssueChallenge(ctx, holder, holderCommand(holder, req.Params.IdempotencyKey, "challenge"))
+	if err != nil {
+		return nil, holderError(err)
+	}
+	return generated.IssueChallenge201JSONResponse{
+		ChallengeId: c.ChallengeID, ServerNonce: c.ServerNonce, VisualCode: c.VisualCode,
+		ActiveSequence: c.ActiveSequence, RespondBy: c.RespondBy, MinCaptureMs: c.MinCaptureMS, MaxCaptureMs: c.MaxCaptureMS,
+	}, nil
+}
+
+// SubmitHolderCapture implements the generated interface.
+func (h *Handlers) SubmitHolderCapture(ctx context.Context, req generated.SubmitHolderCaptureRequestObject) (generated.SubmitHolderCaptureResponseObject, error) {
+	holder, err := h.holder(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, httpapi.Errorf(httpapi.CodeValidationFailed, "a capture has a body")
+	}
+	captureDigest, err := base64.RawURLEncoding.DecodeString(req.Body.CaptureDigest)
+	if err != nil {
+		return nil, httpapi.Errorf(httpapi.CodeValidationFailed, "capture_digest is base64url").WithCause(err)
+	}
+	if err := h.deps.Transfers.SubmitCapture(ctx, transfer.CaptureInput{
+		Holder: holder, ChallengeID: req.Body.ChallengeId, ServerNonce: req.Body.ServerNonce, VisualCode: req.Body.VisualCode,
+		Ref: req.Body.CaptureRef, Digest: captureDigest, DurationMS: req.Body.DurationMs,
+		CommandID: holderCommand(holder, req.Params.IdempotencyKey, "capture"),
+	}); err != nil {
+		return nil, holderError(err)
+	}
+	view, err := h.holderView(ctx, holder)
+	if err != nil {
+		return nil, err
+	}
+	return generated.SubmitHolderCapture200JSONResponse{HolderTransferJSONResponse: generated.HolderTransferJSONResponse(view)}, nil
 }

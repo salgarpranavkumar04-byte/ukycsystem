@@ -320,6 +320,11 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         `X-UKYC-Holder-CSRF` on every holder change; a transfer's end carries its consent with it; a
         development holder page at `/holder/`, dev only, on the platform origin. `verify.sh` 727 + 39;
         drills 23/23 and 25/25; 22 of 22 mutations caught.
+  - [x] Batch 6: holder verification. One challenge, one capture, evaluated for liveness and — only on
+        PASS — matched 1:1 against the issuer's reference, opened under `HOLDER_MATCH` and wiped; the
+        §18.2 outcome matrix, HG-CAPTURE, three attempts and the lineage lock; `HOLDER_VERIFIED` and
+        consent `GRANTED` in one unit. Provider Contract v1's platform side, with stand-ins for dev and
+        for tests. `verify.sh` 740 + 42; drills 23/23 and 25/25; 30 of 31 mutations caught.
 
 ## Decisions Log
 

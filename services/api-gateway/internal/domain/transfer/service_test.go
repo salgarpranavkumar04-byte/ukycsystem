@@ -33,7 +33,7 @@ func newWorld(t *testing.T, opts ...func(*transfer.Options)) world {
 	agents := s.Issuing(t)
 	issuer := s.IssuingTenant(t, false)
 	agents.Add(t, issuer.InstitutionID, "dev", issuer.CredentialKey, issuer.StatusKey)
-	o := transfer.Options{Env: "dev"}
+	o := transfer.Options{Env: "dev", Presence: testenv.Presence{}, References: s.References, Evidence: s.Checks}
 	for _, fn := range opts {
 		fn(&o)
 	}
@@ -336,8 +336,11 @@ func TestOnlyABoundActiveCredentialIsSelected(t *testing.T) {
 	must(t, w.svc.Select(ctx, transfer.SelectInput{Holder: sess2.Holder, Code: w.share(t, selectedBound).Code.QR, CommandID: uuid.NewString()}))
 	h, err := w.svc.Authenticate(ctx, sess2.Token)
 	must(t, err)
+	// A second selection is refused by where the transfer is, not by what the
+	// session may do: a holder carried further has not lost the right to the
+	// steps before, those steps are simply over.
 	err = w.svc.Select(ctx, transfer.SelectInput{Holder: h, Code: w.share(t, selectedBound).Code.QR, CommandID: uuid.NewString()})
-	if !fsm.IsCode(err, fsm.CodeForbidden) {
+	if reasonOf(err) != transfer.ReasonHolderScope || fsm.IsCode(err, fsm.CodeForbidden) {
 		t.Fatalf("selecting again from a SELECTED session: %v", err)
 	}
 }

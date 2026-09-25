@@ -149,11 +149,15 @@ Served on the platform origin. Cookie-bound holder session; CSP `frame-ancestors
 | POST | `/api/v1/holder/consents/{consent_id}/withdraw` | `VERIFIED_HOLDER` (new verified session) | Withdraw a consumed consent | IK |
 | POST | `/api/v1/holder/reliance-challenges` | `VERIFIED_HOLDER` | Challenge a link resulting from a listed consent ("this was not me") | IK |
 
-**Phase 1B implementation notes (group E, Sprint 1.6 batches 3 and 5).**
+**Phase 1B implementation notes (group E, Sprint 1.6 batches 3, 5 and 6).**
 
-- **Built:** open (redeem the request code), read, select (redeem the share code), cancel, and the
-  consent: read it, confirm or decline it, revoke it. Challenges, captures, withdrawal and the consent
-  list arrive with batches 6 and 8.
+- **Built:** open (redeem the request code), read, select (redeem the share code), cancel, the consent
+  (read it, confirm or decline it, revoke it), and holder verification: ask for a challenge, answer it
+  with one capture. Withdrawal and the consent list arrive with batch 8.
+- **The challenge** is shown once — nonce, visual code and active sequence — and kept only as digests.
+  One is live per transfer; asking again revokes the last. The capture carries the challenge id, the
+  nonce, the code the page displayed, a reference to the media, its SHA-256 and its duration. Nothing
+  of either evaluation reaches the relier: it sees a state, never a score, a distance or a capture.
 - **Authentication.** The cookie `ukyc_holder`: 256 bits, kept as SHA-256, `HttpOnly; Secure;
   SameSite=Strict; Path=/api/v1/holder`. A tenant key opens nothing here. Each route has a minimum scope.
 - **Every response** carries `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`,

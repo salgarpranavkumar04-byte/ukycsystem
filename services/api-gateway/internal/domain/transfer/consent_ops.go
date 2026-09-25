@@ -97,7 +97,7 @@ func (c consentRow) view() (ConsentView, error) {
 
 // Consent is the consent the holder is being asked for.
 func (s *Service) Consent(ctx context.Context, h Holder) (ConsentView, error) {
-	if h.Scope != ScopeSelected && h.Scope != ScopeVerifiedHolder {
+	if !h.AtLeast(ScopeSelected) {
 		return ConsentView{}, scopeError(ScopeSelected, h)
 	}
 	c, err := s.consentOf(ctx, s.db, h.TransferID)
@@ -129,7 +129,7 @@ func (s *Service) DenyConsent(ctx context.Context, in ConsentDecision) error {
 }
 
 func (s *Service) decideConsent(ctx context.Context, in ConsentDecision, capture bool) error {
-	if in.Holder.Scope != ScopeSelected {
+	if !in.Holder.AtLeast(ScopeSelected) {
 		return scopeError(ScopeSelected, in.Holder)
 	}
 	if in.CommandID == "" {
@@ -191,7 +191,7 @@ func (s *Service) decideConsent(ctx context.Context, in ConsentDecision, capture
 // RevokeConsent is the holder taking back a granted consent before it is used
 // (§30.14: HOLDER_VERIFIED or PRE_DISCLOSURE_ACCEPTED → CONSENT_REVOKED).
 func (s *Service) RevokeConsent(ctx context.Context, h Holder, commandID string) error {
-	if h.Scope != ScopeVerifiedHolder {
+	if !h.AtLeast(ScopeVerifiedHolder) {
 		return scopeError(ScopeVerifiedHolder, h)
 	}
 	if commandID == "" {

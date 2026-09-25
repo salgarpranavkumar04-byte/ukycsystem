@@ -64,6 +64,7 @@ func TestEveryConstructorRefusesToRunOutsideDev(t *testing.T) {
 				"match":     func() error { _, err := NewIdentityMatch(env, verification.ThresholdsV0); return err },
 				"documents": func() error { _, err := NewDocumentSource(env); return err },
 				"templates": func() error { _, err := NewTemplateExtractor(env); return err },
+				"presence":  func() error { _, err := NewPresence(env, verification.ThresholdsV0); return err },
 				"all":       func() error { _, err := All(env, verification.ThresholdsV0); return err },
 			}
 			for name, build := range builds {

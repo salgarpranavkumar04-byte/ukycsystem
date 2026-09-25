@@ -34,7 +34,7 @@ without either bank learning more than the design allows. By the end of the spri
 | 3 | T-CN, T-TR-20 (part), EP1–EP2 | ✅ **Codes and holder sessions.** Bank B's request (`POST /credential-transfer-sessions`: `can_rely`, catalogued purpose, a 128-bit `rp_nonce` it has not used, no holder identifier) with a request code. Bank A's share code (`POST /credentials/{id}/share-codes`). Request-code redemption opens a cookie-bound holder session. Share-code redemption selects the credential: bound, not throttled, and recorded in Bank A's chain without the relier. Codes are stored hashed, answer a uniform 404, count attempts and are rate-limited (fail-closed). The projection, cancellation and expiry sweeps |
 | 4 | T-TR-04, -05, -06, -10, -11; HG-CRED-*, HG-ENV, HG-ASSURANCE | ✅ **Validation.** The transfer worker runs the isolated verifier over a snapshot read through the `ukyc_verifier` role, then evaluates status from the anchored list, validity and assurance. It records `CREDENTIAL_AUTHENTICITY` and `CREDENTIAL_VALIDITY` evidence. UNKNOWN is retried three times over at least two minutes, then `INCONCLUSIVE`. On success the consent artefact is `REQUESTED` |
 | 5 | T-CN-01, -06, T-TR-01, -15 | ✅ **Consent and the holder page.** Platform catalogues for purposes and consent text; the rendered text and its digest; capture, decline and revocation before authorization. A minimal development holder page on the platform origin, with the §24.6 headers and an anti-CSRF token |
-| 6 | T-TR-02, -03, -09, -12, -13, -14, -22 (throttle); T-CN-02; HG-CAPTURE, HG-LIVE-PRES, HG-HOLDER | **Holder verification.** A single-use challenge embedding the consent artefact's digest; a capture bound to it (digest, duration, no duplicate). Stand-in presentation liveness first; then, only on PASS, a 1:1 match against the reference, unwrapped under `HOLDER_MATCH`. The outcome matrix (§18.2), three attempts, and the lineage throttle. `HOLDER_VERIFIED` and consent `GRANTED` in one unit |
+| 6 | T-TR-02, -03, -09, -12, -13, -14, -22 (throttle); T-CN-02; HG-CAPTURE, HG-LIVE-PRES, HG-HOLDER | ✅ **Holder verification.** A single-use challenge embedding the consent artefact's digest; a capture bound to it (digest, duration, no duplicate). Stand-in presentation liveness first; then, only on PASS, a 1:1 match against the reference, unwrapped under `HOLDER_MATCH`. The outcome matrix (§18.2), three attempts, and the lineage throttle. `HOLDER_VERIFIED` and consent `GRANTED` in one unit |
 | 7 | T-TR-07, -17; HG-ISSUER-TRUST, HG-RELIANCE-BASIS | **Pre-disclosure and authorization.** The policy's `relying` section (accepted issuers per purpose, allowed provider classes, reliance basis refused, status freshness). A `PRE_DISCLOSURE` decision. The §15.7 re-checks. A presentation receipt signed by the trust agent's root-certified `presentation_binding` key (its own agent schema). Authorization `ISSUED`, consent `CONSUMED` and evidence consumed, in one unit |
 | 8 | T-TR-08, -16, -18, -21; EP6 | **Delivery.** A delivery made `AVAILABLE`. Retrieval re-checks at release, unwraps only the disclosed claims under `MATERIALIZATION`, and re-encrypts them under Bank B's `pii` KEK; a repeat retrieval returns the stored copy. Withdrawal after consumption revokes the delivery and invalidates the authorization. Credential status changes, key compromise and institution suspension invalidate open authorizations (carried from Sprint 1.5). Expiry sweeps |
 | 9 | T-AZ-03, T-AZ-04, T-TR-20, T-TR-23, T-CA-01…04 | **API and security.** Groups D, E and F in the contract and the routes table; holder scopes; the BOLA suite; the projection over every terminal; issuer blindness across events, audit and records; cache and Valkey failure behaviour |
@@ -276,6 +276,65 @@ domain; 3b, the API.
   was masked by the service's own (the test now asserts which layer refused, which also closes batch
   3b's survivor), nothing exercised a consent past its validity, and nothing ended a transfer that had a
   consent to take with it.
+
+
+**Practical note on Batch 6 (holder verification).**
+
+- **One capture, evaluated twice.** `POST …/challenges` draws a challenge — a 128-bit nonce, a
+  four-character visual code and an active sequence, kept only as digests, one live per transfer, and
+  carrying the consent artefact's digest (control C5). `POST …/captures` answers it, and the platform
+  evaluates liveness first and the 1:1 match **only on PASS**: matching a spoof would make the matcher
+  an oracle for "does this media resemble the subject". Both evidence records carry the same
+  `capture_id` and `challenge_id`, which the platform issues — never the provider.
+- **HG-CAPTURE is the provider's to assert and the platform's to judge.** The provider reports the code
+  and sequence it saw, whether one face was there throughout, and whether the match was computed over
+  the frames liveness was; the platform compares the echo with the challenge it issued. A capture that
+  fails any of it is `LIVENESS_FAILED(CAPTURE_INTEGRITY)`, including the split capture of 00 C1.
+- **Provider Contract v1, platform side** (`transfer.PresentationProvider`). It reports signals and
+  assertions; thresholds (`ThresholdsV0`), the outcome matrix and every state change are the platform's.
+  Phase 1 has two stand-ins — the dev `standin.Presence`, in two halves with a signed, nonce-echoing
+  response like every other stand-in, and `testenv.Presence` for tests that run without the dev tag.
+  The engine's adapter and the contract files stay in P1.12 (Sprint 1.8).
+- **The issuer's reference is opened for one comparison** (`biometricref.ForCredential`): ACTIVE only,
+  under `HOLDER_MATCH`, the issuer's own biometric key, and wiped after the call. The unwrap is on the
+  **issuer's** chain with the purpose of use; the transfer and the relier are not in it, so a bank
+  cannot learn where its customer went. A reference that is not ACTIVE is `UNKNOWN`, not a mismatch:
+  the transfer is `INCONCLUSIVE` and the holder is told to refresh with their bank.
+- **Attempts and the throttle** (§15.8). Each capture spends an attempt, counted in the same unit as the
+  outcome; three is the cap, and `UNKNOWN` at the cap is `INCONCLUSIVE`. A lineage that has failed five
+  times in a day, across every relier, is locked (`HOLDER_VERIFICATION_LOCK`) — counted from the
+  transfers themselves, so there is no new table and no relier can read it. The holder's notice through
+  the issuer channel is P1.11.
+- **The design counts attempts on the retry transition; the code counts them at the capture.** The cap
+  a holder meets is the same, and a crash between evaluating and settling cannot leave an attempt
+  uncounted while the challenge is spent.
+- **What is rejected before evaluation** (§17.1) — a challenge that is not live, a nonce or visual code
+  that is not the one issued, a duration outside the bounds, a digest that is not a SHA-256 or that some
+  capture has used already — spends nothing: no attempt, no state change, no evidence. Neither does a
+  provider that cannot answer, so the same challenge can be answered once it is back.
+- **`HOLDER_VERIFIED` and `GRANTED` are one unit** (B3), with `holder_verified_at`, the holder session
+  widened to `VERIFIED_HOLDER`, and both evidence records. Only from that point does the relier learn
+  that a holder was verified and which institution verified them (§15.6).
+- **The match is of the face liveness tracked** (contract P5). The platform passes the liveness
+  evaluation's `face_track_id` as the probe and refuses a match that comes back tracking another face:
+  `LIVENESS_FAILED(CAPTURE_INTEGRITY)`, because a match of a second face in the same frames says nothing
+  about who was there. Both evidence records carry the track id in their signals.
+- **Tests.** The happy path with both evidence records, the challenge spent, and the relier's view
+  before and after; the outcome matrix, each failure with its reason, its evidence and its revoked
+  consent; three unknown attempts to `INCONCLUSIVE`; six rejected uploads that change nothing; a
+  superseded challenge; a suspended block's reference; the issuer's audit of the unwrap, which names
+  neither relier nor transfer; the lineage lock, with the credential untouched; a provider outage; and,
+  now reachable, a verified holder taking their consent back. Over HTTP: challenge, capture,
+  `HOLDER_VERIFIED`, and a relier's view that names nothing of the capture. A counting provider proves
+  that a rejected capture reaches no provider at all.
+- **Mutation checks.** Thirty-one, thirty caught, after four gaps gained tests: nothing had answered a
+  challenge too late, nothing distinguished a duplicate capture refused before evaluation from one the
+  database caught after it, nothing read the tracked face out of the evidence, and a second capture
+  after verification was refused for a reason no test pinned down.
+  - One survives: the guard that the consent a challenge was issued for is still the captured consent
+    with the same artefact digest (control C5). Nothing in the present flow can move a consent while its
+    transfer waits for a capture, so the guard is defence against a path that does not exist yet. It
+    stays, because the day one does exist is not the day to discover the guard was missing.
 
 
 ## Decisions Recorded Up Front

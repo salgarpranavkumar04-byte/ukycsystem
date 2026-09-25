@@ -125,6 +125,8 @@ var Routes = map[string]RouteSpec{
 	"POST /api/v1/holder/sessions/current/cancel":               {Holder: transfer.ScopeEngaged, Idempotent: true},
 	"GET /api/v1/holder/sessions/current/consent":               {Holder: transfer.ScopeSelected},
 	"POST /api/v1/holder/sessions/current/consent":              {Holder: transfer.ScopeSelected, Idempotent: true},
+	"POST /api/v1/holder/sessions/current/challenges":           {Holder: transfer.ScopeSelected, Idempotent: true},
+	"POST /api/v1/holder/sessions/current/captures":             {Holder: transfer.ScopeSelected, Idempotent: true},
 	"POST /api/v1/holder/sessions/current/consent:revoke":       {Holder: transfer.ScopeVerifiedHolder, Idempotent: true},
 	// The development holder page itself, which is no API operation.
 	HolderPageRoute: {Public: true},
@@ -191,8 +193,6 @@ func holderHeaders(w http.ResponseWriter) {
 	h.Set("Cache-Control", "no-store")
 }
 
-var scopeRank = map[transfer.Scope]int{transfer.ScopeEngaged: 1, transfer.ScopeSelected: 2, transfer.ScopeVerifiedHolder: 3}
-
 // protectHolder protects a holder route: its headers, the redemption limit
 // (failing closed), an Idempotency-Key, and the holder session at the route's
 // scope. The idempotency key is not stored: a holder is no API principal, and
@@ -239,7 +239,7 @@ func protectHolder(o ProtectOptions, spec RouteSpec, next http.Handler) http.Han
 			httpapi.Write(w, r, logger, httpapi.Errorf(httpapi.CodeUnauthenticated, "the holder session is not valid").WithCause(err))
 			return
 		}
-		if scopeRank[holder.Scope] < scopeRank[spec.Holder] {
+		if !holder.AtLeast(spec.Holder) {
 			httpapi.Write(w, r, logger, httpapi.Errorf(httpapi.CodeForbidden, "this step needs a holder session at %s", spec.Holder).
 				WithDetails(map[string]string{"reason_code": transfer.ReasonHolderScope}))
 			return

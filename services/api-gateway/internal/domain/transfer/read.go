@@ -129,15 +129,22 @@ func HolderProjection(ctx context.Context, db Reader, h Holder) (HolderView, err
 		state  string
 		reason *string
 	)
+	// The scope is read with the transfer, not taken from the session as the
+	// request began: a step that widens it — holder verification — must show
+	// the holder what they may now do.
+	var scope string
 	err := db.QueryRow(ctx, `
-		SELECT t.state, t.terminal_reason_code, i.display_name, t.purpose_code, t.requested_claims, t.link_only, t.expires_at
-		  FROM credential_transfer_sessions t JOIN institutions i ON i.institution_id = t.relying_institution_id
-		 WHERE t.transfer_session_id = $1`, h.TransferID).Scan(
-		&state, &reason, &v.RecipientName, &v.Purpose, &v.RequestedClaims, &v.LinkOnly, &v.ExpiresAt)
+		SELECT t.state, t.terminal_reason_code, i.display_name, t.purpose_code, t.requested_claims, t.link_only, t.expires_at,
+		       s.scope
+		  FROM credential_transfer_sessions t
+		  JOIN institutions i ON i.institution_id = t.relying_institution_id
+		  JOIN holder_sessions s ON s.holder_session_id = $2
+		 WHERE t.transfer_session_id = $1`, h.TransferID, h.SessionID).Scan(
+		&state, &reason, &v.RecipientName, &v.Purpose, &v.RequestedClaims, &v.LinkOnly, &v.ExpiresAt, &scope)
 	if err != nil {
 		return HolderView{}, fmt.Errorf("transfer: read the holder's transfer: %w", err)
 	}
-	v.State = State(state)
+	v.State, v.Scope = State(state), Scope(scope)
 	if reason != nil {
 		v.ReasonCode = *reason
 	}

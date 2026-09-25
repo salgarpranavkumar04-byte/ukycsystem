@@ -5,6 +5,9 @@
 
 const api = "/api/v1/holder/sessions";
 let view = null; // the last HolderTransferView, which holds the csrf token
+// The challenge is shown once. The page keeps it only until the capture that
+// answers it, and never stores it.
+let challenge = null;
 
 const el = (id) => document.getElementById(id);
 const show = (id, on) => { el(id).hidden = !on; };
@@ -49,6 +52,8 @@ function render(next) {
   show("open", false);
   show("transfer", true);
   show("select", view.scope === "ENGAGED" && view.state === "REQUESTED");
+  show("verify", view.state === "CONSENT_CAPTURED" || view.state === "HOLDER_VERIFICATION_PENDING");
+  show("challenge", challenge !== null);
   show("granted", view.scope === "VERIFIED_HOLDER");
   el("cancel-button").hidden = view.state.startsWith("TRANSFER_") || view.state === "MATERIALIZED";
   if (view.state === "CREDENTIAL_VALIDATED") {
@@ -89,6 +94,40 @@ on("capture-button", () => call(api + "/current/consent", {
 on("deny-button", () => call(api + "/current/consent", { body: { decision: "DENY" } }));
 on("revoke-button", () => call(api + "/current/consent:revoke", { body: {} }));
 on("cancel-button", () => call(api + "/current/cancel", { body: {} }));
+
+el("challenge-button").addEventListener("click", async () => {
+  say("");
+  try {
+    challenge = await call(api + "/current/challenges", { body: {} });
+    el("visual-code").textContent = challenge.visual_code;
+    el("active-sequence").textContent = challenge.active_sequence.join(", ");
+    render(await call(api + "/current"));
+  } catch (err) {
+    say(err.message);
+  }
+});
+
+async function digestOf(text) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return btoa(String.fromCharCode(...new Uint8Array(bytes)))
+    .replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+on("capture-button", async () => {
+  if (!challenge) throw new Error("Ask for a challenge first.");
+  const ref = el("capture-ref").value.trim();
+  const body = {
+    challenge_id: challenge.challenge_id,
+    server_nonce: challenge.server_nonce,
+    visual_code: challenge.visual_code,
+    capture_ref: ref,
+    capture_digest: await digestOf(ref + ":" + challenge.challenge_id),
+    duration_ms: 5000,
+  };
+  challenge = null;
+  show("challenge", false);
+  return call(api + "/current/captures", { body });
+});
 
 // A holder who reloads the page keeps their session.
 call(api + "/current").then(render).catch(() => {});

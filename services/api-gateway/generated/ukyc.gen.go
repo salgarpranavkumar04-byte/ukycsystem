@@ -1241,6 +1241,21 @@ type AuditRecordView struct {
 	ThresholdsVersion *string `json:"thresholds_version,omitempty"`
 }
 
+// CaptureChallengeView A challenge, shown once. The page displays the visual code during the capture and asks for the active sequence; the capture that answers it carries both back.
+type CaptureChallengeView struct {
+	ActiveSequence []string           `json:"active_sequence"`
+	ChallengeId    openapi_types.UUID `json:"challenge_id"`
+	MaxCaptureMs   int                `json:"max_capture_ms"`
+	MinCaptureMs   int                `json:"min_capture_ms"`
+	RespondBy      time.Time          `json:"respond_by"`
+
+	// ServerNonce 128 random bits
+	ServerNonce string `json:"server_nonce"`
+
+	// VisualCode Shown on screen during the capture
+	VisualCode string `json:"visual_code"`
+}
+
 // CheckList defines model for CheckList.
 type CheckList struct {
 	Checks []CheckView `json:"checks"`
@@ -1496,6 +1511,21 @@ type HealthResponse struct {
 	Postgres string `json:"postgres"`
 	Status   string `json:"status"`
 	Valkey   string `json:"valkey"`
+}
+
+// HolderCaptureSubmission defines model for HolderCaptureSubmission.
+type HolderCaptureSubmission struct {
+	// CaptureDigest base64url SHA-256 of the capture
+	CaptureDigest string `json:"capture_digest"`
+
+	// CaptureRef The channel's reference for the capture. Phase 1 carries no media; in development this names a stand-in person's capture.
+	CaptureRef  string             `json:"capture_ref"`
+	ChallengeId openapi_types.UUID `json:"challenge_id"`
+	DurationMs  int                `json:"duration_ms"`
+	ServerNonce string             `json:"server_nonce"`
+
+	// VisualCode The code the page showed during the capture
+	VisualCode string `json:"visual_code"`
 }
 
 // HolderConsentView The consent text the platform renders from its own catalogue, and the digest of it. A confirmation presents that digest, so what is recorded is what was shown.
@@ -2256,6 +2286,28 @@ type CancelHolderSessionParams struct {
 	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
 }
 
+// SubmitHolderCaptureParams defines parameters for SubmitHolderCapture.
+type SubmitHolderCaptureParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XUKYCHolderCSRF The csrf_token of the holder's own view, sent back on every change. The gateway checks it before the handler runs, so a cross-site request carrying only the cookie is refused (§23.4, B5).
+	XUKYCHolderCSRF HolderCSRF `json:"X-UKYC-Holder-CSRF"`
+
+	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
+	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
+}
+
+// IssueChallengeParams defines parameters for IssueChallenge.
+type IssueChallengeParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XUKYCHolderCSRF The csrf_token of the holder's own view, sent back on every change. The gateway checks it before the handler runs, so a cross-site request carrying only the cookie is refused (§23.4, B5).
+	XUKYCHolderCSRF HolderCSRF `json:"X-UKYC-Holder-CSRF"`
+
+	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
+	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
+}
+
 // GetConsentParams defines parameters for GetConsent.
 type GetConsentParams struct {
 	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
@@ -2434,6 +2486,9 @@ type SuspendCredentialJSONRequestBody = LifecycleRequest
 // OpenHolderSessionJSONRequestBody defines body for OpenHolderSession for application/json ContentType.
 type OpenHolderSessionJSONRequestBody = RequestCodeRedemption
 
+// SubmitHolderCaptureJSONRequestBody defines body for SubmitHolderCapture for application/json ContentType.
+type SubmitHolderCaptureJSONRequestBody = HolderCaptureSubmission
+
 // DecideConsentJSONRequestBody defines body for DecideConsent for application/json ContentType.
 type DecideConsentJSONRequestBody = ConsentDecision
 
@@ -2556,6 +2611,12 @@ type ServerInterface interface {
 	// CancelHolderSession The holder cancels the transfer before authorization
 	// (POST /api/v1/holder/sessions/current/cancel)
 	CancelHolderSession(w http.ResponseWriter, r *http.Request, params CancelHolderSessionParams)
+	// SubmitHolderCapture The holder answers the challenge with one capture (scope SELECTED). It is evaluated for liveness and, only if a live person was there, matched 1:1 against the issuer's reference. The answer is a state, never a score or a distance.
+	// (POST /api/v1/holder/sessions/current/captures)
+	SubmitHolderCapture(w http.ResponseWriter, r *http.Request, params SubmitHolderCaptureParams)
+	// IssueChallenge The holder asks for a capture challenge (scope SELECTED). The code and the nonce are shown once; only their digests are kept. One challenge is live per transfer, and asking again ends the last.
+	// (POST /api/v1/holder/sessions/current/challenges)
+	IssueChallenge(w http.ResponseWriter, r *http.Request, params IssueChallengeParams)
 	// GetConsent The consent text the platform renders for this transfer, and the digest that confirms it (scope SELECTED)
 	// (GET /api/v1/holder/sessions/current/consent)
 	GetConsent(w http.ResponseWriter, r *http.Request, params GetConsentParams)
@@ -3826,6 +3887,172 @@ func (siw *ServerInterfaceWrapper) CancelHolderSession(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CancelHolderSession(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SubmitHolderCapture operation middleware
+func (siw *ServerInterfaceWrapper) SubmitHolderCapture(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SubmitHolderCaptureParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-UKYC-Holder-CSRF" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-UKYC-Holder-CSRF")]; found {
+		var XUKYCHolderCSRF HolderCSRF
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-UKYC-Holder-CSRF", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-UKYC-Holder-CSRF", valueList[0], &XUKYCHolderCSRF, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+			return
+		}
+
+		params.XUKYCHolderCSRF = XUKYCHolderCSRF
+
+	} else {
+		err := fmt.Errorf("Header parameter X-UKYC-Holder-CSRF is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+		return
+	}
+
+	{
+		var cookie *http.Cookie
+
+		if cookie, err = r.Cookie("ukyc_holder"); err == nil {
+			var value HolderSession
+			err = runtime.BindStyledParameterWithOptions("simple", "ukyc_holder", cookie.Value, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ukyc_holder", Err: err})
+				return
+			}
+			params.UkycHolder = &value
+
+		}
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SubmitHolderCapture(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// IssueChallenge operation middleware
+func (siw *ServerInterfaceWrapper) IssueChallenge(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params IssueChallengeParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-UKYC-Holder-CSRF" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-UKYC-Holder-CSRF")]; found {
+		var XUKYCHolderCSRF HolderCSRF
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-UKYC-Holder-CSRF", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-UKYC-Holder-CSRF", valueList[0], &XUKYCHolderCSRF, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+			return
+		}
+
+		params.XUKYCHolderCSRF = XUKYCHolderCSRF
+
+	} else {
+		err := fmt.Errorf("Header parameter X-UKYC-Holder-CSRF is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+		return
+	}
+
+	{
+		var cookie *http.Cookie
+
+		if cookie, err = r.Cookie("ukyc_holder"); err == nil {
+			var value HolderSession
+			err = runtime.BindStyledParameterWithOptions("simple", "ukyc_holder", cookie.Value, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ukyc_holder", Err: err})
+				return
+			}
+			params.UkycHolder = &value
+
+		}
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.IssueChallenge(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5440,6 +5667,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/cancel", wrapper.CancelHolderSession)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/holder/sessions/current/consent", wrapper.GetConsent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/consent", wrapper.DecideConsent)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/challenges", wrapper.IssueChallenge)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/captures", wrapper.SubmitHolderCapture)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/consent:revoke", wrapper.RevokeConsent)
 
 	return m
@@ -6428,6 +6657,85 @@ type CancelHolderSessiondefaultJSONResponse struct {
 }
 
 func (response CancelHolderSessiondefaultJSONResponse) VisitCancelHolderSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SubmitHolderCaptureRequestObject struct {
+	Params SubmitHolderCaptureParams
+	Body   *SubmitHolderCaptureJSONRequestBody
+}
+
+type SubmitHolderCaptureResponseObject interface {
+	VisitSubmitHolderCaptureResponse(w http.ResponseWriter) error
+}
+
+type SubmitHolderCapture200JSONResponse struct{ HolderTransferJSONResponse }
+
+func (response SubmitHolderCapture200JSONResponse) VisitSubmitHolderCaptureResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SubmitHolderCapturedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response SubmitHolderCapturedefaultJSONResponse) VisitSubmitHolderCaptureResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IssueChallengeRequestObject struct {
+	Params IssueChallengeParams
+}
+
+type IssueChallengeResponseObject interface {
+	VisitIssueChallengeResponse(w http.ResponseWriter) error
+}
+
+type IssueChallenge201JSONResponse CaptureChallengeView
+
+func (response IssueChallenge201JSONResponse) VisitIssueChallengeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IssueChallengedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response IssueChallengedefaultJSONResponse) VisitIssueChallengeResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -7747,6 +8055,12 @@ type StrictServerInterface interface {
 	// CancelHolderSession The holder cancels the transfer before authorization
 	// (POST /api/v1/holder/sessions/current/cancel)
 	CancelHolderSession(ctx context.Context, request CancelHolderSessionRequestObject) (CancelHolderSessionResponseObject, error)
+	// SubmitHolderCapture The holder answers the challenge with one capture (scope SELECTED). It is evaluated for liveness and, only if a live person was there, matched 1:1 against the issuer's reference. The answer is a state, never a score or a distance.
+	// (POST /api/v1/holder/sessions/current/captures)
+	SubmitHolderCapture(ctx context.Context, request SubmitHolderCaptureRequestObject) (SubmitHolderCaptureResponseObject, error)
+	// IssueChallenge The holder asks for a capture challenge (scope SELECTED). The code and the nonce are shown once; only their digests are kept. One challenge is live per transfer, and asking again ends the last.
+	// (POST /api/v1/holder/sessions/current/challenges)
+	IssueChallenge(ctx context.Context, request IssueChallengeRequestObject) (IssueChallengeResponseObject, error)
 	// GetConsent The consent text the platform renders for this transfer, and the digest that confirms it (scope SELECTED)
 	// (GET /api/v1/holder/sessions/current/consent)
 	GetConsent(ctx context.Context, request GetConsentRequestObject) (GetConsentResponseObject, error)
@@ -8623,6 +8937,65 @@ func (sh *strictHandler) CancelHolderSession(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CancelHolderSessionResponseObject); ok {
 		if err := validResponse.VisitCancelHolderSessionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SubmitHolderCapture operation middleware
+func (sh *strictHandler) SubmitHolderCapture(w http.ResponseWriter, r *http.Request, params SubmitHolderCaptureParams) {
+	var request SubmitHolderCaptureRequestObject
+
+	request.Params = params
+
+	var body SubmitHolderCaptureJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SubmitHolderCapture(ctx, request.(SubmitHolderCaptureRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SubmitHolderCapture")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SubmitHolderCaptureResponseObject); ok {
+		if err := validResponse.VisitSubmitHolderCaptureResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// IssueChallenge operation middleware
+func (sh *strictHandler) IssueChallenge(w http.ResponseWriter, r *http.Request, params IssueChallengeParams) {
+	var request IssueChallengeRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.IssueChallenge(ctx, request.(IssueChallengeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "IssueChallenge")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(IssueChallengeResponseObject); ok {
+		if err := validResponse.VisitIssueChallengeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

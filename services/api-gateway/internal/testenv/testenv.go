@@ -170,7 +170,8 @@ func New(t testing.TB) *Stack {
 	registryID := "testenv-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
 	s.Registry, err = trust.NewLog(s.App, pool, s.Signer, s.Roots, registryID, s.Platform, "svc_trust")
 	must(t, err)
-	s.Transfers, err = transfer.NewService(s.App, pool, s.Digests, s.Platform, "svc_transfer", transfer.Options{Env: "dev"})
+	s.Transfers, err = transfer.NewService(s.App, pool, s.Digests, s.Platform, "svc_transfer", transfer.Options{
+		Env: "dev", Presence: Presence{}, References: s.References, Evidence: s.Checks})
 	must(t, err)
 	s.Limiter = ratelimit.NewMemory()
 	// The verifier's own pool, as the gateway builds it: it may read the

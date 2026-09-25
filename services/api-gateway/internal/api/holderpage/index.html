@@ -37,6 +37,19 @@
     <button id="deny-button">No</button>
   </section>
 
+  <section id="verify" hidden>
+    <h2>Proving it is you</h2>
+    <p>The platform will check that a live person is here, and that it is you.</p>
+    <button id="challenge-button">Start</button>
+    <div id="challenge" hidden>
+      <p>Show this code to the camera: <strong id="visual-code"></strong></p>
+      <p>Do this, in order: <span id="active-sequence"></span></p>
+      <label for="capture-ref">Development capture (the person being captured)</label>
+      <input id="capture-ref" autocomplete="off" spellcheck="false">
+      <button id="capture-button">Send the capture</button>
+    </div>
+  </section>
+
   <section id="granted" hidden>
     <h2>You have agreed</h2>
     <p>You can take this back until it is used.</p>

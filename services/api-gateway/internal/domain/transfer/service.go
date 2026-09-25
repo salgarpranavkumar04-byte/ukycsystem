@@ -18,6 +18,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/consent"
 	"ukyc/services/api-gateway/internal/domain/institution"
 	"ukyc/services/api-gateway/internal/domain/trust"
+	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
 )
@@ -55,6 +56,14 @@ const (
 	ScopeSelected       Scope = "SELECTED"
 	ScopeVerifiedHolder Scope = "VERIFIED_HOLDER"
 )
+
+// scopeRank is that order, and the only place it is written down.
+var scopeRank = map[Scope]int{ScopeEngaged: 1, ScopeSelected: 2, ScopeVerifiedHolder: 3}
+
+// AtLeast reports whether a session has been carried as far as a step needs.
+// A step asks for the scope it needs, never for the exact scope: a holder the
+// platform has verified has passed everything a chosen credential needed.
+func (h Holder) AtLeast(need Scope) bool { return scopeRank[h.Scope] >= scopeRank[need] }
 
 // Reason codes.
 const (
@@ -98,6 +107,25 @@ type Options struct {
 	CodeAttempts int
 	// SharesPerHour bounds share-code redemptions per credential (10).
 	SharesPerHour int
+
+	// Presence evaluates transfer-time captures, References opens the issuer's
+	// enrolled template for one match, and Evidence records what they found.
+	// Without all three a holder cannot be verified, and the holder channel
+	// says so rather than pretending: Phase 1 has stand-ins, and the liveness
+	// engine's adapter is P1.12.
+	Presence   PresentationProvider
+	References ReferenceSource
+	Evidence   *verification.Checks
+	// HolderAttempts is how many captures one transfer may carry (3, §15.8),
+	// and LineageFailures how many failed verifications a credential lineage
+	// may gather in a day, across every relier, before it is locked (5).
+	HolderAttempts  int
+	LineageFailures int
+	// ChallengeTTL is how long a challenge may be answered (2 min), and the
+	// capture bounds are how long a capture may last (§17.1).
+	ChallengeTTL time.Duration
+	MinCaptureMS int
+	MaxCaptureMS int
 }
 
 func (o *Options) defaults() {
@@ -115,6 +143,21 @@ func (o *Options) defaults() {
 	}
 	if o.CodeAttempts == 0 {
 		o.CodeAttempts = 5
+	}
+	if o.HolderAttempts == 0 {
+		o.HolderAttempts = 3
+	}
+	if o.LineageFailures == 0 {
+		o.LineageFailures = 5
+	}
+	if o.ChallengeTTL == 0 {
+		o.ChallengeTTL = 2 * time.Minute
+	}
+	if o.MinCaptureMS == 0 {
+		o.MinCaptureMS = 3000
+	}
+	if o.MaxCaptureMS == 0 {
+		o.MaxCaptureMS = 15000
 	}
 	if o.SharesPerHour == 0 {
 		o.SharesPerHour = 10
@@ -155,7 +198,11 @@ func Lock(transferID uuid.UUID, platform uuid.UUID) applier.LockRef {
 func (s *Service) lock(transferID uuid.UUID) applier.LockRef { return Lock(transferID, s.platform) }
 
 func codeLock(m interface{ Name() string }, table string, tenant, id uuid.UUID) applier.LockRef {
-	return applier.LockRef{Ref: applier.Ref{TenantID: tenant, AggregateType: m.Name(), ID: id}, Table: table, IDColumn: "code_id"}
+	idColumn := "code_id"
+	if table == "capture_challenges" {
+		idColumn = "challenge_id"
+	}
+	return applier.LockRef{Ref: applier.Ref{TenantID: tenant, AggregateType: m.Name(), ID: id}, Table: table, IDColumn: idColumn}
 }
 
 // ---------------------------------------------------------------- requests (EP1)
@@ -569,7 +616,7 @@ func (s *Service) Select(ctx context.Context, in SelectInput) error {
 	if strings.TrimSpace(in.CommandID) == "" {
 		return errors.New("transfer: selecting names its command")
 	}
-	if in.Holder.Scope != ScopeEngaged {
+	if !in.Holder.AtLeast(ScopeEngaged) {
 		return scopeError(ScopeEngaged, in.Holder)
 	}
 	// A holder's retry is the same selection, not a second one. The code it

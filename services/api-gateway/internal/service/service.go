@@ -72,6 +72,11 @@ type Settings struct {
 	// means no holder reference is enrolled: until the liveness engine's
 	// adapter (P1.12), only the development stand-in provides one.
 	Templates biometricref.TemplateExtractor
+	// Presence evaluates transfer-time captures: liveness, and the 1:1 match
+	// against the issuer's reference. Nil means the holder channel cannot
+	// verify a holder and says so; the liveness engine's adapter is P1.12, and
+	// until then only the development stand-in answers.
+	Presence transfer.PresentationProvider
 
 	// Tenants restricts every piece of background work — the outbox relay and
 	// the sweeps — to these tenants. Empty means all of them, which is what a
@@ -321,7 +326,8 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		if gov, err = trust.NewGovernance(trustLog); err != nil {
 			return nil, err
 		}
-		if transfers, err = transfer.NewService(app, pool, digests, platform, "svc_transfer", transfer.Options{Env: s.Env}); err != nil {
+		if transfers, err = transfer.NewService(app, pool, digests, platform, "svc_transfer", transfer.Options{
+			Env: s.Env, Presence: s.Presence, References: references, Evidence: checks}); err != nil {
 			return nil, err
 		}
 		if verifierPool, err = db.VerifierPool(ctx, pool); err != nil {

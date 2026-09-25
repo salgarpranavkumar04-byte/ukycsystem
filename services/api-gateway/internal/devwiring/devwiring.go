@@ -17,8 +17,9 @@ import (
 )
 
 // Extend adds the stand-in evidence providers, their routes, the stand-in
-// document source and the stand-in template extractor, which enrolls holder
-// references at initial KYC. The stand-ins refuse to build unless the
+// document source, the stand-in template extractor, which enrolls holder
+// references at initial KYC, and the stand-in presence provider, which
+// evaluates transfer-time captures. The stand-ins refuse to build unless the
 // environment is dev.
 func Extend(_ context.Context, _ *pgxpool.Pool, s *service.Settings) error {
 	set, err := standin.All(s.Env, verification.ThresholdsV0)
@@ -47,7 +48,12 @@ func Extend(_ context.Context, _ *pgxpool.Pool, s *service.Settings) error {
 		return err
 	}
 	s.Source = source
-	s.Templates, err = standin.NewTemplateExtractor(s.Env)
+	if s.Templates, err = standin.NewTemplateExtractor(s.Env); err != nil {
+		return err
+	}
+	// Transfer-time capture evaluation: liveness for a presentation and the
+	// 1:1 holder match. The liveness engine's adapter replaces it in P1.12.
+	s.Presence, err = standin.NewPresence(s.Env, verification.ThresholdsV0)
 	return err
 }
 

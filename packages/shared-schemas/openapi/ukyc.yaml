@@ -752,6 +752,38 @@ paths:
         '200': { $ref: '#/components/responses/HolderTransfer' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/holder/sessions/current/challenges:
+    post:
+      summary: >
+        The holder asks for a capture challenge (scope SELECTED). The code and the nonce are shown once;
+        only their digests are kept. One challenge is live per transfer, and asking again ends the last.
+      operationId: IssueChallenge
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
+      responses:
+        '201':
+          description: The challenge to answer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CaptureChallengeView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/captures:
+    post:
+      summary: >
+        The holder answers the challenge with one capture (scope SELECTED). It is evaluated for liveness
+        and, only if a live person was there, matched 1:1 against the issuer's reference. The answer is a
+        state, never a score or a distance.
+      operationId: SubmitHolderCapture
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HolderCaptureSubmission' }
+      responses:
+        '200': { $ref: '#/components/responses/HolderTransfer' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/holder/sessions/current/consent:revoke:
     post:
       summary: The holder takes back a granted consent before it is used (scope VERIFIED_HOLDER)
@@ -954,6 +986,35 @@ components:
       properties:
         decision: { type: string, enum: [CAPTURE, DENY] }
         rendered_text_digest: { description: Required to confirm; the digest of the text shown, type: string }
+    CaptureChallengeView:
+      description: >
+        A challenge, shown once. The page displays the visual code during the capture and asks for the
+        active sequence; the capture that answers it carries both back.
+      type: object
+      required: [challenge_id, server_nonce, visual_code, active_sequence, respond_by, min_capture_ms, max_capture_ms]
+      properties:
+        challenge_id: { type: string, format: uuid }
+        server_nonce: { description: 128 random bits, base64url, type: string }
+        visual_code: { description: Shown on screen during the capture, type: string }
+        active_sequence: { type: array, items: { type: string } }
+        respond_by: { type: string, format: date-time }
+        min_capture_ms: { type: integer }
+        max_capture_ms: { type: integer }
+    HolderCaptureSubmission:
+      type: object
+      additionalProperties: false
+      required: [challenge_id, server_nonce, visual_code, capture_ref, capture_digest, duration_ms]
+      properties:
+        challenge_id: { type: string, format: uuid }
+        server_nonce: { type: string }
+        visual_code: { description: The code the page showed during the capture, type: string }
+        capture_ref:
+          description: The channel's reference for the capture. Phase 1 carries no media; in development this names a stand-in person's capture.
+          type: string
+          minLength: 1
+          maxLength: 256
+        capture_digest: { description: base64url SHA-256 of the capture, which no other capture may repeat, type: string }
+        duration_ms: { type: integer }
     RequestCodeRedemption:
       type: object
       additionalProperties: false

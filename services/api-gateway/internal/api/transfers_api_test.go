@@ -3,6 +3,7 @@ package api_test
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -342,5 +343,79 @@ func TestTheDevelopmentHolderPageIsDevOnly(t *testing.T) {
 	}
 	if !strings.Contains(rec.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
 		t.Errorf("the refusal lacks the channel's headers: %v", rec.Header())
+	}
+}
+
+// §34.2 E over HTTP, to the end of holder verification: the holder asks for a
+// challenge, answers it with one capture, and the platform verifies both that
+// a live person was there and that they are the holder. Only then does the
+// relier learn that a holder was verified, and by which institution — and it
+// never learns anything of the capture.
+func TestTheHolderIsVerifiedOverTheAPI(t *testing.T) {
+	w := newWorld(t)
+	bank := w.stack.IssuingTenant(t, false)
+	w.agents.Add(t, bank.InstitutionID, "dev", bank.CredentialKey, bank.StatusKey)
+	admin := client{t, w.srv, w.stack.Key(t, bank.Tenant, auth.RoleIssuerAdmin)}
+	person := "api-verified-" + uuid.NewString()[:8]
+	cred, _ := w.stack.IssuedBound(t, bank, person)
+	rp := client{t, w.srv, w.stack.Key(t, w.stack.RelyingTenant(t), auth.RoleRelier)}
+
+	shared := admin.post("/api/v1/credentials/"+cred.String()+"/share-codes", nil).must(t, http.StatusCreated)
+	shareQR, _ := codeOf(shared, "share_code")
+	created := rp.post("/api/v1/credential-transfer-sessions", map[string]any{
+		"purpose_code": "ACCOUNT_OPENING", "requested_claims": []string{"subject_token"}, "min_assurance": "AL1",
+		"rp_nonce": rpNonce(),
+	}).must(t, http.StatusCreated)
+	transferID := created.str("presentation_id")
+	requestQR, _ := codeOf(created, "request_code")
+	holder, _ := open(t, w.srv, requestQR)
+	holder.post("/api/v1/holder/sessions/current/credential-selection", map[string]any{"share_code": shareQR}).
+		must(t, http.StatusOK)
+	w.stack.Validate(t, uuid.MustParse(transferID), bank.ID)
+	consent := holder.get("/api/v1/holder/sessions/current/consent").must(t, http.StatusOK)
+	holder.post("/api/v1/holder/sessions/current/consent", map[string]any{
+		"decision": "CAPTURE", "rendered_text_digest": consent.str("rendered_text_digest"),
+	}).must(t, http.StatusOK)
+
+	// A capture before there is a challenge answers nothing.
+	holder.post("/api/v1/holder/sessions/current/captures", map[string]any{
+		"challenge_id": uuid.NewString(), "server_nonce": rpNonce(), "visual_code": "ABCD",
+		"capture_ref": person + ":capture:" + uuid.NewString(), "capture_digest": rpNonce() + rpNonce(), "duration_ms": 5000,
+	}).must(t, http.StatusUnprocessableEntity)
+
+	challenge := holder.post("/api/v1/holder/sessions/current/challenges", nil).must(t, http.StatusCreated)
+	if challenge.str("visual_code") == "" || challenge.str("server_nonce") == "" || challenge.str("challenge_id") == "" {
+		t.Fatalf("the challenge: %s", challenge.raw)
+	}
+	if v := rp.get("/api/v1/credential-transfer-sessions/"+transferID).must(t, http.StatusOK); v.str("status") != "IN_PROGRESS" {
+		t.Fatalf("the relier's view while the holder is being verified: %s", v.raw)
+	}
+
+	ref := person + ":capture:" + uuid.NewString()
+	sum := sha256.Sum256([]byte(ref))
+	verified := holder.post("/api/v1/holder/sessions/current/captures", map[string]any{
+		"challenge_id": challenge.str("challenge_id"), "server_nonce": challenge.str("server_nonce"),
+		"visual_code": challenge.str("visual_code"), "capture_ref": ref,
+		"capture_digest": base64.RawURLEncoding.EncodeToString(sum[:]), "duration_ms": 5000,
+	}).must(t, http.StatusOK)
+	if verified.str("state") != "HOLDER_VERIFIED" || verified.str("scope") != "VERIFIED_HOLDER" {
+		t.Fatalf("after the capture: %s", verified.raw)
+	}
+
+	view := rp.get("/api/v1/credential-transfer-sessions/"+transferID).must(t, http.StatusOK)
+	if view.str("status") != "HOLDER_VERIFIED" || view.str("issuer_institution_id") != bank.InstitutionID.String() {
+		t.Fatalf("the relier's view after verification: %s", view.raw)
+	}
+	for _, leak := range []string{ref, person, challenge.str("visual_code"), challenge.str("server_nonce")} {
+		if strings.Contains(string(view.raw), leak) {
+			t.Errorf("the relier's view names %q", leak)
+		}
+	}
+
+	// Now that the platform has verified them, the holder can still take their
+	// consent back.
+	revoked := holder.post("/api/v1/holder/sessions/current/consent:revoke", nil).must(t, http.StatusOK)
+	if revoked.str("state") != "CONSENT_REVOKED" {
+		t.Fatalf("after revoking: %s", revoked.raw)
 	}
 }
