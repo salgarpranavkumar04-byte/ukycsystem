@@ -86,6 +86,12 @@ func (s *Server) router() http.Handler {
 	mux := http.NewServeMux()
 	// Catch-all, registered first so the generated routes override it.
 	mux.Handle("/", httpapi.NotFound(s.logger))
+	// The holder's page, on the platform's own origin, in dev only. It is
+	// registered whatever the environment, so its route is always classified;
+	// the handler is what refuses to serve it elsewhere.
+	if s.cfg != nil {
+		mux.Handle(api.HolderPageRoute, api.HolderPage(s.cfg.Env, s.logger))
+	}
 
 	strictHandler := generated.NewStrictHandlerWithOptions(s, nil, generated.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {

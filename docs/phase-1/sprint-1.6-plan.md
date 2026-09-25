@@ -33,7 +33,7 @@ without either bank learning more than the design allows. By the end of the spri
 | 2 | Gate 1B item 4 (minimum of P1.12) | ✅ **Stand-in holder enrollment.** When a holder gives `BIOMETRIC_REUSE_ENROLLMENT` consent at initial KYC, the onboarding orchestrator has the stand-in extract a template from the live capture that passed liveness and identity match, and enrolls it through `References.Enroll` before the block activates. Issuance binds a credential whenever its block has an ACTIVE reference. Dev stand-in only: the engine adapter, contract files and conformance stay in P1.12 |
 | 3 | T-CN, T-TR-20 (part), EP1–EP2 | ✅ **Codes and holder sessions.** Bank B's request (`POST /credential-transfer-sessions`: `can_rely`, catalogued purpose, a 128-bit `rp_nonce` it has not used, no holder identifier) with a request code. Bank A's share code (`POST /credentials/{id}/share-codes`). Request-code redemption opens a cookie-bound holder session. Share-code redemption selects the credential: bound, not throttled, and recorded in Bank A's chain without the relier. Codes are stored hashed, answer a uniform 404, count attempts and are rate-limited (fail-closed). The projection, cancellation and expiry sweeps |
 | 4 | T-TR-04, -05, -06, -10, -11; HG-CRED-*, HG-ENV, HG-ASSURANCE | ✅ **Validation.** The transfer worker runs the isolated verifier over a snapshot read through the `ukyc_verifier` role, then evaluates status from the anchored list, validity and assurance. It records `CREDENTIAL_AUTHENTICITY` and `CREDENTIAL_VALIDITY` evidence. UNKNOWN is retried three times over at least two minutes, then `INCONCLUSIVE`. On success the consent artefact is `REQUESTED` |
-| 5 | T-CN-01, -06, T-TR-01, -15 | **Consent and the holder page.** Platform catalogues for purposes and consent text; the rendered text and its digest; capture, decline and revocation before authorization. A minimal development holder page on the platform origin, with the §24.6 headers and an anti-CSRF token |
+| 5 | T-CN-01, -06, T-TR-01, -15 | ✅ **Consent and the holder page.** Platform catalogues for purposes and consent text; the rendered text and its digest; capture, decline and revocation before authorization. A minimal development holder page on the platform origin, with the §24.6 headers and an anti-CSRF token |
 | 6 | T-TR-02, -03, -09, -12, -13, -14, -22 (throttle); T-CN-02; HG-CAPTURE, HG-LIVE-PRES, HG-HOLDER | **Holder verification.** A single-use challenge embedding the consent artefact's digest; a capture bound to it (digest, duration, no duplicate). Stand-in presentation liveness first; then, only on PASS, a 1:1 match against the reference, unwrapped under `HOLDER_MATCH`. The outcome matrix (§18.2), three attempts, and the lineage throttle. `HOLDER_VERIFIED` and consent `GRANTED` in one unit |
 | 7 | T-TR-07, -17; HG-ISSUER-TRUST, HG-RELIANCE-BASIS | **Pre-disclosure and authorization.** The policy's `relying` section (accepted issuers per purpose, allowed provider classes, reliance basis refused, status freshness). A `PRE_DISCLOSURE` decision. The §15.7 re-checks. A presentation receipt signed by the trust agent's root-certified `presentation_binding` key (its own agent schema). Authorization `ISSUED`, consent `CONSUMED` and evidence consumed, in one unit |
 | 8 | T-TR-08, -16, -18, -21; EP6 | **Delivery.** A delivery made `AVAILABLE`. Retrieval re-checks at release, unwraps only the disclosed claims under `MATERIALIZATION`, and re-encrypts them under Bank B's `pii` KEK; a repeat retrieval returns the stored copy. Withdrawal after consumption revokes the delivery and invalidates the authorization. Credential status changes, key compromise and institution suspension invalidate open authorizations (carried from Sprint 1.5). Expiry sweeps |
@@ -226,6 +226,56 @@ domain; 3b, the API.
   - Two survive: the overall-assurance check, which the per-claim check repeats for every fixture
     credential, and a mutation of the evidence record that changes nothing (a transfer's binding already
     takes precedence over a session's).
+
+
+**Practical note on Batch 5 (consent and the holder page).**
+
+- **The holder reads the platform's text, and confirms that text.** `GET /api/v1/holder/sessions/current/consent`
+  re-renders the consent from the stored artefact and the registry's names for both institutions, and
+  refuses to show anything whose digest is not the one the artefact committed to when it was drafted: if
+  the catalogue changed underneath a drafted consent, the holder is shown nothing rather than other
+  words. A confirmation carries that digest back, compared in constant time (B1).
+- **Confirming is `CAPTURED`, not `GRANTED`** (§30.14 row 12, §30.15). The grant belongs to holder
+  verification in batch 6, in its unit. Declining is `CONSENT_DENIED` on both records, with the
+  transfer's terminal reason, and the relier sees only `NOT_COMPLETED / HOLDER_DID_NOT_COMPLETE`.
+- **Revocation** (`consent:revoke`, §30.14 row 17) needs a `VERIFIED_HOLDER` session and a `GRANTED`
+  consent. Batch 5 tests both refusals; the path through a granted consent is tested in batch 6, which
+  is where a holder can first be verified — no test drives a state the product cannot yet reach.
+- **The anti-CSRF token (B5).** `csrf_token` is in every holder view: an HMAC of the holder session id
+  under the platform's digest key, so nothing is stored for it and it dies with the session. Every
+  non-GET holder route now requires it in `X-UKYC-Holder-CSRF`, checked in `protectHolder` before the
+  handler runs — the second lock on a door the `SameSite=Strict` cookie already holds.
+- **The development holder page** is served from the platform's own origin at `/holder/`, in `dev` only,
+  under the §24.6 headers, with its markup, stylesheet and script as separate files because
+  `default-src 'self'` forbids inline script. It speaks only to `/api/v1/holder/...`. It is a stand-in
+  for a front end: no design, no translation, no accessibility review.
+- **Holder retries.** A holder is no API principal, so no idempotency record is stored for the channel;
+  the key becomes the command id. A command already applied to a transfer is now recognised before the
+  preconditions it has itself carried the transfer past, so a retried confirmation is the same answer
+  rather than `CONSENT_NOT_OPEN`. Selection was given the same check: a retried selection used to fail
+  as a spent code (404).
+  - Opening a session cannot be replayed this way — the token is shown once and kept only as a digest —
+    so a retried `POST /api/v1/holder/sessions` is still a 404. The page re-reads the session instead.
+- **A transfer's end takes its consent with it** (§30.14 cancel and expire rows, §30.15). This became
+  reachable only now, because before batch 5 no consent could be answered: cancelling revokes a
+  `CAPTURED` or `GRANTED` consent with `SESSION_CANCELLED`, and expiry expires one that was never used.
+  The consent is locked with the transfer in the same unit. Holder verification's own failures
+  (`SESSION_FAILED`) belong to batch 6, which is where they first exist.
+- **A consent past its validity** is not open to answer even before a sweep reaches it: the read
+  compares `valid_until` against the database's clock. A consent's validity is its transfer's.
+- **Tests.** The text and its digest, the confirmation, the audit (the platform drafted it, the holder
+  session answered it, and no other tenant's chain holds any of it); a confirmation of other text, from
+  a scope too low, and of a consent already answered; a recipient renamed after drafting, where the
+  holder is shown nothing rather than other words (and the artefact itself cannot be moved to match);
+  declining and the relier's coarse view; cancellation and expiry carrying the consent with them; a
+  consent past its validity; the refusals that guard revocation; the token's derivation and that nothing
+  of it is stored. Over HTTP: the scope refusal on the first route that needs more than `ENGAGED`, a
+  change without the token and with a wrong one, a wrong digest, the confirmation, and the page with its
+  headers, in dev and outside it.
+- **Mutation checks.** Twenty-two, all caught, after three gaps gained tests: the gateway's scope check
+  was masked by the service's own (the test now asserts which layer refused, which also closes batch
+  3b's survivor), nothing exercised a consent past its validity, and nothing ended a transfer that had a
+  consent to take with it.
 
 
 ## Decisions Recorded Up Front

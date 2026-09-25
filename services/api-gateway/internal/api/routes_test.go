@@ -44,7 +44,9 @@ func TestEveryContractRouteIsClassified(t *testing.T) {
 		}
 	}
 	for op, spec := range api.Routes {
-		if op == "/" || op == "" {
+		if op == "/" || op == "" || op == api.HolderPageRoute {
+			// The catch-all and the development holder page are not contract
+			// operations; they are classified so nothing is served unruled.
 			continue
 		}
 		if !inSpec[op] {

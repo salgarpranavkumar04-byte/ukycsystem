@@ -309,6 +309,17 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
   - [x] Batch 3: codes, holder sessions, the relier's request and projection, share codes, selection, and
         the holder channel's cookie, headers and redemption limit (migration 000026). The transfer's
         records are the platform tenant's. `verify.sh` 709 + 39; 30 of 33 mutations caught.
+  - [x] Batch 4: validation. The isolated verifier runs over a snapshot read through the `ukyc_verifier`
+        role (`SET ROLE` pool — this closes Sprint 1.5's deferral), then status, validity and assurance;
+        `CREDENTIAL_AUTHENTICITY` and `CREDENTIAL_VALIDITY` evidence bound to the transfer (migration
+        000027); UNKNOWN retried, then `INCONCLUSIVE`; the consent artefact drafted REQUESTED with the
+        digest of the text the holder will be shown. `verify.sh` 716 + 39; drills 23/23 and 25/25;
+        12 of 14 mutations caught.
+  - [x] Batch 5: consent and the holder page. The platform's own text, re-rendered and checked against
+        the digest the artefact committed to; confirm, decline and (for a verified holder) revoke;
+        `X-UKYC-Holder-CSRF` on every holder change; a transfer's end carries its consent with it; a
+        development holder page at `/holder/`, dev only, on the platform origin. `verify.sh` 727 + 39;
+        drills 23/23 and 25/25; 22 of 22 mutations caught.
 
 ## Decisions Log
 

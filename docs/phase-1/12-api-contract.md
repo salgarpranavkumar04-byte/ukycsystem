@@ -149,10 +149,11 @@ Served on the platform origin. Cookie-bound holder session; CSP `frame-ancestors
 | POST | `/api/v1/holder/consents/{consent_id}/withdraw` | `VERIFIED_HOLDER` (new verified session) | Withdraw a consumed consent | IK |
 | POST | `/api/v1/holder/reliance-challenges` | `VERIFIED_HOLDER` | Challenge a link resulting from a listed consent ("this was not me") | IK |
 
-**Phase 1B implementation notes (group E, Sprint 1.6 batch 3).**
+**Phase 1B implementation notes (group E, Sprint 1.6 batches 3 and 5).**
 
-- **Built:** open (redeem the request code), read, select (redeem the share code), cancel. Consent,
-  challenges, captures, revocation, withdrawal and the consent list arrive with batches 5, 6 and 8.
+- **Built:** open (redeem the request code), read, select (redeem the share code), cancel, and the
+  consent: read it, confirm or decline it, revoke it. Challenges, captures, withdrawal and the consent
+  list arrive with batches 6 and 8.
 - **Authentication.** The cookie `ukyc_holder`: 256 bits, kept as SHA-256, `HttpOnly; Secure;
   SameSite=Strict; Path=/api/v1/holder`. A tenant key opens nothing here. Each route has a minimum scope.
 - **Every response** carries `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`,
@@ -162,6 +163,12 @@ Served on the platform origin. Cookie-bound holder session; CSP `frame-ancestors
 - **Idempotency.** The idempotency store is keyed by API principal, and a holder is not one. On these
   routes the `Idempotency-Key` derives the domain command instead, so a retry replays the command; the
   codes themselves are single-use.
+- **`X-UKYC-Holder-CSRF`** is required on every holder route that changes something (B5). The value is
+  the `csrf_token` of the session's own view — an HMAC of the holder session id, derived rather than
+  stored — and it is checked before the handler runs. The cookie is `SameSite=Strict` already; this is
+  the second lock on the same door.
+- **The holder's page** is served by the platform at `/holder/` in development only, from the platform's
+  own origin, under these same headers. A deployment brings its own front end.
 
 #### F. Consents — Institution Read (Phase 1A/1B)
 

@@ -305,11 +305,26 @@ func (s *Stack) Server(t testing.TB) *httptest.Server {
 		Blocks: s.Blocks, Checkpoints: s.Checkpoints, Source: s.Source,
 		Governance: s.Governance, Registry: s.Registry, Issuer: s.Issuer, Statuses: s.Statuses, Transfers: s.Transfers,
 	})
-	srv := server.NewServer(&config.Config{Port: "0"}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil,
+	// Env "dev": the stack's server serves the development holder page, as a
+	// developer's own does.
+	srv := server.NewServer(&config.Config{Port: "0", Env: "dev"}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil,
 		server.Options{API: handlers, Authenticator: store, Idempotency: idem, Holders: s.Transfers, Limiter: s.Limiter})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	return ts
+}
+
+// Validate carries a selected transfer through validation, as the service's
+// sweep would: the issuer's status lists are published and the registry
+// checkpointed first, so the verifier has everything it needs.
+func (s *Stack) Validate(t testing.TB, transferID uuid.UUID, issuerTenants ...uuid.UUID) {
+	t.Helper()
+	ctx := context.Background()
+	_, err := s.Publisher.PublishDue(ctx, issuerTenants, 10)
+	must(t, err)
+	_, _, err = s.Registry.IssueCheckpoint(ctx)
+	must(t, err)
+	must(t, s.Validator.Validate(ctx, transferID))
 }
 
 // Drive runs a session's outstanding checks and advances it until it waits

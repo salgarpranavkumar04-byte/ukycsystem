@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"ukyc/services/api-gateway/internal/domain/consent"
 	"ukyc/services/api-gateway/internal/domain/institution"
 	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/kernel/applier"
@@ -571,6 +572,12 @@ func (s *Service) Select(ctx context.Context, in SelectInput) error {
 	if in.Holder.Scope != ScopeEngaged {
 		return scopeError(ScopeEngaged, in.Holder)
 	}
+	// A holder's retry is the same selection, not a second one. The code it
+	// carries is spent by now, so the replay is recognised before it is looked
+	// for.
+	if done, err := s.replayed(ctx, s.db, in.Holder.TransferID, in.CommandID); err != nil || done {
+		return err
+	}
 	c, err := s.findCode(ctx, kindShare, "share_codes", "credential_id", in.Code)
 	if err != nil {
 		return err
@@ -651,6 +658,38 @@ func (s *Service) Select(ctx context.Context, in SelectInput) error {
 	})
 }
 
+// consentEnd is what a transfer's end does to its consent (§30.14, §30.15): a
+// cancellation revokes one the holder had answered, and expiry expires one
+// that was never used. A consent already ended is left alone.
+func consentEnd(trigger fsm.Trigger, state consent.State) (applier.Change[consent.State], bool) {
+	switch {
+	case trigger == TriggerExpire && (state == consent.StateRequested || state == consent.StateCaptured || state == consent.StateGranted):
+		return applier.Change[consent.State]{
+			Columns: map[string]any{"expired_at": applier.Now},
+			Command: applier.Command{Trigger: consent.TriggerExpire},
+		}, true
+	case trigger == TriggerCancel && (state == consent.StateCaptured || state == consent.StateGranted):
+		return applier.Change[consent.State]{
+			Columns: map[string]any{"revoked_at": applier.Now, "revocation_reason": consent.ReasonSessionCancelled},
+			Command: applier.Command{Trigger: consent.TriggerRevoke, ReasonCodes: []string{consent.ReasonSessionCancelled}},
+		}, true
+	}
+	return applier.Change[consent.State]{}, false
+}
+
+// replayed says whether a command has already been applied to a transfer. The
+// holder channel stores no idempotency record — a holder is no API principal,
+// and the key is not kept — so a retried request is recognised here, before
+// preconditions the finished command has already carried the transfer past.
+func (s *Service) replayed(ctx context.Context, q Reader, transferID uuid.UUID, commandID string) (bool, error) {
+	var found bool
+	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM domain_events WHERE aggregate_id = $1 AND causation_id = $2)`,
+		transferID, commandID).Scan(&found); err != nil {
+		return false, fmt.Errorf("transfer: look up a replayed command: %w", err)
+	}
+	return found, nil
+}
+
 // ---------------------------------------------------------------- cancellation and expiry
 
 // CancelInput is a holder or the relier cancelling before authorization.
@@ -704,7 +743,22 @@ func (s *Service) end(ctx context.Context, transferID uuid.UUID, trigger fsm.Tri
 		if err := rows.Err(); err != nil {
 			return err
 		}
+		// A transfer takes its consent with it (§30.14): cancelled, a consent
+		// the holder had given is revoked; expired, one not yet used expires.
+		var (
+			consentID    uuid.UUID
+			consentState consent.State
+		)
+		switch err := u.Tx().QueryRow(ctx, `SELECT consent_id, state FROM consents WHERE transfer_session_id = $1`,
+			transferID).Scan(&consentID, &consentState); {
+		case errors.Is(err, pgx.ErrNoRows):
+		case err != nil:
+			return fmt.Errorf("transfer: read the consent: %w", err)
+		}
 		refs := []applier.LockRef{s.lock(transferID)}
+		if consentID != uuid.Nil {
+			refs = append(refs, consent.LockRef(s.platform, consentID))
+		}
 		for _, id := range codes {
 			refs = append(refs, codeLock(RequestCodeMachine, "request_codes", s.platform, id))
 		}
@@ -724,6 +778,14 @@ func (s *Service) end(ctx context.Context, transferID uuid.UUID, trigger fsm.Tri
 				Machine: RequestCodeMachine, Table: "request_codes", IDColumn: "code_id", ID: id, TenantID: s.platform,
 				Command: applier.Command{Trigger: tokens, Actor: s.service(), CommandID: cmd + ":code:" + id.String()},
 			}); err != nil {
+				return err
+			}
+		}
+		if change, ok := consentEnd(trigger, consentState); ok {
+			change.Table, change.IDColumn, change.ID, change.TenantID = "consents", "consent_id", consentID, s.platform
+			change.Machine = consent.Machine
+			change.Command.Actor, change.Command.CommandID = actor, cmd+":consent"
+			if _, err := applier.ApplyIn(ctx, u, change); err != nil {
 				return err
 			}
 		}

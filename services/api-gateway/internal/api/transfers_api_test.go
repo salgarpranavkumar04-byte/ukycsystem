@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -29,6 +30,8 @@ type holderClient struct {
 	t      *testing.T
 	srv    *httptest.Server
 	cookie string
+	// csrf is the token the holder's page was given; every change carries it.
+	csrf string
 }
 
 func (h holderClient) do(method, path string, body any, idempotencyKey string) response {
@@ -53,6 +56,9 @@ func (h holderClient) do(method, path string, body any, idempotencyKey string) r
 	}
 	if h.cookie != "" {
 		req.AddCookie(&http.Cookie{Name: api.HolderCookie, Value: h.cookie})
+	}
+	if h.csrf != "" {
+		req.Header.Set(api.HolderCSRFHeader, h.csrf)
 	}
 	res, err := h.srv.Client().Do(req)
 	if err != nil {
@@ -80,7 +86,7 @@ func open(t *testing.T, srv *httptest.Server, code string) (holderClient, respon
 	}
 	for _, c := range (&http.Response{Header: res.header}).Cookies() {
 		if c.Name == api.HolderCookie {
-			return holderClient{t: t, srv: srv, cookie: c.Value}, res
+			return holderClient{t: t, srv: srv, cookie: c.Value, csrf: res.str("csrf_token")}, res
 		}
 	}
 	t.Fatalf("no holder cookie in %v", res.header)
@@ -211,5 +217,130 @@ func TestTheHolderChannelIsItsOwn(t *testing.T) {
 	fresh.stack.Limiter.Down = false
 	if _, r := open(t, fresh.srv, qr); r.status != http.StatusCreated {
 		t.Fatalf("the code, once the limiter is back: %d %s", r.status, r.raw)
+	}
+}
+
+// §34.2 E over HTTP: the holder reads the platform's consent text on the
+// platform's own origin and confirms it by its digest. A change that does not
+// carry the session's token is refused, and so is one from a holder the
+// platform has not carried as far as the step needs (the first route that
+// needs more than ENGAGED). The relier learns nothing of any of it.
+func TestTheHolderConsentsOverTheAPI(t *testing.T) {
+	w := newWorld(t)
+	bank := w.stack.IssuingTenant(t, false)
+	w.agents.Add(t, bank.InstitutionID, "dev", bank.CredentialKey, bank.StatusKey)
+	admin := client{t, w.srv, w.stack.Key(t, bank.Tenant, auth.RoleIssuerAdmin)}
+	cred, _ := w.stack.IssuedBound(t, bank, "api-consent-"+uuid.NewString()[:8])
+	rp := client{t, w.srv, w.stack.Key(t, w.stack.RelyingTenant(t), auth.RoleRelier)}
+
+	shared := admin.post("/api/v1/credentials/"+cred.String()+"/share-codes", nil).must(t, http.StatusCreated)
+	shareQR, _ := codeOf(shared, "share_code")
+	created := rp.post("/api/v1/credential-transfer-sessions", map[string]any{
+		"purpose_code": "ACCOUNT_OPENING", "requested_claims": []string{"subject_token"}, "min_assurance": "AL1",
+		"rp_nonce": rpNonce(),
+	}).must(t, http.StatusCreated)
+	transferID := created.str("presentation_id")
+	requestQR, _ := codeOf(created, "request_code")
+	holder, opened := open(t, w.srv, requestQR)
+	opened.must(t, http.StatusCreated)
+
+	// A holder who has not chosen a credential is not shown a consent. The
+	// exact message is the gateway's own, not the service's: the refusal comes
+	// before the handler runs, from the route's scope.
+	if r := holder.get("/api/v1/holder/sessions/current/consent"); r.status != http.StatusForbidden ||
+		r.str("code") != "FORBIDDEN" || r.str("message") != "this step needs a holder session at SELECTED" {
+		t.Fatalf("a holder at ENGAGED read a consent: %d %s", r.status, r.raw)
+	}
+	holder.post("/api/v1/holder/sessions/current/credential-selection", map[string]any{"share_code": shareQR}).
+		must(t, http.StatusOK)
+	w.stack.Validate(t, uuid.MustParse(transferID), bank.ID)
+
+	view := holder.get("/api/v1/holder/sessions/current/consent").must(t, http.StatusOK)
+	digest := view.str("rendered_text_digest")
+	if view.str("state") != "REQUESTED" || view.str("recipient_name") != "Relying Bank" ||
+		view.str("provider_name") != "Issuing Bank" || digest == "" ||
+		!strings.Contains(view.str("text"), "Relying Bank asks to receive information about you") {
+		t.Fatalf("the consent the holder is shown: %s", view.raw)
+	}
+
+	// Without the session's token — a page on another origin, holding only the
+	// cookie — nothing changes.
+	noToken := holder
+	noToken.csrf = ""
+	if r := noToken.post("/api/v1/holder/sessions/current/consent", map[string]any{
+		"decision": "CAPTURE", "rendered_text_digest": digest,
+	}); r.status != http.StatusForbidden || r.body["details"].(map[string]any)["reason_code"] != "CSRF_TOKEN_INVALID" {
+		t.Fatalf("a change without the session's token: %d %s", r.status, r.raw)
+	}
+	wrongToken := holder
+	wrongToken.csrf = digest
+	wrongToken.post("/api/v1/holder/sessions/current/consent", map[string]any{
+		"decision": "CAPTURE", "rendered_text_digest": digest,
+	}).must(t, http.StatusForbidden)
+
+	// Confirming other text than was shown is refused.
+	if r := holder.post("/api/v1/holder/sessions/current/consent", map[string]any{
+		"decision": "CAPTURE", "rendered_text_digest": "not-the-text",
+	}); r.status != http.StatusUnprocessableEntity ||
+		r.body["details"].(map[string]any)["reason_code"] != "CONSENT_TEXT_MISMATCH" {
+		t.Fatalf("a confirmation of other text: %d %s", r.status, r.raw)
+	}
+
+	confirmed := holder.post("/api/v1/holder/sessions/current/consent", map[string]any{
+		"decision": "CAPTURE", "rendered_text_digest": digest,
+	}).must(t, http.StatusOK)
+	if confirmed.str("state") != "CONSENT_CAPTURED" {
+		t.Fatalf("after confirming: %s", confirmed.raw)
+	}
+	if after := holder.get("/api/v1/holder/sessions/current/consent").must(t, http.StatusOK); after.str("state") != "CAPTURED" {
+		t.Fatalf("the consent after confirming: %s", after.raw)
+	}
+	// Revoking is for a verified holder, which this one is not yet.
+	holder.post("/api/v1/holder/sessions/current/consent:revoke", nil).must(t, http.StatusForbidden)
+
+	if v := rp.get("/api/v1/credential-transfer-sessions/"+transferID).must(t, http.StatusOK); v.str("status") != "IN_PROGRESS" ||
+		strings.Contains(string(v.raw), bank.InstitutionID.String()) || strings.Contains(string(v.raw), "CONSENT") {
+		t.Fatalf("the relier's view after the holder consented: %s", v.raw)
+	}
+}
+
+// The holder's page is the platform's own, on the platform's origin, under the
+// holder channel's headers — and it is a development page: it loads its script
+// from that same origin and nowhere else.
+func TestTheDevelopmentHolderPageIsServed(t *testing.T) {
+	w := newWorld(t)
+	page := holderClient{t: t, srv: w.srv}.get("/holder/").must(t, http.StatusOK)
+	body := string(page.raw)
+	for header, want := range map[string]string{
+		"Content-Security-Policy": "default-src 'self'", "X-Content-Type-Options": "nosniff",
+		"Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
+	} {
+		if !strings.Contains(page.header.Get(header), want) {
+			t.Errorf("%s is %q", header, page.header.Get(header))
+		}
+	}
+	if !strings.Contains(body, "<title>uKYC — your permission</title>") || !strings.Contains(body, `src="page.js"`) {
+		t.Fatalf("the page served: %s", body)
+	}
+	if strings.Contains(body, "http://") || strings.Contains(body, "https://") {
+		t.Fatalf("the holder's page reaches off its own origin: %s", body)
+	}
+	script := holderClient{t: t, srv: w.srv}.get("/holder/page.js").must(t, http.StatusOK)
+	if !strings.Contains(string(script.raw), "X-UKYC-Holder-CSRF") {
+		t.Fatal("the page makes changes without the session's token")
+	}
+}
+
+// Outside dev the page does not exist: a deployment brings its own front end,
+// and this one is a stand-in.
+func TestTheDevelopmentHolderPageIsDevOnly(t *testing.T) {
+	page := api.HolderPage("prod", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	rec := httptest.NewRecorder()
+	page.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/holder/", nil))
+	if rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "<html") {
+		t.Fatalf("outside dev the page answered %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		t.Errorf("the refusal lacks the channel's headers: %v", rec.Header())
 	}
 }

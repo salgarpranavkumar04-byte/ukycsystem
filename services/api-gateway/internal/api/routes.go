@@ -123,6 +123,11 @@ var Routes = map[string]RouteSpec{
 	"GET /api/v1/holder/sessions/current":                       {Holder: transfer.ScopeEngaged},
 	"POST /api/v1/holder/sessions/current/credential-selection": {Holder: transfer.ScopeEngaged, Idempotent: true, Redeems: true},
 	"POST /api/v1/holder/sessions/current/cancel":               {Holder: transfer.ScopeEngaged, Idempotent: true},
+	"GET /api/v1/holder/sessions/current/consent":               {Holder: transfer.ScopeSelected},
+	"POST /api/v1/holder/sessions/current/consent":              {Holder: transfer.ScopeSelected, Idempotent: true},
+	"POST /api/v1/holder/sessions/current/consent:revoke":       {Holder: transfer.ScopeVerifiedHolder, Idempotent: true},
+	// The development holder page itself, which is no API operation.
+	HolderPageRoute: {Public: true},
 
 	"GET /api/v1/audit/checkpoints/latest":                        {Action: authz.ActionCheckpointRead},
 	"POST /api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge": {Action: authz.ActionCheckpointAck, Idempotent: true, Object: true},
@@ -238,6 +243,14 @@ func protectHolder(o ProtectOptions, spec RouteSpec, next http.Handler) http.Han
 			httpapi.Write(w, r, logger, httpapi.Errorf(httpapi.CodeForbidden, "this step needs a holder session at %s", spec.Holder).
 				WithDetails(map[string]string{"reason_code": transfer.ReasonHolderScope}))
 			return
+		}
+		// A change must come from the holder's own page (§23.4, B5). The cookie
+		// is SameSite=Strict already; this is the second lock on that door.
+		if r.Method != http.MethodGet {
+			if err := o.Holders.CheckCSRF(holder, r.Header.Get(HolderCSRFHeader)); err != nil {
+				httpapi.Write(w, r, logger, httpapi.FromKernel(err))
+				return
+			}
 		}
 		next.ServeHTTP(w, r.WithContext(withHolder(r.Context(), holder)))
 	})

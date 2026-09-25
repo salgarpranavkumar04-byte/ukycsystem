@@ -712,7 +712,7 @@ paths:
     post:
       summary: The holder redeems the issuer's share code, selecting its credential (scope ENGAGED)
       operationId: SelectCredential
-      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
       requestBody:
         required: true
         content:
@@ -726,7 +726,37 @@ paths:
     post:
       summary: The holder cancels the transfer before authorization
       operationId: CancelHolderSession
-      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
+      responses:
+        '200': { $ref: '#/components/responses/HolderTransfer' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/consent:
+    get:
+      summary: The consent text the platform renders for this transfer, and the digest that confirms it (scope SELECTED)
+      operationId: GetConsent
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }]
+      responses:
+        '200': { $ref: '#/components/responses/HolderConsent' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      summary: The holder confirms or declines the consent they were shown (scope SELECTED)
+      operationId: DecideConsent
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConsentDecision' }
+      responses:
+        '200': { $ref: '#/components/responses/HolderTransfer' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/consent:revoke:
+    post:
+      summary: The holder takes back a granted consent before it is used (scope VERIFIED_HOLDER)
+      operationId: RevokeConsent
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
       responses:
         '200': { $ref: '#/components/responses/HolderTransfer' }
         default: { $ref: '#/components/responses/Error' }
@@ -743,6 +773,14 @@ components:
       in: cookie
       required: false
       description: The holder session cookie; the gateway authenticates it before the handler runs
+      schema: { type: string }
+    HolderCSRF:
+      name: X-UKYC-Holder-CSRF
+      in: header
+      required: true
+      description: >
+        The csrf_token of the holder's own view, sent back on every change. The gateway checks it before
+        the handler runs, so a cross-site request carrying only the cookie is refused (§23.4, B5).
       schema: { type: string }
     IdempotencyKey:
       name: Idempotency-Key
@@ -835,6 +873,11 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/HolderTransferView' }
+    HolderConsent:
+      description: The consent as the holder is shown it
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/HolderConsentView' }
 
   schemas:
     Code:
@@ -888,6 +931,29 @@ components:
         link_only: { type: boolean }
         expires_at: { type: string, format: date-time }
         issuer_institution_id: { description: Shown once the holder is verified, type: string, format: uuid }
+    HolderConsentView:
+      description: >
+        The consent text the platform renders from its own catalogue, and the digest of it. A confirmation
+        presents that digest, so what is recorded is what was shown.
+      type: object
+      required: [consent_id, state, text, rendered_text_digest, recipient_name, provider_name, purpose_code, claims, valid_until]
+      properties:
+        consent_id: { type: string, format: uuid }
+        state: { type: string, enum: [REQUESTED, CAPTURED, GRANTED, CONSUMED, WITHDRAWN, DENIED, REVOKED, EXPIRED] }
+        text: { type: string }
+        rendered_text_digest: { description: base64url SHA-256 of the text, type: string }
+        recipient_name: { type: string }
+        provider_name: { description: The institution that verified the claims, as the registry names it, type: string }
+        purpose_code: { type: string }
+        claims: { description: Exactly what would be disclosed, type: array, items: { type: string } }
+        valid_until: { type: string, format: date-time }
+    ConsentDecision:
+      type: object
+      additionalProperties: false
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [CAPTURE, DENY] }
+        rendered_text_digest: { description: Required to confirm; the digest of the text shown, type: string }
     RequestCodeRedemption:
       type: object
       additionalProperties: false
@@ -902,7 +968,7 @@ components:
         share_code: { description: Either form of the share code, type: string }
     HolderTransferView:
       type: object
-      required: [presentation_id, state, scope, recipient_name, purpose_code, requested_claims, link_only, expires_at]
+      required: [presentation_id, state, scope, recipient_name, purpose_code, requested_claims, link_only, expires_at, csrf_token]
       properties:
         presentation_id: { type: string, format: uuid }
         state: { description: The transfer's exact state, type: string }
@@ -913,6 +979,7 @@ components:
         requested_claims: { type: array, items: { type: string } }
         link_only: { type: boolean }
         expires_at: { type: string, format: date-time }
+        csrf_token: { description: Sent back in X-UKYC-Holder-CSRF on every change the holder's page makes, type: string }
     RegisterInstitutionRequest:
       type: object
       additionalProperties: false

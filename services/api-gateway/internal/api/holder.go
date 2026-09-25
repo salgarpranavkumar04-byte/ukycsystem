@@ -19,9 +19,11 @@ import (
 // HolderCookie names the holder session cookie.
 const HolderCookie = "ukyc_holder"
 
-// HolderAuthenticator opens a holder session from its cookie.
+// HolderAuthenticator opens a holder session from its cookie, and says whether
+// a change came from the holder's own page.
 type HolderAuthenticator interface {
 	Authenticate(ctx context.Context, token string) (transfer.Holder, error)
+	CheckCSRF(h transfer.Holder, token string) error
 }
 
 type holderKey struct{}
@@ -56,10 +58,14 @@ func (h *Handlers) holderView(ctx context.Context, holder transfer.Holder) (gene
 	if err != nil {
 		return generated.HolderTransferView{}, err
 	}
+	token, err := h.deps.Transfers.CSRFToken(holder)
+	if err != nil {
+		return generated.HolderTransferView{}, err
+	}
 	out := generated.HolderTransferView{
 		PresentationId: v.TransferID, State: string(v.State), Scope: generated.HolderTransferViewScope(v.Scope),
 		RecipientName: v.RecipientName, PurposeCode: v.Purpose, RequestedClaims: v.RequestedClaims, LinkOnly: v.LinkOnly,
-		ExpiresAt: v.ExpiresAt.UTC(),
+		ExpiresAt: v.ExpiresAt.UTC(), CsrfToken: token,
 	}
 	if out.RequestedClaims == nil {
 		out.RequestedClaims = []string{}
@@ -152,4 +158,73 @@ func holderError(err error) error {
 		return httpapi.Errorf(httpapi.CodeRateLimited, "this credential has been presented too often; try later").WithCause(err)
 	}
 	return err
+}
+
+// HolderCSRFHeader carries the token a holder's page sends back on a change.
+const HolderCSRFHeader = "X-UKYC-Holder-CSRF"
+
+// GetConsent implements the generated interface.
+func (h *Handlers) GetConsent(ctx context.Context, _ generated.GetConsentRequestObject) (generated.GetConsentResponseObject, error) {
+	holder, err := h.holder(ctx)
+	if err != nil {
+		return nil, err
+	}
+	v, err := h.deps.Transfers.Consent(ctx, holder)
+	if err != nil {
+		return nil, err
+	}
+	claims := v.Artefact.Scope.Claims
+	if claims == nil {
+		claims = []string{}
+	}
+	validUntil, _ := time.Parse(time.RFC3339, v.Artefact.ValidUntil)
+	return generated.GetConsent200JSONResponse{HolderConsentJSONResponse: generated.HolderConsentJSONResponse{
+		ConsentId: v.ConsentID, State: generated.HolderConsentViewState(v.State), Text: v.Text, RenderedTextDigest: v.Digest,
+		RecipientName: v.RecipientName, ProviderName: v.ProviderName,
+		PurposeCode: v.Artefact.PurposeCode, Claims: claims, ValidUntil: validUntil.UTC(),
+	}}, nil
+}
+
+// DecideConsent implements the generated interface.
+func (h *Handlers) DecideConsent(ctx context.Context, req generated.DecideConsentRequestObject) (generated.DecideConsentResponseObject, error) {
+	holder, err := h.holder(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req.Body == nil {
+		return nil, httpapi.Errorf(httpapi.CodeValidationFailed, "a consent decision has a body")
+	}
+	decision := transfer.ConsentDecision{Holder: holder, CommandID: holderCommand(holder, req.Params.IdempotencyKey, "consent")}
+	if req.Body.RenderedTextDigest != nil {
+		decision.Digest = *req.Body.RenderedTextDigest
+	}
+	if req.Body.Decision == generated.CAPTURE {
+		err = h.deps.Transfers.CaptureConsent(ctx, decision)
+	} else {
+		err = h.deps.Transfers.DenyConsent(ctx, decision)
+	}
+	if err != nil {
+		return nil, err
+	}
+	view, err := h.holderView(ctx, holder)
+	if err != nil {
+		return nil, err
+	}
+	return generated.DecideConsent200JSONResponse{HolderTransferJSONResponse: generated.HolderTransferJSONResponse(view)}, nil
+}
+
+// RevokeConsent implements the generated interface.
+func (h *Handlers) RevokeConsent(ctx context.Context, req generated.RevokeConsentRequestObject) (generated.RevokeConsentResponseObject, error) {
+	holder, err := h.holder(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := h.deps.Transfers.RevokeConsent(ctx, holder, holderCommand(holder, req.Params.IdempotencyKey, "revoke-consent")); err != nil {
+		return nil, err
+	}
+	view, err := h.holderView(ctx, holder)
+	if err != nil {
+		return nil, err
+	}
+	return generated.RevokeConsent200JSONResponse{HolderTransferJSONResponse: generated.HolderTransferJSONResponse(view)}, nil
 }

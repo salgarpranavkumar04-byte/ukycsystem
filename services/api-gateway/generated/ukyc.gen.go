@@ -105,6 +105,24 @@ func (e ClaimsReadRequestPurposeOfUse) Valid() bool {
 	}
 }
 
+// Defines values for ConsentDecisionDecision.
+const (
+	CAPTURE ConsentDecisionDecision = "CAPTURE"
+	DENY    ConsentDecisionDecision = "DENY"
+)
+
+// Valid indicates whether the value is a known member of the ConsentDecisionDecision enum.
+func (e ConsentDecisionDecision) Valid() bool {
+	switch e {
+	case CAPTURE:
+		return true
+	case DENY:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CreateVerificationSessionRequestSubtype.
 const (
 	CreateVerificationSessionRequestSubtypeCDDREFRESH CreateVerificationSessionRequestSubtype = "CDD_REFRESH"
@@ -450,6 +468,42 @@ func (e EvidenceStatus) Valid() bool {
 	case EvidenceStatusINVALIDATED:
 		return true
 	case EvidenceStatusSUPERSEDED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HolderConsentViewState.
+const (
+	HolderConsentViewStateCAPTURED  HolderConsentViewState = "CAPTURED"
+	HolderConsentViewStateCONSUMED  HolderConsentViewState = "CONSUMED"
+	HolderConsentViewStateDENIED    HolderConsentViewState = "DENIED"
+	HolderConsentViewStateEXPIRED   HolderConsentViewState = "EXPIRED"
+	HolderConsentViewStateGRANTED   HolderConsentViewState = "GRANTED"
+	HolderConsentViewStateREQUESTED HolderConsentViewState = "REQUESTED"
+	HolderConsentViewStateREVOKED   HolderConsentViewState = "REVOKED"
+	HolderConsentViewStateWITHDRAWN HolderConsentViewState = "WITHDRAWN"
+)
+
+// Valid indicates whether the value is a known member of the HolderConsentViewState enum.
+func (e HolderConsentViewState) Valid() bool {
+	switch e {
+	case HolderConsentViewStateCAPTURED:
+		return true
+	case HolderConsentViewStateCONSUMED:
+		return true
+	case HolderConsentViewStateDENIED:
+		return true
+	case HolderConsentViewStateEXPIRED:
+		return true
+	case HolderConsentViewStateGRANTED:
+		return true
+	case HolderConsentViewStateREQUESTED:
+		return true
+	case HolderConsentViewStateREVOKED:
+		return true
+	case HolderConsentViewStateWITHDRAWN:
 		return true
 	default:
 		return false
@@ -1223,6 +1277,17 @@ type Code struct {
 	Qr string `json:"qr"`
 }
 
+// ConsentDecision defines model for ConsentDecision.
+type ConsentDecision struct {
+	Decision ConsentDecisionDecision `json:"decision"`
+
+	// RenderedTextDigest Required to confirm; the digest of the text shown
+	RenderedTextDigest *string `json:"rendered_text_digest,omitempty"`
+}
+
+// ConsentDecisionDecision defines model for ConsentDecision.Decision.
+type ConsentDecisionDecision string
+
 // ConsentView defines model for ConsentView.
 type ConsentView struct {
 	ConsentId   openapi_types.UUID `json:"consent_id"`
@@ -1433,8 +1498,31 @@ type HealthResponse struct {
 	Valkey   string `json:"valkey"`
 }
 
+// HolderConsentView The consent text the platform renders from its own catalogue, and the digest of it. A confirmation presents that digest, so what is recorded is what was shown.
+type HolderConsentView struct {
+	// Claims Exactly what would be disclosed
+	Claims    []string           `json:"claims"`
+	ConsentId openapi_types.UUID `json:"consent_id"`
+
+	// ProviderName The institution that verified the claims
+	ProviderName  string `json:"provider_name"`
+	PurposeCode   string `json:"purpose_code"`
+	RecipientName string `json:"recipient_name"`
+
+	// RenderedTextDigest base64url SHA-256 of the text
+	RenderedTextDigest string                 `json:"rendered_text_digest"`
+	State              HolderConsentViewState `json:"state"`
+	Text               string                 `json:"text"`
+	ValidUntil         time.Time              `json:"valid_until"`
+}
+
+// HolderConsentViewState defines model for HolderConsentView.State.
+type HolderConsentViewState string
+
 // HolderTransferView defines model for HolderTransferView.
 type HolderTransferView struct {
+	// CsrfToken Sent back in X-UKYC-Holder-CSRF on every change the holder's page makes
+	CsrfToken      string             `json:"csrf_token"`
 	ExpiresAt      time.Time          `json:"expires_at"`
 	LinkOnly       bool               `json:"link_only"`
 	PresentationId openapi_types.UUID `json:"presentation_id"`
@@ -1996,6 +2084,9 @@ type BlockId = openapi_types.UUID
 // CredentialId defines model for CredentialId.
 type CredentialId = openapi_types.UUID
 
+// HolderCSRF defines model for HolderCSRF.
+type HolderCSRF = string
+
 // HolderSession defines model for HolderSession.
 type HolderSession = string
 
@@ -2027,6 +2118,9 @@ type Credential = CredentialView
 // `details` never carries personal data; it carries reason codes and
 // identifiers only.
 type Error = ErrorResponse
+
+// HolderConsent The consent text the platform renders from its own catalogue, and the digest of it. A confirmation presents that digest, so what is recorded is what was shown.
+type HolderConsent = HolderConsentView
 
 // HolderTransfer defines model for HolderTransfer.
 type HolderTransfer = HolderTransferView
@@ -2155,6 +2249,37 @@ type GetHolderSessionParams struct {
 type CancelHolderSessionParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 
+	// XUKYCHolderCSRF The csrf_token of the holder's own view, sent back on every change. The gateway checks it before the handler runs, so a cross-site request carrying only the cookie is refused (§23.4, B5).
+	XUKYCHolderCSRF HolderCSRF `json:"X-UKYC-Holder-CSRF"`
+
+	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
+	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
+}
+
+// GetConsentParams defines parameters for GetConsent.
+type GetConsentParams struct {
+	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
+	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
+}
+
+// DecideConsentParams defines parameters for DecideConsent.
+type DecideConsentParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XUKYCHolderCSRF The csrf_token of the holder's own view, sent back on every change. The gateway checks it before the handler runs, so a cross-site request carrying only the cookie is refused (§23.4, B5).
+	XUKYCHolderCSRF HolderCSRF `json:"X-UKYC-Holder-CSRF"`
+
+	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
+	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
+}
+
+// RevokeConsentParams defines parameters for RevokeConsent.
+type RevokeConsentParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XUKYCHolderCSRF The csrf_token of the holder's own view, sent back on every change. The gateway checks it before the handler runs, so a cross-site request carrying only the cookie is refused (§23.4, B5).
+	XUKYCHolderCSRF HolderCSRF `json:"X-UKYC-Holder-CSRF"`
+
 	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
 	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
 }
@@ -2162,6 +2287,9 @@ type CancelHolderSessionParams struct {
 // SelectCredentialParams defines parameters for SelectCredential.
 type SelectCredentialParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XUKYCHolderCSRF The csrf_token of the holder's own view, sent back on every change. The gateway checks it before the handler runs, so a cross-site request carrying only the cookie is refused (§23.4, B5).
+	XUKYCHolderCSRF HolderCSRF `json:"X-UKYC-Holder-CSRF"`
 
 	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
 	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
@@ -2306,6 +2434,9 @@ type SuspendCredentialJSONRequestBody = LifecycleRequest
 // OpenHolderSessionJSONRequestBody defines body for OpenHolderSession for application/json ContentType.
 type OpenHolderSessionJSONRequestBody = RequestCodeRedemption
 
+// DecideConsentJSONRequestBody defines body for DecideConsent for application/json ContentType.
+type DecideConsentJSONRequestBody = ConsentDecision
+
 // SelectCredentialJSONRequestBody defines body for SelectCredential for application/json ContentType.
 type SelectCredentialJSONRequestBody = ShareCodeRedemption
 
@@ -2425,6 +2556,15 @@ type ServerInterface interface {
 	// CancelHolderSession The holder cancels the transfer before authorization
 	// (POST /api/v1/holder/sessions/current/cancel)
 	CancelHolderSession(w http.ResponseWriter, r *http.Request, params CancelHolderSessionParams)
+	// GetConsent The consent text the platform renders for this transfer, and the digest that confirms it (scope SELECTED)
+	// (GET /api/v1/holder/sessions/current/consent)
+	GetConsent(w http.ResponseWriter, r *http.Request, params GetConsentParams)
+	// DecideConsent The holder confirms or declines the consent they were shown (scope SELECTED)
+	// (POST /api/v1/holder/sessions/current/consent)
+	DecideConsent(w http.ResponseWriter, r *http.Request, params DecideConsentParams)
+	// RevokeConsent The holder takes back a granted consent before it is used (scope VERIFIED_HOLDER)
+	// (POST /api/v1/holder/sessions/current/consent:revoke)
+	RevokeConsent(w http.ResponseWriter, r *http.Request, params RevokeConsentParams)
 	// SelectCredential The holder redeems the issuer's share code, selecting its credential (scope ENGAGED)
 	// (POST /api/v1/holder/sessions/current/credential-selection)
 	SelectCredential(w http.ResponseWriter, r *http.Request, params SelectCredentialParams)
@@ -3646,6 +3786,29 @@ func (siw *ServerInterfaceWrapper) CancelHolderSession(w http.ResponseWriter, r 
 		return
 	}
 
+	// ------------- Required header parameter "X-UKYC-Holder-CSRF" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-UKYC-Holder-CSRF")]; found {
+		var XUKYCHolderCSRF HolderCSRF
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-UKYC-Holder-CSRF", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-UKYC-Holder-CSRF", valueList[0], &XUKYCHolderCSRF, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+			return
+		}
+
+		params.XUKYCHolderCSRF = XUKYCHolderCSRF
+
+	} else {
+		err := fmt.Errorf("Header parameter X-UKYC-Holder-CSRF is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+		return
+	}
+
 	{
 		var cookie *http.Cookie
 
@@ -3663,6 +3826,207 @@ func (siw *ServerInterfaceWrapper) CancelHolderSession(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CancelHolderSession(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetConsent operation middleware
+func (siw *ServerInterfaceWrapper) GetConsent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetConsentParams
+
+	{
+		var cookie *http.Cookie
+
+		if cookie, err = r.Cookie("ukyc_holder"); err == nil {
+			var value HolderSession
+			err = runtime.BindStyledParameterWithOptions("simple", "ukyc_holder", cookie.Value, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ukyc_holder", Err: err})
+				return
+			}
+			params.UkycHolder = &value
+
+		}
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetConsent(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DecideConsent operation middleware
+func (siw *ServerInterfaceWrapper) DecideConsent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DecideConsentParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-UKYC-Holder-CSRF" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-UKYC-Holder-CSRF")]; found {
+		var XUKYCHolderCSRF HolderCSRF
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-UKYC-Holder-CSRF", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-UKYC-Holder-CSRF", valueList[0], &XUKYCHolderCSRF, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+			return
+		}
+
+		params.XUKYCHolderCSRF = XUKYCHolderCSRF
+
+	} else {
+		err := fmt.Errorf("Header parameter X-UKYC-Holder-CSRF is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+		return
+	}
+
+	{
+		var cookie *http.Cookie
+
+		if cookie, err = r.Cookie("ukyc_holder"); err == nil {
+			var value HolderSession
+			err = runtime.BindStyledParameterWithOptions("simple", "ukyc_holder", cookie.Value, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ukyc_holder", Err: err})
+				return
+			}
+			params.UkycHolder = &value
+
+		}
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DecideConsent(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokeConsent operation middleware
+func (siw *ServerInterfaceWrapper) RevokeConsent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RevokeConsentParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-UKYC-Holder-CSRF" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-UKYC-Holder-CSRF")]; found {
+		var XUKYCHolderCSRF HolderCSRF
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-UKYC-Holder-CSRF", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-UKYC-Holder-CSRF", valueList[0], &XUKYCHolderCSRF, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+			return
+		}
+
+		params.XUKYCHolderCSRF = XUKYCHolderCSRF
+
+	} else {
+		err := fmt.Errorf("Header parameter X-UKYC-Holder-CSRF is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+		return
+	}
+
+	{
+		var cookie *http.Cookie
+
+		if cookie, err = r.Cookie("ukyc_holder"); err == nil {
+			var value HolderSession
+			err = runtime.BindStyledParameterWithOptions("simple", "ukyc_holder", cookie.Value, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ukyc_holder", Err: err})
+				return
+			}
+			params.UkycHolder = &value
+
+		}
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokeConsent(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3703,6 +4067,29 @@ func (siw *ServerInterfaceWrapper) SelectCredential(w http.ResponseWriter, r *ht
 	} else {
 		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
 		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-UKYC-Holder-CSRF" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-UKYC-Holder-CSRF")]; found {
+		var XUKYCHolderCSRF HolderCSRF
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-UKYC-Holder-CSRF", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-UKYC-Holder-CSRF", valueList[0], &XUKYCHolderCSRF, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+			return
+		}
+
+		params.XUKYCHolderCSRF = XUKYCHolderCSRF
+
+	} else {
+		err := fmt.Errorf("Header parameter X-UKYC-Holder-CSRF is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
 		return
 	}
 
@@ -5051,6 +5438,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/holder/sessions/current", wrapper.GetHolderSession)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/credential-selection", wrapper.SelectCredential)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/cancel", wrapper.CancelHolderSession)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/holder/sessions/current/consent", wrapper.GetConsent)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/consent", wrapper.DecideConsent)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/consent:revoke", wrapper.RevokeConsent)
 
 	return m
 }
@@ -5058,6 +5448,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 type CredentialJSONResponse CredentialView
 
 type ErrorJSONResponse ErrorResponse
+
+type HolderConsentJSONResponse HolderConsentView
 
 type HolderTransferJSONResponse HolderTransferView
 
@@ -6036,6 +6428,124 @@ type CancelHolderSessiondefaultJSONResponse struct {
 }
 
 func (response CancelHolderSessiondefaultJSONResponse) VisitCancelHolderSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetConsentRequestObject struct {
+	Params GetConsentParams
+}
+
+type GetConsentResponseObject interface {
+	VisitGetConsentResponse(w http.ResponseWriter) error
+}
+
+type GetConsent200JSONResponse struct{ HolderConsentJSONResponse }
+
+func (response GetConsent200JSONResponse) VisitGetConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetConsentdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetConsentdefaultJSONResponse) VisitGetConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DecideConsentRequestObject struct {
+	Params DecideConsentParams
+	Body   *DecideConsentJSONRequestBody
+}
+
+type DecideConsentResponseObject interface {
+	VisitDecideConsentResponse(w http.ResponseWriter) error
+}
+
+type DecideConsent200JSONResponse struct{ HolderTransferJSONResponse }
+
+func (response DecideConsent200JSONResponse) VisitDecideConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DecideConsentdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response DecideConsentdefaultJSONResponse) VisitDecideConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeConsentRequestObject struct {
+	Params RevokeConsentParams
+}
+
+type RevokeConsentResponseObject interface {
+	VisitRevokeConsentResponse(w http.ResponseWriter) error
+}
+
+type RevokeConsent200JSONResponse struct{ HolderTransferJSONResponse }
+
+func (response RevokeConsent200JSONResponse) VisitRevokeConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeConsentdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RevokeConsentdefaultJSONResponse) VisitRevokeConsentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -7237,6 +7747,15 @@ type StrictServerInterface interface {
 	// CancelHolderSession The holder cancels the transfer before authorization
 	// (POST /api/v1/holder/sessions/current/cancel)
 	CancelHolderSession(ctx context.Context, request CancelHolderSessionRequestObject) (CancelHolderSessionResponseObject, error)
+	// GetConsent The consent text the platform renders for this transfer, and the digest that confirms it (scope SELECTED)
+	// (GET /api/v1/holder/sessions/current/consent)
+	GetConsent(ctx context.Context, request GetConsentRequestObject) (GetConsentResponseObject, error)
+	// DecideConsent The holder confirms or declines the consent they were shown (scope SELECTED)
+	// (POST /api/v1/holder/sessions/current/consent)
+	DecideConsent(ctx context.Context, request DecideConsentRequestObject) (DecideConsentResponseObject, error)
+	// RevokeConsent The holder takes back a granted consent before it is used (scope VERIFIED_HOLDER)
+	// (POST /api/v1/holder/sessions/current/consent:revoke)
+	RevokeConsent(ctx context.Context, request RevokeConsentRequestObject) (RevokeConsentResponseObject, error)
 	// SelectCredential The holder redeems the issuer's share code, selecting its credential (scope ENGAGED)
 	// (POST /api/v1/holder/sessions/current/credential-selection)
 	SelectCredential(ctx context.Context, request SelectCredentialRequestObject) (SelectCredentialResponseObject, error)
@@ -8104,6 +8623,91 @@ func (sh *strictHandler) CancelHolderSession(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CancelHolderSessionResponseObject); ok {
 		if err := validResponse.VisitCancelHolderSessionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetConsent operation middleware
+func (sh *strictHandler) GetConsent(w http.ResponseWriter, r *http.Request, params GetConsentParams) {
+	var request GetConsentRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetConsent(ctx, request.(GetConsentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetConsent")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetConsentResponseObject); ok {
+		if err := validResponse.VisitGetConsentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DecideConsent operation middleware
+func (sh *strictHandler) DecideConsent(w http.ResponseWriter, r *http.Request, params DecideConsentParams) {
+	var request DecideConsentRequestObject
+
+	request.Params = params
+
+	var body DecideConsentJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DecideConsent(ctx, request.(DecideConsentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DecideConsent")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DecideConsentResponseObject); ok {
+		if err := validResponse.VisitDecideConsentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeConsent operation middleware
+func (sh *strictHandler) RevokeConsent(w http.ResponseWriter, r *http.Request, params RevokeConsentParams) {
+	var request RevokeConsentRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RevokeConsent(ctx, request.(RevokeConsentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeConsent")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RevokeConsentResponseObject); ok {
+		if err := validResponse.VisitRevokeConsentResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
