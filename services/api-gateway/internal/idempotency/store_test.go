@@ -342,9 +342,18 @@ func TestExpiredRecordsAreSweptAndThenExecuteAfresh(t *testing.T) {
 		t.Fatalf("age the record: %v", err)
 	}
 
-	swept, err := f.store.Sweep(ctx, 1000)
-	if err != nil {
-		t.Fatalf("Sweep: %v", err)
+	// Sweeping is bounded per call, and a shared development database may hold
+	// a backlog of other runs' expired records, so sweep until there is none.
+	var swept int64
+	for range 50 {
+		n, err := f.store.Sweep(ctx, 1000)
+		if err != nil {
+			t.Fatalf("Sweep: %v", err)
+		}
+		swept += n
+		if n == 0 {
+			break
+		}
 	}
 	if swept == 0 {
 		t.Fatal("Sweep removed nothing though a record was past its expiry")

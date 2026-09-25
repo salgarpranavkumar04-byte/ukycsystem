@@ -24,6 +24,7 @@ import (
 	"ukyc/services/api-gateway/internal/blob"
 	"ukyc/services/api-gateway/internal/crypto/keyprovider"
 	"ukyc/services/api-gateway/internal/crypto/signing"
+	"ukyc/services/api-gateway/internal/db"
 	"ukyc/services/api-gateway/internal/domain/biometricref"
 	"ukyc/services/api-gateway/internal/domain/consent"
 	"ukyc/services/api-gateway/internal/domain/credential"
@@ -115,6 +116,8 @@ type TrustAgent struct {
 
 // Service is an assembled system.
 type Service struct {
+	// verifierPool is closed with the service.
+	verifierPool  *pgxpool.Pool
 	API           *api.Handlers
 	Authenticator *auth.Store
 	Idempotency   *idempotency.Store
@@ -297,10 +300,12 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		return nil, err
 	}
 	var (
-		trustLog   *trust.Log
-		gov        *trust.Governance
-		reconciler *reconcile.Runner
-		transfers  *transfer.Service
+		trustLog     *trust.Log
+		gov          *trust.Governance
+		reconciler   *reconcile.Runner
+		transfers    *transfer.Service
+		validator    *transfer.Validator
+		verifierPool *pgxpool.Pool
 	)
 	if s.RegistryID != "" {
 		if s.TrustAgent.URL == "" {
@@ -317,6 +322,13 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			return nil, err
 		}
 		if transfers, err = transfer.NewService(app, pool, digests, platform, "svc_transfer", transfer.Options{Env: s.Env}); err != nil {
+			return nil, err
+		}
+		if verifierPool, err = db.VerifierPool(ctx, pool); err != nil {
+			return nil, err
+		}
+		if validator, err = transfer.NewValidator(transfers, verifierPool, s.RegistryID, s.Roots, checks, policies,
+			transfer.ValidatorOptions{Env: s.Env, Name: "svc_transfer-" + uuid.NewString()[:8]}); err != nil {
 			return nil, err
 		}
 		if reconciler, err = reconcile.NewRunner(pool, s.RegistryID, trustAgent, app, platform, s.Logger); err != nil {
@@ -403,20 +415,23 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		}),
 		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
 		Agents: agents, Receipts: receipts, Issuer: issuer, Statuses: statuses, Publisher: publisher,
-		Transfers: transfers, Limiter: limiter,
+		Transfers: transfers, Limiter: limiter, verifierPool: verifierPool,
 		pool: pool, worker: worker, logger: s.Logger,
 	}
 	svc.jobs = jobs(s.JobInterval, sweeps{
 		pool: pool, tenants: s.Tenants, orch: orch, consents: consents, references: references, blocks: blocks,
 		materials: materials, checkpoints: checkpoints, idempotency: idem, leases: sweeper, registry: trustLog,
 		registryCadence: s.RegistryCheckpoint, governance: gov, reconciler: reconciler, issuer: issuer, policies: policies,
-		statuses: statuses, publisher: publisher, transfers: transfers,
+		statuses: statuses, publisher: publisher, transfers: transfers, validator: validator,
 	})
 	return svc, nil
 }
 
 // Run consumes the outbox and runs the timer jobs until ctx ends.
 func (s *Service) Run(ctx context.Context) {
+	if s.verifierPool != nil {
+		defer s.verifierPool.Close()
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

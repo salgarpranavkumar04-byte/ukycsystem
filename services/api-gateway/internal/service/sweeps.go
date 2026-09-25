@@ -49,8 +49,10 @@ type sweeps struct {
 	// statuses records credential expiry; publisher publishes status lists.
 	statuses  *credential.Statuses
 	publisher *credential.Publisher
-	// transfers ends transfers and codes whose time ran out.
+	// transfers ends transfers and codes whose time ran out; validator checks
+	// the credential a holder selected.
 	transfers *transfer.Service
+	validator *transfer.Validator
 }
 
 const (
@@ -99,6 +101,9 @@ func jobs(unit time.Duration, s sweeps) []Job {
 		all = append(all,
 			Job{Name: "transfer-expiry", Every: 2 * unit, Run: s.expireTransfers},
 			Job{Name: "code-expiry", Every: 6 * unit, Run: s.expireCodes})
+	}
+	if s.validator != nil {
+		all = append(all, Job{Name: "transfer-validation", Every: unit, Run: s.validateTransfers})
 	}
 	if s.governance != nil {
 		// RETIRING keys become RETIRED once their grace window has passed
@@ -397,4 +402,16 @@ func (s sweeps) expireCodes(ctx context.Context) (int, error) {
 		 ORDER BY c.code_id LIMIT $2`,
 		func(it item) error { return s.transfers.ExpireCode(ctx, "request_codes", it.id, it.tenant) })
 	return shares + requests, err
+}
+
+// validateTransfers checks the credentials holders have selected (§30.14).
+func (s sweeps) validateTransfers(ctx context.Context) (int, error) {
+	return s.sweep(ctx, `
+		SELECT i.tenant_id, t.transfer_session_id FROM credential_transfer_sessions t
+		  JOIN institutions i ON i.institution_id = t.relying_institution_id
+		 WHERE `+fmt.Sprintf(scoped, "i")+` AND t.transfer_session_id > $3
+		   AND t.state IN ('CREDENTIAL_SELECTED', 'ISSUER_SIGNATURE_VERIFIED')
+		   AND t.next_attempt_at <= now() AND (t.leased_until IS NULL OR t.leased_until < now())
+		 ORDER BY t.transfer_session_id LIMIT $2`,
+		func(it item) error { return s.validator.ValidateDue(ctx, it.id) })
 }

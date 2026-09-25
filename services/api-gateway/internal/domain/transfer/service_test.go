@@ -56,7 +56,8 @@ func (w world) ask(in transfer.RequestInput) (transfer.Requested, error) {
 		in.Purpose = "ACCOUNT_OPENING"
 	}
 	if in.Claims == nil && !in.LinkOnly {
-		in.Claims = []string{"legal_name", "date_of_birth"}
+		// What the stand-in person's block actually holds.
+		in.Claims = []string{"subject_token"}
 	}
 	if in.MinAssurance == "" {
 		in.MinAssurance = "AL1"
@@ -391,7 +392,11 @@ func TestATransferEndsByCancellationOrExpiry(t *testing.T) {
 	}
 }
 
-func credentialRequest(w world, id uuid.UUID) credential.StatusRequest {
-	return credential.StatusRequest{TenantID: w.issuer.ID, CredentialID: id, ReasonCode: credential.ReasonIssuerRevoked,
+func credentialRequest(w world, id uuid.UUID, reason ...string) credential.StatusRequest {
+	code := credential.ReasonIssuerRevoked
+	if len(reason) > 0 {
+		code = reason[0]
+	}
+	return credential.StatusRequest{TenantID: w.issuer.ID, CredentialID: id, ReasonCode: code,
 		Actor: applier.Actor{Kind: fsm.ActorIssuer, ID: "prin_issuer"}, CommandID: uuid.NewString()}
 }

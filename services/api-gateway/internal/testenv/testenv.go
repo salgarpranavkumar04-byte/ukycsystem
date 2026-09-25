@@ -32,6 +32,7 @@ import (
 	"ukyc/services/api-gateway/internal/crypto/digest"
 	"ukyc/services/api-gateway/internal/crypto/keyprovider"
 	"ukyc/services/api-gateway/internal/crypto/signing"
+	"ukyc/services/api-gateway/internal/db"
 	"ukyc/services/api-gateway/internal/domain/biometricref"
 	"ukyc/services/api-gateway/internal/domain/consent"
 	"ukyc/services/api-gateway/internal/domain/credential"
@@ -87,9 +88,11 @@ type Stack struct {
 	Issuer    *credential.Issuer
 	Publisher *credential.Publisher
 
-	// The credential transfer (Sprint 1.6): the service, and an in-process
-	// limiter for the holder channel's code redemptions.
+	// The credential transfer (Sprint 1.6): the service, the validator that
+	// checks a selected credential, and an in-process limiter for the holder
+	// channel's code redemptions.
 	Transfers *transfer.Service
+	Validator *transfer.Validator
 	Limiter   *ratelimit.Memory
 }
 
@@ -170,6 +173,14 @@ func New(t testing.TB) *Stack {
 	s.Transfers, err = transfer.NewService(s.App, pool, s.Digests, s.Platform, "svc_transfer", transfer.Options{Env: "dev"})
 	must(t, err)
 	s.Limiter = ratelimit.NewMemory()
+	// The verifier's own pool, as the gateway builds it: it may read the
+	// registry and the published lists, and nothing of any institution's.
+	verifierPool, err := db.VerifierPool(context.Background(), pool)
+	must(t, err)
+	t.Cleanup(verifierPool.Close)
+	s.Validator, err = transfer.NewValidator(s.Transfers, verifierPool, registryID, s.Roots, s.Checks, s.Policies,
+		transfer.ValidatorOptions{Env: "dev", Name: "testenv-transfer", RetryAfter: 10 * time.Millisecond})
+	must(t, err)
 	cert, err := trust.SignCertification(s.Root, trust.Certification{
 		RegistryID: registryID, CertifiedKeyID: s.Signer.KeyID(), Purpose: string(signing.PurposeRegistryOps), Alg: "Ed25519",
 		PublicKey: base64.RawURLEncoding.EncodeToString(s.Signer.PublicKey()), NotBeforeSeq: 1,

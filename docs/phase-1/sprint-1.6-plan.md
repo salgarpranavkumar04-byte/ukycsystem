@@ -32,7 +32,7 @@ without either bank learning more than the design allows. By the end of the spri
 | 1 | T-SM (transfer FSMs), I5 | ✅ **Foundations.** The machines: Credential Transfer Session (§30.14), Single-Use Token (§30.21) for request codes, share codes and capture challenges, Authorization (§30.16), Delivery (§30.17), and Consent's `TRANSFER_DISCLOSURE` rows (§30.15). Migration: `credential_transfer_sessions`, `request_codes`, `share_codes`, `capture_challenges`, `authorizations`, `deliveries`, and the consent artefact columns; holder sessions, delivered claims and lineage throttles land with the batches that use them. All in the conformance suite |
 | 2 | Gate 1B item 4 (minimum of P1.12) | ✅ **Stand-in holder enrollment.** When a holder gives `BIOMETRIC_REUSE_ENROLLMENT` consent at initial KYC, the onboarding orchestrator has the stand-in extract a template from the live capture that passed liveness and identity match, and enrolls it through `References.Enroll` before the block activates. Issuance binds a credential whenever its block has an ACTIVE reference. Dev stand-in only: the engine adapter, contract files and conformance stay in P1.12 |
 | 3 | T-CN, T-TR-20 (part), EP1–EP2 | ✅ **Codes and holder sessions.** Bank B's request (`POST /credential-transfer-sessions`: `can_rely`, catalogued purpose, a 128-bit `rp_nonce` it has not used, no holder identifier) with a request code. Bank A's share code (`POST /credentials/{id}/share-codes`). Request-code redemption opens a cookie-bound holder session. Share-code redemption selects the credential: bound, not throttled, and recorded in Bank A's chain without the relier. Codes are stored hashed, answer a uniform 404, count attempts and are rate-limited (fail-closed). The projection, cancellation and expiry sweeps |
-| 4 | T-TR-04, -05, -06, -10, -11; HG-CRED-*, HG-ENV, HG-ASSURANCE | **Validation.** The transfer worker runs the isolated verifier over a snapshot read through the `ukyc_verifier` role, then evaluates status from the anchored list, validity and assurance. It records `CREDENTIAL_AUTHENTICITY` and `CREDENTIAL_VALIDITY` evidence. UNKNOWN is retried three times over at least two minutes, then `INCONCLUSIVE`. On success the consent artefact is `REQUESTED` |
+| 4 | T-TR-04, -05, -06, -10, -11; HG-CRED-*, HG-ENV, HG-ASSURANCE | ✅ **Validation.** The transfer worker runs the isolated verifier over a snapshot read through the `ukyc_verifier` role, then evaluates status from the anchored list, validity and assurance. It records `CREDENTIAL_AUTHENTICITY` and `CREDENTIAL_VALIDITY` evidence. UNKNOWN is retried three times over at least two minutes, then `INCONCLUSIVE`. On success the consent artefact is `REQUESTED` |
 | 5 | T-CN-01, -06, T-TR-01, -15 | **Consent and the holder page.** Platform catalogues for purposes and consent text; the rendered text and its digest; capture, decline and revocation before authorization. A minimal development holder page on the platform origin, with the §24.6 headers and an anti-CSRF token |
 | 6 | T-TR-02, -03, -09, -12, -13, -14, -22 (throttle); T-CN-02; HG-CAPTURE, HG-LIVE-PRES, HG-HOLDER | **Holder verification.** A single-use challenge embedding the consent artefact's digest; a capture bound to it (digest, duration, no duplicate). Stand-in presentation liveness first; then, only on PASS, a 1:1 match against the reference, unwrapped under `HOLDER_MATCH`. The outcome matrix (§18.2), three attempts, and the lineage throttle. `HOLDER_VERIFIED` and consent `GRANTED` in one unit |
 | 7 | T-TR-07, -17; HG-ISSUER-TRUST, HG-RELIANCE-BASIS | **Pre-disclosure and authorization.** The policy's `relying` section (accepted issuers per purpose, allowed provider classes, reliance basis refused, status freshness). A `PRE_DISCLOSURE` decision. The §15.7 re-checks. A presentation receipt signed by the trust agent's root-certified `presentation_binding` key (its own agent schema). Authorization `ISSUED`, consent `CONSUMED` and evidence consumed, in one unit |
@@ -187,6 +187,46 @@ domain; 3b, the API.
   - Nine were caught at first, and a tenth after the throttle's HTTP mapping gained a test.
   - The holder scope check survives because no route yet needs more than `ENGAGED`. The consent routes
     of batch 5 are the first that do, and it is tested there.
+
+**Practical note on Batch 4 (validation).**
+
+- **The platform verifies as a relier would.** `transfer.Validator` runs `internal/verifier` over a
+  snapshot that `trust.SnapshotProvider` reads through a pool of its own, whose every connection takes on
+  `ukyc_verifier` (`db.VerifierPool`, `SET ROLE`). That role reads the registry, its checkpoints and the
+  published status lists, and nothing of any institution's; the bootstrap script now grants it to the app
+  role so the pool can take it on. This settles Sprint 1.5's deferral.
+- **Authenticity, then validity** (§30.14 rows 4–11), each recorded as evidence bound to the transfer
+  (migration 000027: evidence belongs to a session or to a transfer, never both, and a transfer's is
+  always in the presentation context):
+  - VALID → `ISSUER_SIGNATURE_VERIFIED`; INVALID → `CREDENTIAL_SIGNATURE_INVALID`, except another
+    environment, which is `CREDENTIAL_INVALID(ENVIRONMENT_MISMATCH)` (HG-ENV); SUSPECT →
+    `CREDENTIAL_INVALID`, since Phase 1 accepts no credential in a compromise window.
+  - Status REVOKED, SUSPENDED or SUPERSEDED, time past validity, or assurance below the minimum asked
+    for, each end the transfer with their own reason.
+  - UNKNOWN is never a verdict: three attempts a minute apart, then `INCONCLUSIVE`.
+- **The consent is drafted, not asked.** On `CREDENTIAL_VALIDATED` the transfer writes its
+  `TRANSFER_DISCLOSURE` artefact (§23.3) REQUESTED, in the same unit: provider, recipient, purpose,
+  the exact claims (those asked for that the credential carries), the validity, the relier's policy
+  version, the relier's nonce digest — and the digest of the very text the holder will be shown, rendered
+  from the platform's own catalogue. It has no grant until it is granted.
+  - The catalogue (purpose and claim wording, the consent template) came forward from batch 5, because
+    the artefact cannot be written without the text it commits to.
+- **Tests.** Validation to `CREDENTIAL_VALIDATED` with both evidence records and the artefact checked
+  field by field; each failure terminal with its reason and no consent; a tampered signature and a
+  credential of another environment; and the retries, first with no checkpoint to verify against, then
+  with no list published.
+- **A defect the tests caught.** The first draft let the `consents` default fill `granted_at`, so a
+  drafted consent looked granted. It is written NULL, and granted once, later.
+- **The artefact is stored as `jsonb`**, so its bytes come back formatted by the database rather than as
+  written. Its digest is therefore taken over the canonical form, and a test re-canonicalises what was
+  stored and digests that, rather than trusting the code that wrote it.
+- **Mutation checks.** Fourteen: twelve caught, after three gaps gained tests — the digest was compared
+  against the function that produced it, a refusal at authenticity was indistinguishable from one at
+  validity, and nothing exercised the guard on which findings a transfer may record.
+  - Two survive: the overall-assurance check, which the per-claim check repeats for every fixture
+    credential, and a mutation of the evidence record that changes nothing (a transfer's binding already
+    takes precedence over a session's).
+
 
 ## Decisions Recorded Up Front
 
