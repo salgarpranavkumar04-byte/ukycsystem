@@ -78,7 +78,8 @@ func (s *Stack) IssuingTenant(t testing.TB, requireHolderBinding bool, opts ...I
 		_, err := s.Keys.GenerateKEK(tn.InstitutionID.String(), p)
 		must(t, err)
 	}
-	pol, err := policy.Parse([]byte(fmt.Sprintf(policyTemplate, tn.InstitutionID)+fmt.Sprintf(issuanceSection, !ip.manual, requireHolderBinding)), "dev")
+	pol, err := policy.Parse([]byte(fmt.Sprintf(policyTemplate, tn.InstitutionID, relyingDefault)+
+		fmt.Sprintf(issuanceSection, !ip.manual, requireHolderBinding)), "dev")
 	must(t, err)
 	must(t, s.Policies.Add(pol))
 	return IssuingTenant{Tenant: tn, Admin: admin, CredentialKey: key, StatusKey: status}
@@ -182,7 +183,7 @@ func (s *Stack) RelyingTenant(t testing.TB) Tenant {
 		_, err := s.Keys.GenerateKEK(tn.InstitutionID.String(), p)
 		must(t, err)
 	}
-	pol, err := policy.Parse([]byte(fmt.Sprintf(policyTemplate, tn.InstitutionID)), "dev")
+	pol, err := policy.Parse([]byte(fmt.Sprintf(policyTemplate, tn.InstitutionID, relyingDefault)), "dev")
 	must(t, err)
 	must(t, s.Policies.Add(pol))
 	return tn

@@ -28,11 +28,11 @@ const (
 // win: REJECTED over MANUAL_REVIEW over VERIFIED.
 func (o Outcome) severity() int {
 	switch o {
-	case OutcomeRejected:
+	case OutcomeRejected, OutcomeReject:
 		return 3
 	case OutcomeManualReview:
 		return 2
-	case OutcomeVerified:
+	case OutcomeVerified, OutcomeAccept:
 		return 1
 	}
 	return 0
@@ -51,6 +51,7 @@ type DecisionType string
 const (
 	TypeOnboarding             DecisionType = "ONBOARDING"
 	TypeManualReviewResolution DecisionType = "MANUAL_REVIEW_RESOLUTION"
+	TypePreDisclosure          DecisionType = "PRE_DISCLOSURE"
 )
 
 // Basis says who decided.

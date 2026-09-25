@@ -249,6 +249,20 @@ onboarding:
     scoring: { model_version: score-stub-v0, use_score: false }
     manual_review: { sla_hours: 72, four_eyes: true }
   cdd_refresh: *context
+%s`
+
+// relyingDefault is what a test relier accepts: any registered issuer, for any
+// catalogued purpose, on evidence a stand-in produced — which is what a
+// development deployment has.
+const relyingDefault = `relying:
+  accepted_issuers:
+    ACCOUNT_OPENING: ["*"]
+    LOAN_ORIGINATION: ["*"]
+    INSURANCE_ONBOARDING: ["*"]
+    LINK_EXISTING_RELATIONSHIP: ["*"]
+  allowed_provider_classes: [STAND_IN, UNVALIDATED_MODEL, VALIDATED]
+  accept_reliance_basis: false
+  max_status_age_minutes: 15
 `
 
 // Tenant creates an institution tenant: rows, key-encryption keys and policy.
@@ -265,10 +279,22 @@ func (s *Stack) Tenant(t testing.TB) Tenant {
 		_, err := s.Keys.GenerateKEK(tn.InstitutionID.String(), p)
 		must(t, err)
 	}
-	pol, err := policy.Parse([]byte(fmt.Sprintf(policyTemplate, tn.InstitutionID)), "dev")
+	pol, err := policy.Parse([]byte(fmt.Sprintf(policyTemplate, tn.InstitutionID, relyingDefault)), "dev")
 	must(t, err)
 	must(t, s.Policies.Add(pol))
 	return tn
+}
+
+// Relying replaces a tenant's policy with one whose relying section is the
+// YAML given, so a test can say what its relier accepts. The version moves
+// with it: a policy file's version names its rules.
+func (s *Stack) Relying(t testing.TB, tn Tenant, version, relying string) {
+	t.Helper()
+	raw := fmt.Sprintf(policyTemplate, tn.InstitutionID, relying)
+	raw = strings.Replace(raw, "policy_version: policy-v1.0.0", "policy_version: "+version, 1)
+	pol, err := policy.Parse([]byte(raw), "dev")
+	must(t, err)
+	must(t, s.Policies.Add(pol))
 }
 
 // Key creates an API principal for a tenant and returns its plaintext key.

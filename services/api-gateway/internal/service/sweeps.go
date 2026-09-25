@@ -103,7 +103,9 @@ func jobs(unit time.Duration, s sweeps) []Job {
 			Job{Name: "code-expiry", Every: 6 * unit, Run: s.expireCodes})
 	}
 	if s.validator != nil {
-		all = append(all, Job{Name: "transfer-validation", Every: unit, Run: s.validateTransfers})
+		all = append(all,
+			Job{Name: "transfer-validation", Every: unit, Run: s.validateTransfers},
+			Job{Name: "transfer-pre-disclosure", Every: unit, Run: s.decideTransfers})
 	}
 	if s.governance != nil {
 		// RETIRING keys become RETIRED once their grace window has passed
@@ -402,6 +404,19 @@ func (s sweeps) expireCodes(ctx context.Context) (int, error) {
 		 ORDER BY c.code_id LIMIT $2`,
 		func(it item) error { return s.transfers.ExpireCode(ctx, "request_codes", it.id, it.tenant) })
 	return shares + requests, err
+}
+
+// decideTransfers applies each relier's own policy to a transfer whose holder
+// has been verified (§30.14 rows 20-21).
+func (s sweeps) decideTransfers(ctx context.Context) (int, error) {
+	return s.sweep(ctx, `
+		SELECT i.tenant_id, t.transfer_session_id FROM credential_transfer_sessions t
+		  JOIN institutions i ON i.institution_id = t.relying_institution_id
+		 WHERE `+fmt.Sprintf(scoped, "i")+` AND t.transfer_session_id > $3
+		   AND t.state = 'HOLDER_VERIFIED'
+		   AND t.next_attempt_at <= now() AND (t.leased_until IS NULL OR t.leased_until < now())
+		 ORDER BY t.transfer_session_id LIMIT $2`,
+		func(it item) error { return s.validator.PreDiscloseDue(ctx, it.id) })
 }
 
 // validateTransfers checks the credentials holders have selected (§30.14).

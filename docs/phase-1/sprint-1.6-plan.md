@@ -35,7 +35,7 @@ without either bank learning more than the design allows. By the end of the spri
 | 4 | T-TR-04, -05, -06, -10, -11; HG-CRED-*, HG-ENV, HG-ASSURANCE | ✅ **Validation.** The transfer worker runs the isolated verifier over a snapshot read through the `ukyc_verifier` role, then evaluates status from the anchored list, validity and assurance. It records `CREDENTIAL_AUTHENTICITY` and `CREDENTIAL_VALIDITY` evidence. UNKNOWN is retried three times over at least two minutes, then `INCONCLUSIVE`. On success the consent artefact is `REQUESTED` |
 | 5 | T-CN-01, -06, T-TR-01, -15 | ✅ **Consent and the holder page.** Platform catalogues for purposes and consent text; the rendered text and its digest; capture, decline and revocation before authorization. A minimal development holder page on the platform origin, with the §24.6 headers and an anti-CSRF token |
 | 6 | T-TR-02, -03, -09, -12, -13, -14, -22 (throttle); T-CN-02; HG-CAPTURE, HG-LIVE-PRES, HG-HOLDER | ✅ **Holder verification.** A single-use challenge embedding the consent artefact's digest; a capture bound to it (digest, duration, no duplicate). Stand-in presentation liveness first; then, only on PASS, a 1:1 match against the reference, unwrapped under `HOLDER_MATCH`. The outcome matrix (§18.2), three attempts, and the lineage throttle. `HOLDER_VERIFIED` and consent `GRANTED` in one unit |
-| 7 | T-TR-07, -17; HG-ISSUER-TRUST, HG-RELIANCE-BASIS | **Pre-disclosure and authorization.** The policy's `relying` section (accepted issuers per purpose, allowed provider classes, reliance basis refused, status freshness). A `PRE_DISCLOSURE` decision. The §15.7 re-checks. A presentation receipt signed by the trust agent's root-certified `presentation_binding` key (its own agent schema). Authorization `ISSUED`, consent `CONSUMED` and evidence consumed, in one unit |
+| 7 | T-TR-07, -17; HG-ISSUER-TRUST, HG-RELIANCE-BASIS | 7a ✅ **Pre-disclosure and authorization.** The policy's `relying` section (accepted issuers per purpose, allowed provider classes, reliance basis refused, status freshness). A `PRE_DISCLOSURE` decision. The §15.7 re-checks. A presentation receipt signed by the trust agent's root-certified `presentation_binding` key (its own agent schema). Authorization `ISSUED`, consent `CONSUMED` and evidence consumed, in one unit |
 | 8 | T-TR-08, -16, -18, -21; EP6 | **Delivery.** A delivery made `AVAILABLE`. Retrieval re-checks at release, unwraps only the disclosed claims under `MATERIALIZATION`, and re-encrypts them under Bank B's `pii` KEK; a repeat retrieval returns the stored copy. Withdrawal after consumption revokes the delivery and invalidates the authorization. Credential status changes, key compromise and institution suspension invalidate open authorizations (carried from Sprint 1.5). Expiry sweeps |
 | 9 | T-AZ-03, T-AZ-04, T-TR-20, T-TR-23, T-CA-01…04 | **API and security.** Groups D, E and F in the contract and the routes table; holder scopes; the BOLA suite; the projection over every terminal; issuer blindness across events, audit and records; cache and Valkey failure behaviour |
 | 10 | Gate 1B items 4–5 | **Drill, docs, review.** A committed drill with the real binaries: Bank A issues a bound credential; Bank B requests; the holder selects, consents and is verified; Bank B retrieves and checks the presentation receipt and commitments. Also: a mismatching presenter, a revocation mid-flow, and a replay. Mutation checks. Docs as built. The pass against the design, including other machines' effects on the new aggregates, before the sprint is called done |
@@ -335,6 +335,38 @@ domain; 3b, the API.
     with the same artefact digest (control C5). Nothing in the present flow can move a consent while its
     transfer waits for a capture, so the guard is defence against a path that does not exist yet. It
     stays, because the day one does exist is not the day to discover the guard was missing.
+
+
+**Practical note on Batch 7a (pre-disclosure).** Batch 7 is two commits: 7a, the relier's own decision;
+7b, the re-checks, the authorization and the presentation receipt.
+
+- **The `relying` policy section is accepted now** (09 §28.3): accepted issuers per purpose (`"*"` for
+  any registered one), allowed provider classes, whether a credential that itself rests on reliance is
+  accepted, and how stale a status may be. A purpose the section does not mention accepts no issuer, and
+  a policy with no `relying` section accepts nothing at all — an institution that has not said what it
+  relies on has not decided to rely. `STAND_IN` evidence is refused outside dev by the parser, not by a
+  check at the far end.
+- **`Policy.PreDisclose` is pure** (09 §28.4's transfer table): HG-ISSUER-TRUST (the registry still lets
+  the issuer issue, and this relier accepts it for this purpose), HG-RELIANCE-BASIS, then the provider
+  classes behind the credential's own evidence. A credential that says nothing about what produced its
+  evidence is refused for saying nothing. Every decision carries the three gate results and the exact
+  policy version and digest that produced it.
+- **The decision is a record** (migration 000028): `decisions` now belongs to a verification session or
+  to a transfer, never both, and a `PRE_DISCLOSURE` decision has outcome ACCEPT or REJECT, no score
+  result and nothing to supersede. It is written in the **platform's** tenant, for the relying
+  institution — a relier's own audit export still holds no transfer.
+- **What the relier is told.** `POLICY_REJECTED` carries the relier's own reason codes in its projection
+  (§15.6): they are its own policy's, and say nothing about the credential. A refusal ends the transfer
+  and takes the holder's consent with it.
+- **Where it runs.** A sweep (`transfer-pre-disclosure`) leases transfers in `HOLDER_VERIFIED`, as
+  validation's does; the lease is now shared between both steps.
+- **Tests.** The relying section as written and the copies it hands out; the decision table row by row,
+  as a pure function; acceptance with its gate results, its tenant and the transfer naming its decision;
+  each refusal with its rule, its reason, the relier's view and the revoked consent; and a policy with no
+  relying section accepting nothing.
+- **Mutation checks.** Fifteen, all caught, after two gaps gained tests: nothing had parsed a policy that
+  accepted stand-in evidence outside dev, and nothing asserted that the transfer names the decision it
+  rests on.
 
 
 ## Decisions Recorded Up Front

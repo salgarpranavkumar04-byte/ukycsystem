@@ -38,6 +38,10 @@ type RelierView struct {
 	ExpiresAt       time.Time
 	// IssuerInstitutionID is shown once the holder is verified.
 	IssuerInstitutionID *uuid.UUID
+	// ReasonCodes are the relier's own: why its policy refused. They are set
+	// only for POLICY_REJECTED, which is its own decision and no one else's
+	// business to hide from it (§15.6).
+	ReasonCodes []string
 }
 
 // Reader is what the projections read with.
@@ -72,6 +76,14 @@ func RelierProjection(ctx context.Context, db Reader, relierInstitutionID, trans
 	v.Status, v.CoarseReason = relierStatus(State(state), verifiedAt != nil, holderStage)
 	if verifiedAt != nil {
 		v.IssuerInstitutionID = issuer
+	}
+	if v.Status == RelierPolicyRejected {
+		if err := db.QueryRow(ctx, `
+			SELECT reason_codes FROM decisions
+			 WHERE transfer_session_id = $1 AND decision_type = 'PRE_DISCLOSURE' AND state = 'FINAL'`,
+			transferID).Scan(&v.ReasonCodes); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return RelierView{}, fmt.Errorf("transfer: read the pre-disclosure decision: %w", err)
+		}
 	}
 	return v, nil
 }

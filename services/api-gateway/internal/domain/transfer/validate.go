@@ -92,6 +92,7 @@ type Validator struct {
 	v          *verifier.Verifier
 	evidence   *verification.Checks
 	policies   Policies
+	decisions  *policy.Decisions
 	opts       ValidatorOptions
 }
 
@@ -114,7 +115,12 @@ func NewValidator(svc *Service, registryDB registryReader, registryID string, ro
 	if err != nil {
 		return nil, err
 	}
-	return &Validator{svc: svc, registryDB: registryDB, provider: provider, v: v, evidence: evidence, policies: policies, opts: opts}, nil
+	decisions, err := policy.NewDecisions(svc.app)
+	if err != nil {
+		return nil, err
+	}
+	return &Validator{svc: svc, registryDB: registryDB, provider: provider, v: v, evidence: evidence, policies: policies,
+		decisions: decisions, opts: opts}, nil
 }
 
 // transferRow is what validation reads about a transfer.
@@ -160,22 +166,35 @@ func (va *Validator) ValidateDue(ctx context.Context, id uuid.UUID) error {
 	if err != nil || !leased {
 		return err
 	}
-	defer func() {
-		_, _ = va.svc.db.Exec(ctx, `UPDATE credential_transfer_sessions SET leased_until = NULL, leased_by = NULL
-			 WHERE transfer_session_id = $1 AND leased_by = $2`, id, va.opts.Name)
-	}()
+	defer va.release(ctx, id)
 	return va.Validate(ctx, id)
 }
 
 func (va *Validator) lease(ctx context.Context, id uuid.UUID) (bool, error) {
+	return va.leaseFor(ctx, id, StateCredentialSelected, StateIssuerSignatureVerified)
+}
+
+// leaseFor claims a transfer for this worker while it is in one of the states
+// given, so two workers never carry one transfer at once.
+func (va *Validator) leaseFor(ctx context.Context, id uuid.UUID, states ...State) (bool, error) {
+	names := make([]string, 0, len(states))
+	for _, s := range states {
+		names = append(names, string(s))
+	}
 	tag, err := va.svc.db.Exec(ctx, `
 		UPDATE credential_transfer_sessions SET leased_until = now() + make_interval(secs => $3), leased_by = $2
 		 WHERE transfer_session_id = $1 AND next_attempt_at <= now() AND (leased_until IS NULL OR leased_until < now())
-		   AND state IN ('CREDENTIAL_SELECTED', 'ISSUER_SIGNATURE_VERIFIED')`, id, va.opts.Name, va.opts.Lease.Seconds())
+		   AND state = ANY($4)`, id, va.opts.Name, va.opts.Lease.Seconds(), names)
 	if err != nil {
 		return false, fmt.Errorf("transfer: lease the transfer: %w", err)
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// release gives the lease back, so the next step does not wait for it to run out.
+func (va *Validator) release(ctx context.Context, id uuid.UUID) {
+	_, _ = va.svc.db.Exec(ctx, `UPDATE credential_transfer_sessions SET leased_until = NULL, leased_by = NULL
+		 WHERE transfer_session_id = $1 AND leased_by = $2`, id, va.opts.Name)
 }
 
 // Validate carries a transfer as far as it can: authenticity, then validity,

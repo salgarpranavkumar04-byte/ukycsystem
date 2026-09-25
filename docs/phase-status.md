@@ -325,6 +325,10 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         §18.2 outcome matrix, HG-CAPTURE, three attempts and the lineage lock; `HOLDER_VERIFIED` and
         consent `GRANTED` in one unit. Provider Contract v1's platform side, with stand-ins for dev and
         for tests. `verify.sh` 740 + 42; drills 23/23 and 25/25; 30 of 31 mutations caught.
+  - [x] Batch 7a: pre-disclosure. The relier's own `relying` policy section (accepted issuers per
+        purpose, provider classes, reliance basis, status freshness); a pure `PRE_DISCLOSURE` decision
+        recorded in the platform's tenant for the relier (migration 000028); `POLICY_REJECTED` carries
+        the relier's own reasons. `verify.sh` 746 + 42; 15 of 15 mutations caught.
 
 ## Decisions Log
 

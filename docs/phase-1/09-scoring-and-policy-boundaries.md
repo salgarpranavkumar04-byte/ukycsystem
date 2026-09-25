@@ -272,8 +272,23 @@ onboarding:
 
   - `subject_token`, a stand-in fixture's subject, is a portable claim in dev only.
   - Issuance is direct-verification only. A reliance basis is an unknown key until P1.11.
-- **Not yet accepted by the schema.** The `relying` section (`accepted_issuers`, per-purpose assurance,
-  reliance and provenance acceptance, status and snapshot freshness) and `reuse_onboarding`.
+- **Accepted since Sprint 1.6.** A `relying` section, which a policy may omit — and omitting it accepts
+  nothing, rather than everything:
+
+  ```yaml
+  relying:
+    accepted_issuers:
+      ACCOUNT_OPENING: ["*"]                        # "*" is any registered issuer; [] is none
+      LOAN_ORIGINATION: [0192f000-…-b001]
+    allowed_provider_classes: [UNVALIDATED_MODEL, VALIDATED]   # STAND_IN is refused outside dev
+    accept_reliance_basis: false                    # relying on reliance is not reliance on a verification
+    max_status_age_minutes: 15                      # bounds the re-check at authorization (04 §15.7)
+  ```
+
+  - A purpose the section does not mention accepts no issuer: adding a purpose is a deliberate act.
+  - Per-claim assurance minimums stay with the request (`min_assurance`), which validation already
+    enforces (HG-ASSURANCE); the policy's own per-purpose minimums arrive with reuse onboarding.
+- **Not yet accepted by the schema.** `reuse_onboarding`.
 
 ### 28.4 Decision Rules v1
 

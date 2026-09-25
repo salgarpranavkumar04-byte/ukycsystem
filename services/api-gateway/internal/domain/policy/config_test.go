@@ -124,7 +124,12 @@ func TestMalformedPoliciesAreRefused(t *testing.T) {
 		{"unknown check type", []edit{{"LIVENESS, IDENTITY_MATCH]", "LIVENESS, IDENTITY_MATCH, CREDIT_BUREAU]"}}, "dev", "/onboarding/initial/required_checks/5"},
 		{"gate-backed check not required", []edit{{"DOCUMENT_EXPIRY, LIVENESS, IDENTITY_MATCH]", "DOCUMENT_EXPIRY, IDENTITY_MATCH]"}}, "dev", "must be required"},
 		{"check both required and optional", []edit{{"[DUPLICATE_CHECK, SANCTIONS_SCREENING]", "[DUPLICATE_CHECK, SANCTIONS_SCREENING, LIVENESS]"}}, "dev", "both required and optional"},
-		{"relying-party section", []edit{{"environment: dev\n", "environment: dev\nrelying:\n  accepted_issuers: []\n"}}, "dev", "relying"},
+		{"a relying section missing what it must say", []edit{{"environment: dev\n", "environment: dev\nrelying:\n  accepted_issuers: []\n"}}, "dev", "relying"},
+		{"a purpose that is not a purpose code", []edit{{"    ACCOUNT_OPENING: [\"*\"]", "    account opening: [\"*\"]"}}, "dev", "relying"},
+		{"stand-in evidence accepted outside dev", []edit{
+			{"environment: dev", "environment: prod"},
+			{", subject_token]", "]"},
+		}, "prod", "acceptable in dev only"},
 		{"reliance-basis issuance", []edit{{"  require_holder_binding: false\n", "  require_holder_binding: false\n  evidence_basis: RELIANCE\n"}}, "dev", "evidence_basis"},
 		{"an unknown portable claim", []edit{{"portable_claims: [legal_name,", "portable_claims: [credit_score, legal_name,"}}, "dev", "portable_claims"},
 		{"no portable claims", []edit{{"portable_claims: [legal_name, date_of_birth, address, nationality, subject_token]", "portable_claims: []"}}, "dev", "portable_claims"},

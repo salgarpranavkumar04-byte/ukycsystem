@@ -41,6 +41,13 @@ const (
 	Provenance   ID = "HG-PROV"
 	Freshness    ID = "HG-FRESH"
 	ReuseIntake  ID = "HG-REUSE-INTAKE"
+	// Transfer gates. The credential's own gates (HG-CRED-AUTH, HG-CRED-VALID,
+	// HG-ENV, HG-ASSURANCE) and the holder's (HG-LIVE-PRES, HG-HOLDER,
+	// HG-CAPTURE) are enforced as transitions at their own steps; these two are
+	// the relier's policy, evaluated when it decides whether to accept at all
+	// (09 §28.4, pre-disclosure).
+	IssuerTrust   ID = "HG-ISSUER-TRUST"
+	RelianceBasis ID = "HG-RELIANCE-BASIS"
 )
 
 // Reason codes a gate writes when it does not pass.
@@ -53,6 +60,9 @@ const (
 	ReasonProviderClassNotPermitted = "PROVIDER_CLASS_NOT_PERMITTED"
 	ReasonEvidenceStale             = "EVIDENCE_STALE"
 	ReasonReuseIntakeFailed         = "REUSE_INTAKE_FAILED"
+	ReasonIssuerNotAccepted         = "ISSUER_NOT_ACCEPTED"
+	ReasonRelianceBasisNotAccepted  = "RELIANCE_BASIS_NOT_ACCEPTED"
+	ReasonProvenanceNotAccepted     = "PROVENANCE_NOT_ACCEPTED"
 	// ReasonEvidenceMissing means a gate had nothing to evaluate. UNKNOWN,
 	// never PASS: the absence of a failure is not a success.
 	ReasonEvidenceMissing = "EVIDENCE_MISSING"

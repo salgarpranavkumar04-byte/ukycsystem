@@ -39,8 +39,12 @@ func NewDecisions(app *applier.Applier) (*Decisions, error) {
 type RecordRequest struct {
 	TenantID      uuid.UUID
 	InstitutionID uuid.UUID
-	SessionID     uuid.UUID
-	Decision      Decision
+	// SessionID names the verification session a decision is about;
+	// TransferSessionID the transfer. Exactly one of them, because a decision
+	// is about one thing (§28.5).
+	SessionID         uuid.UUID
+	TransferSessionID uuid.UUID
+	Decision          Decision
 	// Actor decided: the orchestrator's service identity for an automated
 	// decision, the reviewer's pseudonymous id for a resolution.
 	Actor applier.Actor
@@ -105,11 +109,15 @@ func (d *Decisions) RecordIn(ctx context.Context, u *applier.Unit, req RecordReq
 
 	if req.Supersedes == nil {
 		var standing uuid.UUID
+		subject, subjectID := req.subject()
 		switch err := tx.QueryRow(ctx, `
-			SELECT decision_id FROM decisions WHERE tenant_id = $1 AND session_id = $2 AND state = 'FINAL'`,
-			req.TenantID, req.SessionID).Scan(&standing); {
+			SELECT decision_id FROM decisions
+			 WHERE tenant_id = $1 AND state = 'FINAL'
+			   AND ($3 AND session_id = $2 OR NOT $3 AND transfer_session_id = $2)`,
+			req.TenantID, subjectID, subject == "session").Scan(&standing); {
 		case err == nil:
-			return Recorded{}, fsm.Conflict("session %s already has decision %s; a new one must supersede it", req.SessionID, standing)
+			return Recorded{}, fsm.Conflict("%s %s already has decision %s; a new one must supersede it",
+				subject, subjectID, standing)
 		case !errors.Is(err, pgx.ErrNoRows):
 			return Recorded{}, fmt.Errorf("policy: look up standing decision: %w", err)
 		}
@@ -136,8 +144,9 @@ func (d *Decisions) RecordIn(ctx context.Context, u *applier.Unit, req RecordReq
 		}
 	}
 
+	subject, subjectID := req.subject()
 	payload := map[string]any{
-		"session_id":    req.SessionID.String(),
+		subject + "_id": subjectID.String(),
 		"decision_type": string(dec.Type),
 		"outcome":       string(dec.Outcome),
 		"rule":          string(dec.Rule),
@@ -165,13 +174,14 @@ func (d *Decisions) RecordIn(ctx context.Context, u *applier.Unit, req RecordReq
 		},
 		Insert: func(ctx context.Context, tx pgx.Tx, state State) error {
 			_, err := tx.Exec(ctx, `
-				INSERT INTO decisions (decision_id, tenant_id, institution_id, session_id, decision_type, outcome,
-					rule, reason_codes, gate_results, score_result_id, policy_version, policy_digest, basis,
-					decided_by, supersedes_decision_id, state)
-				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-				id, req.TenantID, req.InstitutionID, req.SessionID, string(dec.Type), string(dec.Outcome),
-				string(dec.Rule), append([]string{}, dec.ReasonCodes...), gateJSON, dec.ScoreResultID,
-				dec.PolicyVersion, dec.PolicyDigest, string(dec.Basis), req.Actor.ID, req.Supersedes, string(state))
+				INSERT INTO decisions (decision_id, tenant_id, institution_id, session_id, transfer_session_id,
+					decision_type, outcome, rule, reason_codes, gate_results, score_result_id, policy_version,
+					policy_digest, basis, decided_by, supersedes_decision_id, state)
+				VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+				id, req.TenantID, req.InstitutionID, nilUUID(req.SessionID), nilUUID(req.TransferSessionID),
+				string(dec.Type), string(dec.Outcome), string(dec.Rule), append([]string{}, dec.ReasonCodes...),
+				gateJSON, dec.ScoreResultID, dec.PolicyVersion, dec.PolicyDigest, string(dec.Basis), req.Actor.ID,
+				req.Supersedes, string(state))
 			if err != nil {
 				return fmt.Errorf("policy: insert decision: %w", err)
 			}
@@ -187,8 +197,10 @@ func (d *Decisions) RecordIn(ctx context.Context, u *applier.Unit, req RecordReq
 func validateRequest(req RecordRequest) error {
 	dec := req.Decision
 	switch {
-	case req.TenantID == uuid.Nil || req.InstitutionID == uuid.Nil || req.SessionID == uuid.Nil:
-		return errors.New("policy: a decision needs a tenant, institution and session")
+	case req.TenantID == uuid.Nil || req.InstitutionID == uuid.Nil:
+		return errors.New("policy: a decision needs a tenant and an institution")
+	case (req.SessionID == uuid.Nil) == (req.TransferSessionID == uuid.Nil):
+		return errors.New("policy: a decision is about a verification session or a transfer, not both and not neither")
 	case strings.TrimSpace(req.CommandID) == "" || strings.TrimSpace(req.Actor.ID) == "":
 		return errors.New("policy: a decision needs a command id and an actor")
 	case dec.PolicyVersion == "" || dec.PolicyDigest == "" || dec.Rule == "":
@@ -200,8 +212,18 @@ func validateRequest(req RecordRequest) error {
 	}
 	switch dec.Type {
 	case TypeOnboarding:
+		if req.SessionID == uuid.Nil {
+			return errors.New("policy: an onboarding decision is about a verification session")
+		}
 		if dec.Basis != BasisAutomated || req.Actor.Kind != fsm.ActorService {
 			return errors.New("policy: an onboarding decision is automated and recorded by a service")
+		}
+	case TypePreDisclosure:
+		if req.TransferSessionID == uuid.Nil {
+			return errors.New("policy: a pre-disclosure decision is about a transfer")
+		}
+		if dec.Basis != BasisAutomated || req.Actor.Kind != fsm.ActorService {
+			return errors.New("policy: a pre-disclosure decision is automated and recorded by a service")
 		}
 	case TypeManualReviewResolution:
 		if dec.Basis != BasisManualReview || req.Actor.Kind != fsm.ActorReviewer {
@@ -214,6 +236,22 @@ func validateRequest(req RecordRequest) error {
 		return fmt.Errorf("policy: unknown decision type %q", dec.Type)
 	}
 	return nil
+}
+
+// subject is what a decision is about, and its id.
+func (r RecordRequest) subject() (string, uuid.UUID) {
+	if r.TransferSessionID != uuid.Nil {
+		return "transfer_session", r.TransferSessionID
+	}
+	return "session", r.SessionID
+}
+
+// nilUUID writes a NULL rather than the zero uuid, which is a value.
+func nilUUID(id uuid.UUID) *uuid.UUID {
+	if id == uuid.Nil {
+		return nil
+	}
+	return &id
 }
 
 // supersedable refuses to supersede a decision from another session, or one
