@@ -121,6 +121,9 @@ type Options struct {
 	// may gather in a day, across every relier, before it is locked (5).
 	HolderAttempts  int
 	LineageFailures int
+	// AuthorizationTTL is how long a relier has to retrieve what it was
+	// authorized to (24 h, §24.5).
+	AuthorizationTTL time.Duration
 	// ChallengeTTL is how long a challenge may be answered (2 min), and the
 	// capture bounds are how long a capture may last (§17.1).
 	ChallengeTTL time.Duration
@@ -149,6 +152,9 @@ func (o *Options) defaults() {
 	}
 	if o.LineageFailures == 0 {
 		o.LineageFailures = 5
+	}
+	if o.AuthorizationTTL == 0 {
+		o.AuthorizationTTL = 24 * time.Hour
 	}
 	if o.ChallengeTTL == 0 {
 		o.ChallengeTTL = 2 * time.Minute

@@ -333,8 +333,24 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		if verifierPool, err = db.VerifierPool(ctx, pool); err != nil {
 			return nil, err
 		}
+		// Presentation receipts are signed by the trust agent's
+		// presentation_binding key. Without it a transfer is validated,
+		// verified and decided, and authorizes nothing.
+		var presentation transfer.ReceiptSigner
+		if trustAgent != nil {
+			signer, err := trustAgent.Signer(ctx, signing.PurposePresentationBinding)
+			if err != nil && !errors.Is(err, agentclient.ErrNoSuchKey) {
+				return nil, fmt.Errorf("%w (presentation receipts are signed by the trust agent's presentation_binding "+
+					"key: trustctl keyring platform --purpose presentation_binding, then trustctl root certify "+
+					"--purpose presentation_binding)", err)
+			}
+			if err == nil {
+				presentation = signer
+			}
+		}
 		if validator, err = transfer.NewValidator(transfers, verifierPool, s.RegistryID, s.Roots, checks, policies,
-			transfer.ValidatorOptions{Env: s.Env, Name: "svc_transfer-" + uuid.NewString()[:8]}); err != nil {
+			transfer.ValidatorOptions{Env: s.Env, Name: "svc_transfer-" + uuid.NewString()[:8],
+				Receipts: presentation}); err != nil {
 			return nil, err
 		}
 		if reconciler, err = reconcile.NewRunner(pool, s.RegistryID, trustAgent, app, platform, s.Logger); err != nil {

@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"ukyc/services/api-gateway/internal/crypto/signing"
 	"ukyc/services/api-gateway/internal/domain/consent"
 	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/policy"
@@ -61,6 +62,10 @@ type Policies interface {
 // ValidatorOptions tune validation. Zero values take the design's.
 type ValidatorOptions struct {
 	Env string
+	// Receipts signs presentation receipts (the platform's
+	// presentation_binding key, held by the trust agent). A validator without
+	// one validates and decides but authorizes nothing.
+	Receipts ReceiptSigner
 	// Name identifies this worker in leases.
 	Name string
 	// Attempts is how many times UNKNOWN is retried before INCONCLUSIVE
@@ -93,7 +98,10 @@ type Validator struct {
 	evidence   *verification.Checks
 	policies   Policies
 	decisions  *policy.Decisions
-	opts       ValidatorOptions
+	// receipts signs presentation receipts with the platform's
+	// presentation_binding key. Without it nothing is authorized.
+	receipts ReceiptSigner
+	opts     ValidatorOptions
 }
 
 // NewValidator builds the validator. registryDB is the verifier's own pool,
@@ -119,8 +127,12 @@ func NewValidator(svc *Service, registryDB registryReader, registryID string, ro
 	if err != nil {
 		return nil, err
 	}
+	if opts.Receipts != nil && opts.Receipts.Purpose() != signing.PurposePresentationBinding {
+		return nil, fmt.Errorf("transfer: presentation receipts are signed by a presentation_binding key, not %s",
+			opts.Receipts.Purpose())
+	}
 	return &Validator{svc: svc, registryDB: registryDB, provider: provider, v: v, evidence: evidence, policies: policies,
-		decisions: decisions, opts: opts}, nil
+		decisions: decisions, receipts: opts.Receipts, opts: opts}, nil
 }
 
 // transferRow is what validation reads about a transfer.

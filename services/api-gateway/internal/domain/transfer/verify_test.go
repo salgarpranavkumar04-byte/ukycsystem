@@ -20,10 +20,10 @@ import (
 
 // captured carries a transfer to CONSENT_CAPTURED: the holder has confirmed
 // the consent and is being asked to prove they are the holder.
-func (w world) captured(t *testing.T, person string) (transfer.Session, uuid.UUID) {
+func (w world) captured(t *testing.T, person string, ask ...func(*transfer.RequestInput)) (transfer.Session, uuid.UUID) {
 	t.Helper()
 	ctx := context.Background()
-	sess, transferID := w.toConsent(t, person)
+	sess, transferID := w.toConsent(t, person, ask...)
 	view, err := w.svc.Consent(ctx, w.holder(t, sess))
 	must(t, err)
 	must(t, w.svc.CaptureConsent(ctx, transfer.ConsentDecision{Holder: w.holder(t, sess), Digest: view.Digest,

@@ -111,6 +111,11 @@ func (c *Client) SigningLog(ctx context.Context) ([]agent.LogRecord, error) {
 	return all, nil
 }
 
+// ErrNoSuchKey is an agent that holds no key of the purpose asked for. It is a
+// deployment's configuration, not a failure: a caller that can do without that
+// key carries on, and one that cannot says what is missing.
+var ErrNoSuchKey = errors.New("agentclient: the agent holds no key of this purpose")
+
 // Signer returns a signer for the agent's one key of a purpose. An agent
 // holding several — an institution agent mid-rotation — is ambiguous: name the
 // key with SignerFor.
@@ -127,7 +132,7 @@ func (c *Client) Signer(ctx context.Context, purpose signing.Purpose) (*Signer, 
 	}
 	switch len(found) {
 	case 0:
-		return nil, fmt.Errorf("agentclient: the agent holds no %s key", purpose)
+		return nil, fmt.Errorf("%w: %s", ErrNoSuchKey, purpose)
 	case 1:
 		s, err := c.signerOf(found[0])
 		if err != nil {

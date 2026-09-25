@@ -172,6 +172,8 @@ func TestOnlyTheRightActorsMoveATransfer(t *testing.T) {
 	holderMay := map[fsm.Trigger]bool{TriggerEngage: true, TriggerSelect: true, TriggerCaptureConsent: true, TriggerDenyConsent: true,
 		TriggerIssueChallenge: true, TriggerReissueChallenge: true, TriggerRevokeConsent: true, TriggerCancel: true}
 	relierMay := map[fsm.Trigger]bool{TriggerRequest: true, TriggerCancel: true}
+	// The service may also revoke consent, when a re-check finds it gone
+	// (§15.7); everything else the holder may do is theirs alone.
 	for _, trig := range triggers(Machine) {
 		if got := allowed(trig, fsm.ActorHolder); got != holderMay[trig] {
 			t.Errorf("holder may %s: %v, want %v", trig, got, holderMay[trig])

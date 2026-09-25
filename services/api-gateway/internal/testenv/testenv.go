@@ -76,11 +76,13 @@ type Stack struct {
 
 	// The trust registry (Phase 1B): its own registry id, bootstrapped with a
 	// root certification of Signer by Root, which the stack pins.
-	Root       *signing.LocalSigner
-	Roots      []trust.Root
-	Registry   *trust.Log
-	Governance *trust.Governance
-	Platform   uuid.UUID
+	Root     *signing.LocalSigner
+	Roots    []trust.Root
+	Registry *trust.Log
+	// PresentationBinding signs presentation receipts.
+	PresentationBinding *signing.LocalSigner
+	Governance          *trust.Governance
+	Platform            uuid.UUID
 
 	// Credentials (Phase 1B): Statuses always; Issuer and Publisher once
 	// Issuing has wired them.
@@ -179,8 +181,12 @@ func New(t testing.TB) *Stack {
 	verifierPool, err := db.VerifierPool(context.Background(), pool)
 	must(t, err)
 	t.Cleanup(verifierPool.Close)
+	// The platform's presentation_binding key, root-certified like the trust
+	// log's: what signs a presentation receipt, and nothing else.
+	s.PresentationBinding = LocalKey(t, "platform/presentation_binding/v1", signing.PurposePresentationBinding)
 	s.Validator, err = transfer.NewValidator(s.Transfers, verifierPool, registryID, s.Roots, s.Checks, s.Policies,
-		transfer.ValidatorOptions{Env: "dev", Name: "testenv-transfer", RetryAfter: 10 * time.Millisecond})
+		transfer.ValidatorOptions{Env: "dev", Name: "testenv-transfer", RetryAfter: 10 * time.Millisecond,
+			Receipts: s.PresentationBinding})
 	must(t, err)
 	cert, err := trust.SignCertification(s.Root, trust.Certification{
 		RegistryID: registryID, CertifiedKeyID: s.Signer.KeyID(), Purpose: string(signing.PurposeRegistryOps), Alg: "Ed25519",
@@ -189,6 +195,15 @@ func New(t testing.TB) *Stack {
 	})
 	must(t, err)
 	_, err = s.Registry.Append(context.Background(), trust.EntryRootCertification, cert)
+	must(t, err)
+	presentationCert, err := trust.SignCertification(s.Root, trust.Certification{
+		RegistryID: registryID, CertifiedKeyID: s.PresentationBinding.KeyID(),
+		Purpose: string(signing.PurposePresentationBinding), Alg: "Ed25519",
+		PublicKey: base64.RawURLEncoding.EncodeToString(s.PresentationBinding.PublicKey()), NotBeforeSeq: 1,
+		NotAfter: time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339),
+	})
+	must(t, err)
+	_, err = s.Registry.Append(context.Background(), trust.EntryRootCertification, presentationCert)
 	must(t, err)
 	s.Governance, err = trust.NewGovernance(s.Registry)
 	must(t, err)

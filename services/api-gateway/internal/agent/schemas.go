@@ -39,6 +39,8 @@ var schemas = map[signing.Context]schema{
 	signing.CtxCredential:         {typ: portable.HeaderType, modes: []Mode{ModeInstitution}, check: checkCredential},
 	signing.CtxStatusList:         {typ: portable.StatusListHeaderType, modes: []Mode{ModeInstitution}, check: checkStatusList},
 	signing.CtxIssuanceReceipt:    {typ: portable.ReceiptHeaderType, modes: []Mode{ModeTrust}, check: checkReceipt},
+	signing.CtxPresentationReceipt: {typ: portable.PresentationReceiptHeaderType, modes: []Mode{ModeTrust},
+		check: checkPresentationReceipt},
 }
 
 // strict decodes a payload into v, refusing unknown fields.
@@ -54,6 +56,7 @@ func strict(payload json.RawMessage, v any) error {
 var (
 	registryIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 	entryTypePattern  = regexp.MustCompile(`^[A-Z][A-Z_]{2,63}$`)
+	claimPattern      = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 )
 
 func digest32(field, v string) error {
@@ -311,6 +314,47 @@ func checkStatusList(_ Config, payload json.RawMessage) error {
 
 // checkReceipt checks an issuance receipt: for this agent's registry, naming a
 // log position, a digest, an issuer and a key.
+// checkPresentationReceipt reads a presentation receipt before signing it: an
+// agent that signed whatever it was handed under this context could be made to
+// state that any credential was presented to anyone.
+func checkPresentationReceipt(_ Config, payload json.RawMessage) error {
+	var p portable.PresentationReceiptPayload
+	if err := strict(payload, &p); err != nil {
+		return err
+	}
+	for field, id := range map[string]string{
+		"presentation_id": p.PresentationID, "audience_institution_id": p.AudienceInstitutionID,
+		"consent_id": p.ConsentID, "holder_verification.capture_id": p.HolderVerification.CaptureID,
+	} {
+		if _, err := uuid.Parse(id); err != nil {
+			return fmt.Errorf("agent: %s is not a uuid", field)
+		}
+	}
+	if !entryTypePattern.MatchString(p.PurposeCode) {
+		return errors.New("agent: purpose_code is not a purpose code")
+	}
+	if p.HolderVerification.Result != "PASS" {
+		// A receipt exists only for a presentation that passed. There is
+		// nothing to be signed about one that did not.
+		return errors.New("agent: a presentation receipt states a PASS")
+	}
+	for field, digest := range map[string]string{
+		"rp_nonce_digest": p.RPNonceDigest, "credential_digest": p.CredentialDigest,
+		"holder_verification.liveness_evidence_digest": p.HolderVerification.LivenessEvidenceDigest,
+		"holder_verification.match_evidence_digest":    p.HolderVerification.MatchEvidenceDigest,
+	} {
+		if err := digest32(field, digest); err != nil {
+			return err
+		}
+	}
+	for _, claim := range p.DisclosedClaims {
+		if !claimPattern.MatchString(claim) {
+			return errors.New("agent: disclosed_claims are claim names")
+		}
+	}
+	return timestamp("authorized_at", p.AuthorizedAt)
+}
+
 func checkReceipt(cfg Config, payload json.RawMessage) error {
 	var p portable.ReceiptPayload
 	if err := strict(payload, &p); err != nil {

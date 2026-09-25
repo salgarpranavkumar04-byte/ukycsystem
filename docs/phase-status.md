@@ -329,6 +329,11 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         purpose, provider classes, reliance basis, status freshness); a pure `PRE_DISCLOSURE` decision
         recorded in the platform's tenant for the relier (migration 000028); `POLICY_REJECTED` carries
         the relier's own reasons. `verify.sh` 746 + 42; 15 of 15 mutations caught.
+  - [x] Batch 7b: authorization and the presentation receipt. §15.7's re-checks in the authorizing
+        transaction; authorization ISSUED, consent CONSUMED by it, evidence spent, transfer AUTHORIZED —
+        one unit; a presentation receipt signed by the platform's `presentation_binding` key in the
+        trust agent, under a schema the agent checks. `verify.sh` 750 + 42; drills 23/23 and 25/25;
+        12 of 14 mutations caught.
 
 ## Decisions Log
 

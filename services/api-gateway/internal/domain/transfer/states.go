@@ -169,8 +169,11 @@ var Machine = fsm.MustNew(fsm.Definition[State]{
 			Event: "TransferPreDisclosureAccepted", Audit: "TRANSFER_PRE_DISCLOSURE_ACCEPTED"},
 		{Trigger: TriggerRejectPreDisclosure, From: []State{StateHolderVerified}, To: StatePolicyRejected, Actors: service,
 			Event: "TransferRejected", Audit: "TRANSFER_POLICY_REJECTED"},
-		{Trigger: TriggerRevokeConsent, From: []State{StateHolderVerified, StatePreDisclosureAccepted}, To: StateConsentRevoked, Actors: holder,
-			Event: "TransferConsentRevoked", Audit: "TRANSFER_CONSENT_REVOKED"},
+		{Trigger: TriggerRevokeConsent, From: []State{StateHolderVerified, StatePreDisclosureAccepted}, To: StateConsentRevoked,
+			Actors: []fsm.ActorKind{fsm.ActorHolder, fsm.ActorService},
+			Event:  "TransferConsentRevoked", Audit: "TRANSFER_CONSENT_REVOKED",
+			Doc: "The holder takes it back, or §15.7's re-check finds it gone — a consent may end by paths " +
+				"the transfer does not see, and the transfer must be able to follow it here."},
 		{Trigger: TriggerAuthorize, From: []State{StatePreDisclosureAccepted}, To: StateAuthorized, Actors: service,
 			Event: "TransferAuthorized", Audit: "TRANSFER_AUTHORIZED",
 			Doc: "Re-checks pass; presentation receipt signed; authorization ISSUED and consent CONSUMED in the same unit."},
