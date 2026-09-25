@@ -278,9 +278,20 @@ type recheckResult struct {
 	purpose, rpNonceDigestBase64 string
 }
 
-// recheck is §15.7 at authorization: the credential's authenticity and status
-// now, the list's age against this relier's own bound, and the consent.
+// recheck is §15.7 at authorization: what the credential is now, and then what
+// the transfer rests on — the consent among it.
 func (va *Validator) recheck(ctx context.Context, t transferRow) (recheckResult, error) {
+	out, err := va.credentialRecheck(ctx, t)
+	if err != nil || out.trigger != TriggerAuthorize {
+		return out, err
+	}
+	return out, va.authorizationSubject(ctx, t, &out)
+}
+
+// credentialRecheck is the part of §15.7 about the credential itself: its
+// authenticity and status now, its validity, and the freshness of the list
+// that says so. It is asked again at release, where the question is the same.
+func (va *Validator) credentialRecheck(ctx context.Context, t transferRow) (recheckResult, error) {
 	out := recheckResult{trigger: TriggerAuthorize, purpose: t.purpose}
 	res, env, err := va.verify(ctx, t)
 	if err != nil {
@@ -347,7 +358,7 @@ func (va *Validator) recheck(ctx context.Context, t transferRow) (recheckResult,
 		out.claims, out.action = []string{}, actionLinkOnly
 	}
 	out.rpNonceDigestBase64 = base64.RawURLEncoding.EncodeToString(t.rpNonceDigest)
-	return out, va.authorizationSubject(ctx, t, &out)
+	return out, nil
 }
 
 // statusFresh applies the relier's own maximum status age, when it has one.

@@ -272,3 +272,23 @@ func (h *Handlers) SubmitHolderCapture(ctx context.Context, req generated.Submit
 	}
 	return generated.SubmitHolderCapture200JSONResponse{HolderTransferJSONResponse: generated.HolderTransferJSONResponse(view)}, nil
 }
+
+// WithdrawConsent implements the generated interface.
+func (h *Handlers) WithdrawConsent(ctx context.Context, req generated.WithdrawConsentRequestObject) (generated.WithdrawConsentResponseObject, error) {
+	holder, err := h.holder(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if h.deps.Deliveries == nil {
+		return nil, httpapi.Errorf(httpapi.CodeDependencyUnavailable, "deliveries are not configured")
+	}
+	if err := h.deps.Deliveries.WithdrawConsent(ctx, holder,
+		holderCommand(holder, req.Params.IdempotencyKey, "withdraw-consent")); err != nil {
+		return nil, err
+	}
+	view, err := h.holderView(ctx, holder)
+	if err != nil {
+		return nil, err
+	}
+	return generated.WithdrawConsent200JSONResponse{HolderTransferJSONResponse: generated.HolderTransferJSONResponse(view)}, nil
+}

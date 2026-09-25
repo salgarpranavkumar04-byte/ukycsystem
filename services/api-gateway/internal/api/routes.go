@@ -118,6 +118,8 @@ var Routes = map[string]RouteSpec{
 	"POST /api/v1/credential-transfer-sessions":                          {Action: authz.ActionTransferCreate, Idempotent: true},
 	"GET /api/v1/credential-transfer-sessions/{presentation_id}":         {Action: authz.ActionTransferRead, Object: true},
 	"POST /api/v1/credential-transfer-sessions/{presentation_id}/cancel": {Action: authz.ActionTransferCancel, Idempotent: true, Object: true},
+	"POST /api/v1/credential-transfer-sessions/{presentation_id}/delivery:retrieve": {Action: authz.ActionDeliveryRetrieve,
+		Idempotent: true, Object: true},
 	// §34.2 E: the holder channel.
 	"POST /api/v1/holder/sessions":                              {HolderEntry: true, Idempotent: true, Redeems: true},
 	"GET /api/v1/holder/sessions/current":                       {Holder: transfer.ScopeEngaged},
@@ -128,6 +130,7 @@ var Routes = map[string]RouteSpec{
 	"POST /api/v1/holder/sessions/current/challenges":           {Holder: transfer.ScopeSelected, Idempotent: true},
 	"POST /api/v1/holder/sessions/current/captures":             {Holder: transfer.ScopeSelected, Idempotent: true},
 	"POST /api/v1/holder/sessions/current/consent:revoke":       {Holder: transfer.ScopeVerifiedHolder, Idempotent: true},
+	"POST /api/v1/holder/sessions/current/consent:withdraw":     {Holder: transfer.ScopeVerifiedHolder, Idempotent: true},
 	// The development holder page itself, which is no API operation.
 	HolderPageRoute: {Public: true},
 

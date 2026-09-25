@@ -330,6 +330,69 @@ func (e DecisionSummaryOutcome) Valid() bool {
 	}
 }
 
+// Defines values for DeliveryViewHolderVerificationHolderMatch.
+const (
+	DeliveryViewHolderVerificationHolderMatchFAIL    DeliveryViewHolderVerificationHolderMatch = "FAIL"
+	DeliveryViewHolderVerificationHolderMatchPASS    DeliveryViewHolderVerificationHolderMatch = "PASS"
+	DeliveryViewHolderVerificationHolderMatchUNKNOWN DeliveryViewHolderVerificationHolderMatch = "UNKNOWN"
+)
+
+// Valid indicates whether the value is a known member of the DeliveryViewHolderVerificationHolderMatch enum.
+func (e DeliveryViewHolderVerificationHolderMatch) Valid() bool {
+	switch e {
+	case DeliveryViewHolderVerificationHolderMatchFAIL:
+		return true
+	case DeliveryViewHolderVerificationHolderMatchPASS:
+		return true
+	case DeliveryViewHolderVerificationHolderMatchUNKNOWN:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DeliveryViewHolderVerificationLiveness.
+const (
+	DeliveryViewHolderVerificationLivenessFAIL    DeliveryViewHolderVerificationLiveness = "FAIL"
+	DeliveryViewHolderVerificationLivenessPASS    DeliveryViewHolderVerificationLiveness = "PASS"
+	DeliveryViewHolderVerificationLivenessUNKNOWN DeliveryViewHolderVerificationLiveness = "UNKNOWN"
+)
+
+// Valid indicates whether the value is a known member of the DeliveryViewHolderVerificationLiveness enum.
+func (e DeliveryViewHolderVerificationLiveness) Valid() bool {
+	switch e {
+	case DeliveryViewHolderVerificationLivenessFAIL:
+		return true
+	case DeliveryViewHolderVerificationLivenessPASS:
+		return true
+	case DeliveryViewHolderVerificationLivenessUNKNOWN:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DeliveryViewHolderVerificationProviderClass.
+const (
+	DeliveryViewHolderVerificationProviderClassSTANDIN          DeliveryViewHolderVerificationProviderClass = "STAND_IN"
+	DeliveryViewHolderVerificationProviderClassUNVALIDATEDMODEL DeliveryViewHolderVerificationProviderClass = "UNVALIDATED_MODEL"
+	DeliveryViewHolderVerificationProviderClassVALIDATED        DeliveryViewHolderVerificationProviderClass = "VALIDATED"
+)
+
+// Valid indicates whether the value is a known member of the DeliveryViewHolderVerificationProviderClass enum.
+func (e DeliveryViewHolderVerificationProviderClass) Valid() bool {
+	switch e {
+	case DeliveryViewHolderVerificationProviderClassSTANDIN:
+		return true
+	case DeliveryViewHolderVerificationProviderClassUNVALIDATEDMODEL:
+		return true
+	case DeliveryViewHolderVerificationProviderClassVALIDATED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for EvidenceContext.
 const (
 	EvidenceContextCDDREFRESH             EvidenceContext = "CDD_REFRESH"
@@ -407,19 +470,19 @@ func (e EvidenceEvidenceType) Valid() bool {
 
 // Defines values for EvidenceProviderClass.
 const (
-	STANDIN          EvidenceProviderClass = "STAND_IN"
-	UNVALIDATEDMODEL EvidenceProviderClass = "UNVALIDATED_MODEL"
-	VALIDATED        EvidenceProviderClass = "VALIDATED"
+	EvidenceProviderClassSTANDIN          EvidenceProviderClass = "STAND_IN"
+	EvidenceProviderClassUNVALIDATEDMODEL EvidenceProviderClass = "UNVALIDATED_MODEL"
+	EvidenceProviderClassVALIDATED        EvidenceProviderClass = "VALIDATED"
 )
 
 // Valid indicates whether the value is a known member of the EvidenceProviderClass enum.
 func (e EvidenceProviderClass) Valid() bool {
 	switch e {
-	case STANDIN:
+	case EvidenceProviderClassSTANDIN:
 		return true
-	case UNVALIDATEDMODEL:
+	case EvidenceProviderClassUNVALIDATEDMODEL:
 		return true
-	case VALIDATED:
+	case EvidenceProviderClassVALIDATED:
 		return true
 	default:
 		return false
@@ -1421,6 +1484,47 @@ type DecisionSummaryDecisionType string
 // DecisionSummaryOutcome defines model for DecisionSummary.Outcome.
 type DecisionSummaryOutcome string
 
+// DeliveryView What a relying institution receives (04 §15.10). The claims carry the salts that open the issuer's signed commitments, so the recipient verifies the values against the issuer's signature rather than against the platform's word. No score, no distance, and nothing of the capture.
+type DeliveryView struct {
+	Claims []struct {
+		Name string `json:"name"`
+
+		// Salt base64url
+		Salt  string `json:"salt"`
+		Value string `json:"value"`
+	} `json:"claims"`
+
+	// Credential A signing object exactly as it was signed, and its detached signature.
+	Credential         SignedObject       `json:"credential"`
+	DeliveryId         openapi_types.UUID `json:"delivery_id"`
+	HolderVerification struct {
+		HolderMatch   DeliveryViewHolderVerificationHolderMatch    `json:"holder_match"`
+		Liveness      DeliveryViewHolderVerificationLiveness       `json:"liveness"`
+		ModelVersions *[]string                                    `json:"model_versions,omitempty"`
+		ProviderClass *DeliveryViewHolderVerificationProviderClass `json:"provider_class,omitempty"`
+		VerifiedAt    *string                                      `json:"verified_at,omitempty"`
+	} `json:"holder_verification"`
+
+	// IssuanceReceipt A signing object exactly as it was signed, and its detached signature.
+	IssuanceReceipt     SignedObject       `json:"issuance_receipt"`
+	IssuerInstitutionId openapi_types.UUID `json:"issuer_institution_id"`
+	LinkOnly            bool               `json:"link_only"`
+	PresentationId      openapi_types.UUID `json:"presentation_id"`
+
+	// PresentationReceipt A signing object exactly as it was signed, and its detached signature.
+	PresentationReceipt SignedObject `json:"presentation_receipt"`
+	PurposeCode         string       `json:"purpose_code"`
+}
+
+// DeliveryViewHolderVerificationHolderMatch defines model for DeliveryView.HolderVerification.HolderMatch.
+type DeliveryViewHolderVerificationHolderMatch string
+
+// DeliveryViewHolderVerificationLiveness defines model for DeliveryView.HolderVerification.Liveness.
+type DeliveryViewHolderVerificationLiveness string
+
+// DeliveryViewHolderVerificationProviderClass defines model for DeliveryView.HolderVerification.ProviderClass.
+type DeliveryViewHolderVerificationProviderClass string
+
 // ErrorResponse Shared error model for every non-2xx response (roadmap §76).
 // `details` never carries personal data; it carries reason codes and
 // identifiers only.
@@ -1952,6 +2056,15 @@ type SignedBytes struct {
 	SignedBytes string `json:"signed_bytes"`
 }
 
+// SignedObject A signing object exactly as it was signed, and its detached signature.
+type SignedObject struct {
+	// Sig base64url
+	Sig string `json:"sig"`
+
+	// Signed The JCS signing object
+	Signed map[string]interface{} `json:"signed"`
+}
+
 // SigningKeyView defines model for SigningKeyView.
 type SigningKeyView struct {
 	ActivatedLogSeq        *int64 `json:"activated_log_seq,omitempty"`
@@ -2244,6 +2357,11 @@ type CancelTransferParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// RetrieveDeliveryParams defines parameters for RetrieveDelivery.
+type RetrieveDeliveryParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
 // ReinstateCredentialParams defines parameters for ReinstateCredential.
 type ReinstateCredentialParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
@@ -2327,6 +2445,17 @@ type DecideConsentParams struct {
 
 // RevokeConsentParams defines parameters for RevokeConsent.
 type RevokeConsentParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XUKYCHolderCSRF The csrf_token of the holder's own view, sent back on every change. The gateway checks it before the handler runs, so a cross-site request carrying only the cookie is refused (§23.4, B5).
+	XUKYCHolderCSRF HolderCSRF `json:"X-UKYC-Holder-CSRF"`
+
+	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
+	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
+}
+
+// WithdrawConsentParams defines parameters for WithdrawConsent.
+type WithdrawConsentParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 
 	// XUKYCHolderCSRF The csrf_token of the holder's own view, sent back on every change. The gateway checks it before the handler runs, so a cross-site request carrying only the cookie is refused (§23.4, B5).
@@ -2587,6 +2716,9 @@ type ServerInterface interface {
 	// CancelTransfer The relier cancels its transfer before authorization
 	// (POST /api/v1/credential-transfer-sessions/{presentation_id}/cancel)
 	CancelTransfer(w http.ResponseWriter, r *http.Request, presentationId PresentationId, params CancelTransferParams)
+	// RetrieveDelivery The relying institution retrieves what it was authorized to receive: the issuer's signed credential and receipt, the platform's presentation receipt, the disclosed claims with the salts that open the issuer's commitments, and a summary of the holder check. The first call materialises into the relier's own custody; later calls read that copy.
+	// (POST /api/v1/credential-transfer-sessions/{presentation_id}/delivery:retrieve)
+	RetrieveDelivery(w http.ResponseWriter, r *http.Request, presentationId PresentationId, params RetrieveDeliveryParams)
 	// GetCredential One of the caller's credentials — the portable envelope, its status and the issuer's own record
 	// (GET /api/v1/credentials/{credential_id})
 	GetCredential(w http.ResponseWriter, r *http.Request, credentialId CredentialId)
@@ -2626,6 +2758,9 @@ type ServerInterface interface {
 	// RevokeConsent The holder takes back a granted consent before it is used (scope VERIFIED_HOLDER)
 	// (POST /api/v1/holder/sessions/current/consent:revoke)
 	RevokeConsent(w http.ResponseWriter, r *http.Request, params RevokeConsentParams)
+	// WithdrawConsent The holder withdraws a consent that has already been used (scope VERIFIED_HOLDER). Claims already materialised stay in the recipient's custody under its own retention obligations; an open delivery is revoked and its authorization invalidated.
+	// (POST /api/v1/holder/sessions/current/consent:withdraw)
+	WithdrawConsent(w http.ResponseWriter, r *http.Request, params WithdrawConsentParams)
 	// SelectCredential The holder redeems the issuer's share code, selecting its credential (scope ENGAGED)
 	// (POST /api/v1/holder/sessions/current/credential-selection)
 	SelectCredential(w http.ResponseWriter, r *http.Request, params SelectCredentialParams)
@@ -3491,6 +3626,60 @@ func (siw *ServerInterfaceWrapper) CancelTransfer(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// RetrieveDelivery operation middleware
+func (siw *ServerInterfaceWrapper) RetrieveDelivery(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "presentation_id" -------------
+	var presentationId PresentationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "presentation_id", r.PathValue("presentation_id"), &presentationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "presentation_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RetrieveDeliveryParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RetrieveDelivery(w, r, presentationId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetCredential operation middleware
 func (siw *ServerInterfaceWrapper) GetCredential(w http.ResponseWriter, r *http.Request) {
 
@@ -4254,6 +4443,89 @@ func (siw *ServerInterfaceWrapper) RevokeConsent(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RevokeConsent(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WithdrawConsent operation middleware
+func (siw *ServerInterfaceWrapper) WithdrawConsent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params WithdrawConsentParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-UKYC-Holder-CSRF" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-UKYC-Holder-CSRF")]; found {
+		var XUKYCHolderCSRF HolderCSRF
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-UKYC-Holder-CSRF", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-UKYC-Holder-CSRF", valueList[0], &XUKYCHolderCSRF, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+			return
+		}
+
+		params.XUKYCHolderCSRF = XUKYCHolderCSRF
+
+	} else {
+		err := fmt.Errorf("Header parameter X-UKYC-Holder-CSRF is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+		return
+	}
+
+	{
+		var cookie *http.Cookie
+
+		if cookie, err = r.Cookie("ukyc_holder"); err == nil {
+			var value HolderSession
+			err = runtime.BindStyledParameterWithOptions("simple", "ukyc_holder", cookie.Value, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ukyc_holder", Err: err})
+				return
+			}
+			params.UkycHolder = &value
+
+		}
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WithdrawConsent(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5667,6 +5939,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/cancel", wrapper.CancelHolderSession)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/holder/sessions/current/consent", wrapper.GetConsent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/consent", wrapper.DecideConsent)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/credential-transfer-sessions/{presentation_id}/delivery:retrieve", wrapper.RetrieveDelivery)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/consent:withdraw", wrapper.WithdrawConsent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/challenges", wrapper.IssueChallenge)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/captures", wrapper.SubmitHolderCapture)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/consent:revoke", wrapper.RevokeConsent)
@@ -6338,6 +6612,46 @@ func (response CancelTransferdefaultJSONResponse) VisitCancelTransferResponse(w 
 	return err
 }
 
+type RetrieveDeliveryRequestObject struct {
+	PresentationId PresentationId `json:"presentation_id"`
+	Params         RetrieveDeliveryParams
+}
+
+type RetrieveDeliveryResponseObject interface {
+	VisitRetrieveDeliveryResponse(w http.ResponseWriter) error
+}
+
+type RetrieveDelivery200JSONResponse DeliveryView
+
+func (response RetrieveDelivery200JSONResponse) VisitRetrieveDeliveryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetrieveDeliverydefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RetrieveDeliverydefaultJSONResponse) VisitRetrieveDeliveryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetCredentialRequestObject struct {
 	CredentialId CredentialId `json:"credential_id"`
 }
@@ -6854,6 +7168,45 @@ type RevokeConsentdefaultJSONResponse struct {
 }
 
 func (response RevokeConsentdefaultJSONResponse) VisitRevokeConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WithdrawConsentRequestObject struct {
+	Params WithdrawConsentParams
+}
+
+type WithdrawConsentResponseObject interface {
+	VisitWithdrawConsentResponse(w http.ResponseWriter) error
+}
+
+type WithdrawConsent200JSONResponse struct{ HolderTransferJSONResponse }
+
+func (response WithdrawConsent200JSONResponse) VisitWithdrawConsentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WithdrawConsentdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response WithdrawConsentdefaultJSONResponse) VisitWithdrawConsentResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -8031,6 +8384,9 @@ type StrictServerInterface interface {
 	// CancelTransfer The relier cancels its transfer before authorization
 	// (POST /api/v1/credential-transfer-sessions/{presentation_id}/cancel)
 	CancelTransfer(ctx context.Context, request CancelTransferRequestObject) (CancelTransferResponseObject, error)
+	// RetrieveDelivery The relying institution retrieves what it was authorized to receive: the issuer's signed credential and receipt, the platform's presentation receipt, the disclosed claims with the salts that open the issuer's commitments, and a summary of the holder check. The first call materialises into the relier's own custody; later calls read that copy.
+	// (POST /api/v1/credential-transfer-sessions/{presentation_id}/delivery:retrieve)
+	RetrieveDelivery(ctx context.Context, request RetrieveDeliveryRequestObject) (RetrieveDeliveryResponseObject, error)
 	// GetCredential One of the caller's credentials — the portable envelope, its status and the issuer's own record
 	// (GET /api/v1/credentials/{credential_id})
 	GetCredential(ctx context.Context, request GetCredentialRequestObject) (GetCredentialResponseObject, error)
@@ -8070,6 +8426,9 @@ type StrictServerInterface interface {
 	// RevokeConsent The holder takes back a granted consent before it is used (scope VERIFIED_HOLDER)
 	// (POST /api/v1/holder/sessions/current/consent:revoke)
 	RevokeConsent(ctx context.Context, request RevokeConsentRequestObject) (RevokeConsentResponseObject, error)
+	// WithdrawConsent The holder withdraws a consent that has already been used (scope VERIFIED_HOLDER). Claims already materialised stay in the recipient's custody under its own retention obligations; an open delivery is revoked and its authorization invalidated.
+	// (POST /api/v1/holder/sessions/current/consent:withdraw)
+	WithdrawConsent(ctx context.Context, request WithdrawConsentRequestObject) (WithdrawConsentResponseObject, error)
 	// SelectCredential The holder redeems the issuer's share code, selecting its credential (scope ENGAGED)
 	// (POST /api/v1/holder/sessions/current/credential-selection)
 	SelectCredential(ctx context.Context, request SelectCredentialRequestObject) (SelectCredentialResponseObject, error)
@@ -8704,6 +9063,33 @@ func (sh *strictHandler) CancelTransfer(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
+// RetrieveDelivery operation middleware
+func (sh *strictHandler) RetrieveDelivery(w http.ResponseWriter, r *http.Request, presentationId PresentationId, params RetrieveDeliveryParams) {
+	var request RetrieveDeliveryRequestObject
+
+	request.PresentationId = presentationId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RetrieveDelivery(ctx, request.(RetrieveDeliveryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RetrieveDelivery")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RetrieveDeliveryResponseObject); ok {
+		if err := validResponse.VisitRetrieveDeliveryResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetCredential operation middleware
 func (sh *strictHandler) GetCredential(w http.ResponseWriter, r *http.Request, credentialId CredentialId) {
 	var request GetCredentialRequestObject
@@ -9081,6 +9467,32 @@ func (sh *strictHandler) RevokeConsent(w http.ResponseWriter, r *http.Request, p
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RevokeConsentResponseObject); ok {
 		if err := validResponse.VisitRevokeConsentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// WithdrawConsent operation middleware
+func (sh *strictHandler) WithdrawConsent(w http.ResponseWriter, r *http.Request, params WithdrawConsentParams) {
+	var request WithdrawConsentRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.WithdrawConsent(ctx, request.(WithdrawConsentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "WithdrawConsent")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(WithdrawConsentResponseObject); ok {
+		if err := validResponse.VisitWithdrawConsentResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

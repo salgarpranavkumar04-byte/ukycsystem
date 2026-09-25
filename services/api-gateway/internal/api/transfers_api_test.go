@@ -419,3 +419,96 @@ func TestTheHolderIsVerifiedOverTheAPI(t *testing.T) {
 		t.Fatalf("after revoking: %s", revoked.raw)
 	}
 }
+
+// §34.2 D and E to the end: the relier retrieves what it was authorized to
+// receive, and the holder can still take the consent back afterwards. What the
+// relier already holds stays its own; nothing more is delivered on it.
+func TestTheRelierRetrievesTheDeliveryOverTheAPI(t *testing.T) {
+	w := newWorld(t)
+	bank := w.stack.IssuingTenant(t, false)
+	w.agents.Add(t, bank.InstitutionID, "dev", bank.CredentialKey, bank.StatusKey)
+	admin := client{t, w.srv, w.stack.Key(t, bank.Tenant, auth.RoleIssuerAdmin)}
+	person := "api-delivered-" + uuid.NewString()[:8]
+	cred, _ := w.stack.IssuedBound(t, bank, person)
+	relier := w.stack.RelyingTenant(t)
+	rp := client{t, w.srv, w.stack.Key(t, relier, auth.RoleRelier)}
+
+	shared := admin.post("/api/v1/credentials/"+cred.String()+"/share-codes", nil).must(t, http.StatusCreated)
+	shareQR, _ := codeOf(shared, "share_code")
+	created := rp.post("/api/v1/credential-transfer-sessions", map[string]any{
+		"purpose_code": "ACCOUNT_OPENING", "requested_claims": []string{"subject_token"}, "min_assurance": "AL1",
+		"rp_nonce": rpNonce(),
+	}).must(t, http.StatusCreated)
+	transferID := created.str("presentation_id")
+	requestQR, _ := codeOf(created, "request_code")
+	holder, _ := open(t, w.srv, requestQR)
+	holder.post("/api/v1/holder/sessions/current/credential-selection", map[string]any{"share_code": shareQR}).
+		must(t, http.StatusOK)
+	w.stack.Validate(t, uuid.MustParse(transferID), bank.ID)
+	consent := holder.get("/api/v1/holder/sessions/current/consent").must(t, http.StatusOK)
+	holder.post("/api/v1/holder/sessions/current/consent", map[string]any{
+		"decision": "CAPTURE", "rendered_text_digest": consent.str("rendered_text_digest"),
+	}).must(t, http.StatusOK)
+	challenge := holder.post("/api/v1/holder/sessions/current/challenges", nil).must(t, http.StatusCreated)
+	ref := person + ":capture:" + uuid.NewString()
+	sum := sha256.Sum256([]byte(ref))
+	holder.post("/api/v1/holder/sessions/current/captures", map[string]any{
+		"challenge_id": challenge.str("challenge_id"), "server_nonce": challenge.str("server_nonce"),
+		"visual_code": challenge.str("visual_code"), "capture_ref": ref,
+		"capture_digest": base64.RawURLEncoding.EncodeToString(sum[:]), "duration_ms": 5000,
+	}).must(t, http.StatusOK)
+
+	// Nothing to retrieve until the platform has decided and authorized.
+	rp.post("/api/v1/credential-transfer-sessions/"+transferID+"/delivery:retrieve", nil).must(t, http.StatusNotFound)
+	w.stack.Deliver(t, uuid.MustParse(transferID))
+
+	delivery := rp.post("/api/v1/credential-transfer-sessions/"+transferID+"/delivery:retrieve", nil).
+		must(t, http.StatusOK)
+	claims, _ := delivery.body["claims"].([]any)
+	if len(claims) != 1 {
+		t.Fatalf("the delivery: %s", delivery.raw)
+	}
+	claim, _ := claims[0].(map[string]any)
+	if claim["name"] != "subject_token" || claim["value"] != person || claim["salt"] == "" {
+		t.Fatalf("the delivered claim: %v", claim)
+	}
+	if delivery.str("issuer_institution_id") != bank.InstitutionID.String() {
+		t.Fatalf("the delivery names issuer %s", delivery.str("issuer_institution_id"))
+	}
+	for _, object := range []string{"credential", "issuance_receipt", "presentation_receipt"} {
+		m, _ := delivery.body[object].(map[string]any)
+		if m["sig"] == "" || m["signed"] == nil {
+			t.Fatalf("the delivery's %s: %v", object, m)
+		}
+	}
+	verification, _ := delivery.body["holder_verification"].(map[string]any)
+	if verification["liveness"] != "PASS" || verification["holder_match"] != "PASS" {
+		t.Fatalf("the holder summary: %v", verification)
+	}
+	// No score, tier, distance or similarity is anywhere in it — the
+	// credential's own provenance names a scoring engine version, which is a
+	// version and not a score.
+	for _, forbidden := range []string{`"score":`, `"tier":`, `"distance":`, `"similarity":`, `"ppm":`} {
+		if strings.Contains(string(delivery.raw), forbidden) {
+			t.Fatalf("the delivery carries %s: %s", forbidden, delivery.raw)
+		}
+	}
+	if verification["verified_at"] == nil || !strings.Contains(verification["verified_at"].(string), "T") {
+		t.Fatalf("the holder summary's time is not an RFC 3339 time: %v", verification["verified_at"])
+	}
+
+	// Another relier retrieves nothing, and is told nothing.
+	stranger := client{t, w.srv, w.stack.Key(t, w.stack.RelyingTenant(t), auth.RoleRelier)}
+	stranger.post("/api/v1/credential-transfer-sessions/"+transferID+"/delivery:retrieve", nil).must(t, http.StatusNotFound)
+
+	// The holder withdraws afterwards: the claims the relier holds stay, and
+	// the transfer says what happened.
+	withdrawn := holder.post("/api/v1/holder/sessions/current/consent:withdraw", nil).must(t, http.StatusOK)
+	if withdrawn.str("state") != "DELIVERED" {
+		t.Fatalf("after withdrawing: %s", withdrawn.raw)
+	}
+	again := rp.post("/api/v1/credential-transfer-sessions/"+transferID+"/delivery:retrieve", nil).must(t, http.StatusOK)
+	if len(again.body["claims"].([]any)) != 1 {
+		t.Fatalf("the relier's own copy after withdrawal: %s", again.raw)
+	}
+}

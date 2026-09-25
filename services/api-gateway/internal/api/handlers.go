@@ -67,8 +67,10 @@ type Deps struct {
 	// nil on a gateway that does not issue.
 	Issuer   *credential.Issuer
 	Statuses *credential.Statuses
-	// Transfers serves the credential transfer and the holder channel.
-	Transfers *transfer.Service
+	// Transfers serves the credential transfer and the holder channel, and
+	// Deliveries hands a relier what it was authorized to receive.
+	Transfers  *transfer.Service
+	Deliveries *transfer.Deliveries
 }
 
 // Handlers implements the generated server interface, except the health check.

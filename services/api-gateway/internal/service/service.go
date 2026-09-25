@@ -310,6 +310,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		reconciler   *reconcile.Runner
 		transfers    *transfer.Service
 		validator    *transfer.Validator
+		deliveries   *transfer.Deliveries
 		verifierPool *pgxpool.Pool
 	)
 	if s.RegistryID != "" {
@@ -351,6 +352,9 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		if validator, err = transfer.NewValidator(transfers, verifierPool, s.RegistryID, s.Roots, checks, policies,
 			transfer.ValidatorOptions{Env: s.Env, Name: "svc_transfer-" + uuid.NewString()[:8],
 				Receipts: presentation}); err != nil {
+			return nil, err
+		}
+		if deliveries, err = transfer.NewDeliveries(transfers, keys, validator); err != nil {
 			return nil, err
 		}
 		if reconciler, err = reconcile.NewRunner(pool, s.RegistryID, trustAgent, app, platform, s.Logger); err != nil {
@@ -434,6 +438,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			DB: pool, Orchestrator: orch, Consents: consents, Records: records,
 			Blocks: blocks, Checkpoints: checkpoints, Source: s.Source,
 			Governance: gov, Registry: trustLog, Issuer: issuer, Statuses: statuses, Transfers: transfers,
+			Deliveries: deliveries,
 		}),
 		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
 		Agents: agents, Receipts: receipts, Issuer: issuer, Statuses: statuses, Publisher: publisher,
@@ -444,7 +449,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		pool: pool, tenants: s.Tenants, orch: orch, consents: consents, references: references, blocks: blocks,
 		materials: materials, checkpoints: checkpoints, idempotency: idem, leases: sweeper, registry: trustLog,
 		registryCadence: s.RegistryCheckpoint, governance: gov, reconciler: reconciler, issuer: issuer, policies: policies,
-		statuses: statuses, publisher: publisher, transfers: transfers, validator: validator,
+		statuses: statuses, publisher: publisher, transfers: transfers, validator: validator, deliveries: deliveries,
 	})
 	return svc, nil
 }

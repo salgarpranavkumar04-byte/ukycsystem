@@ -95,7 +95,9 @@ type Stack struct {
 	// channel's code redemptions.
 	Transfers *transfer.Service
 	Validator *transfer.Validator
-	Limiter   *ratelimit.Memory
+	// Deliveries hands a relier what it was authorized to receive.
+	Deliveries *transfer.Deliveries
+	Limiter    *ratelimit.Memory
 }
 
 // New builds a stack, or skips the test when no database is configured.
@@ -187,6 +189,8 @@ func New(t testing.TB) *Stack {
 	s.Validator, err = transfer.NewValidator(s.Transfers, verifierPool, registryID, s.Roots, s.Checks, s.Policies,
 		transfer.ValidatorOptions{Env: "dev", Name: "testenv-transfer", RetryAfter: 10 * time.Millisecond,
 			Receipts: s.PresentationBinding})
+	must(t, err)
+	s.Deliveries, err = transfer.NewDeliveries(s.Transfers, s.Keys, s.Validator)
 	must(t, err)
 	cert, err := trust.SignCertification(s.Root, trust.Certification{
 		RegistryID: registryID, CertifiedKeyID: s.Signer.KeyID(), Purpose: string(signing.PurposeRegistryOps), Alg: "Ed25519",
@@ -346,6 +350,7 @@ func (s *Stack) Server(t testing.TB) *httptest.Server {
 		DB: s.Pool, Orchestrator: s.Orchestrator, Consents: s.Consents, Records: s.Records,
 		Blocks: s.Blocks, Checkpoints: s.Checkpoints, Source: s.Source,
 		Governance: s.Governance, Registry: s.Registry, Issuer: s.Issuer, Statuses: s.Statuses, Transfers: s.Transfers,
+		Deliveries: s.Deliveries,
 	})
 	// Env "dev": the stack's server serves the development holder page, as a
 	// developer's own does.
@@ -367,6 +372,17 @@ func (s *Stack) Validate(t testing.TB, transferID uuid.UUID, issuerTenants ...uu
 	_, _, err = s.Registry.IssueCheckpoint(ctx)
 	must(t, err)
 	must(t, s.Validator.Validate(ctx, transferID))
+}
+
+// Deliver carries a verified transfer through the steps the platform's own
+// timers would take: the relier's policy decides, the transfer is authorized
+// and its delivery is made available.
+func (s *Stack) Deliver(t testing.TB, transferID uuid.UUID) {
+	t.Helper()
+	ctx := context.Background()
+	must(t, s.Validator.PreDisclose(ctx, transferID))
+	must(t, s.Validator.Authorize(ctx, transferID))
+	must(t, s.Deliveries.MakeAvailable(ctx, transferID))
 }
 
 // Drive runs a session's outstanding checks and advances it until it waits

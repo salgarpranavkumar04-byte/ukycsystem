@@ -752,6 +752,35 @@ paths:
         '200': { $ref: '#/components/responses/HolderTransfer' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/credential-transfer-sessions/{presentation_id}/delivery:retrieve:
+    post:
+      summary: >
+        The relying institution retrieves what it was authorized to receive: the issuer's signed credential
+        and receipt, the platform's presentation receipt, the disclosed claims with the salts that open the
+        issuer's commitments, and a summary of the holder check. The first call materialises into the
+        relier's own custody; later calls read that copy.
+      operationId: RetrieveDelivery
+      parameters: [{ $ref: '#/components/parameters/PresentationId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      responses:
+        '200':
+          description: The delivery
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/consent:withdraw:
+    post:
+      summary: >
+        The holder withdraws a consent that has already been used (scope VERIFIED_HOLDER). Claims already
+        materialised stay in the recipient's custody under its own retention obligations; an open delivery
+        is revoked and its authorization invalidated.
+      operationId: WithdrawConsent
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
+      responses:
+        '200': { $ref: '#/components/responses/HolderTransfer' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/holder/sessions/current/challenges:
     post:
       summary: >
@@ -986,6 +1015,47 @@ components:
       properties:
         decision: { type: string, enum: [CAPTURE, DENY] }
         rendered_text_digest: { description: Required to confirm; the digest of the text shown, type: string }
+    DeliveryView:
+      description: >
+        What a relying institution receives (04 §15.10). The claims carry the salts that open the issuer's
+        signed commitments, so the recipient verifies the values against the issuer's signature rather than
+        against the platform's word. No score, no distance, and nothing of the capture.
+      type: object
+      required: [delivery_id, presentation_id, issuer_institution_id, purpose_code, link_only, credential, issuance_receipt, presentation_receipt, claims, holder_verification]
+      properties:
+        delivery_id: { type: string, format: uuid }
+        presentation_id: { type: string, format: uuid }
+        issuer_institution_id: { type: string, format: uuid }
+        purpose_code: { type: string }
+        link_only: { type: boolean }
+        credential: { $ref: '#/components/schemas/SignedObject' }
+        issuance_receipt: { $ref: '#/components/schemas/SignedObject' }
+        presentation_receipt: { $ref: '#/components/schemas/SignedObject' }
+        claims:
+          type: array
+          items:
+            type: object
+            required: [name, value, salt]
+            properties:
+              name: { type: string }
+              value: { type: string }
+              salt: { description: base64url, opens the issuer's commitment to this claim, type: string }
+        holder_verification:
+          type: object
+          required: [liveness, holder_match]
+          properties:
+            liveness: { type: string, enum: [PASS, FAIL, UNKNOWN] }
+            holder_match: { type: string, enum: [PASS, FAIL, UNKNOWN] }
+            provider_class: { type: string, enum: [STAND_IN, UNVALIDATED_MODEL, VALIDATED] }
+            model_versions: { type: array, items: { type: string } }
+            verified_at: { type: string }
+    SignedObject:
+      description: A signing object exactly as it was signed, and its detached signature.
+      type: object
+      required: [signed, sig]
+      properties:
+        signed: { description: The JCS signing object, type: object }
+        sig: { description: base64url, type: string }
     CaptureChallengeView:
       description: >
         A challenge, shown once. The page displays the visual code during the capture and asks for the

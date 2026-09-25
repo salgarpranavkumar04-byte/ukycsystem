@@ -36,7 +36,7 @@ without either bank learning more than the design allows. By the end of the spri
 | 5 | T-CN-01, -06, T-TR-01, -15 | ✅ **Consent and the holder page.** Platform catalogues for purposes and consent text; the rendered text and its digest; capture, decline and revocation before authorization. A minimal development holder page on the platform origin, with the §24.6 headers and an anti-CSRF token |
 | 6 | T-TR-02, -03, -09, -12, -13, -14, -22 (throttle); T-CN-02; HG-CAPTURE, HG-LIVE-PRES, HG-HOLDER | ✅ **Holder verification.** A single-use challenge embedding the consent artefact's digest; a capture bound to it (digest, duration, no duplicate). Stand-in presentation liveness first; then, only on PASS, a 1:1 match against the reference, unwrapped under `HOLDER_MATCH`. The outcome matrix (§18.2), three attempts, and the lineage throttle. `HOLDER_VERIFIED` and consent `GRANTED` in one unit |
 | 7 | T-TR-07, -17; HG-ISSUER-TRUST, HG-RELIANCE-BASIS | ✅ **Pre-disclosure and authorization.** The policy's `relying` section (accepted issuers per purpose, allowed provider classes, reliance basis refused, status freshness). A `PRE_DISCLOSURE` decision. The §15.7 re-checks. A presentation receipt signed by the trust agent's root-certified `presentation_binding` key (its own agent schema). Authorization `ISSUED`, consent `CONSUMED` and evidence consumed, in one unit |
-| 8 | T-TR-08, -16, -18, -21; EP6 | **Delivery.** A delivery made `AVAILABLE`. Retrieval re-checks at release, unwraps only the disclosed claims under `MATERIALIZATION`, and re-encrypts them under Bank B's `pii` KEK; a repeat retrieval returns the stored copy. Withdrawal after consumption revokes the delivery and invalidates the authorization. Credential status changes, key compromise and institution suspension invalidate open authorizations (carried from Sprint 1.5). Expiry sweeps |
+| 8 | T-TR-08, -16, -18, -21; EP6 | ✅ **Delivery.** A delivery made `AVAILABLE`. Retrieval re-checks at release, unwraps only the disclosed claims under `MATERIALIZATION`, and re-encrypts them under Bank B's `pii` KEK; a repeat retrieval returns the stored copy. Withdrawal after consumption revokes the delivery and invalidates the authorization. Credential status changes, key compromise and institution suspension invalidate open authorizations (carried from Sprint 1.5). Expiry sweeps |
 | 9 | T-AZ-03, T-AZ-04, T-TR-20, T-TR-23, T-CA-01…04 | **API and security.** Groups D, E and F in the contract and the routes table; holder scopes; the BOLA suite; the projection over every terminal; issuer blindness across events, audit and records; cache and Valkey failure behaviour |
 | 10 | Gate 1B items 4–5 | **Drill, docs, review.** A committed drill with the real binaries: Bank A issues a bound credential; Bank B requests; the holder selects, consents and is verified; Bank B retrieves and checks the presentation receipt and commitments. Also: a mismatching presenter, a revocation mid-flow, and a replay. Mutation checks. Docs as built. The pass against the design, including other machines' effects on the new aggregates, before the sprint is called done |
 
@@ -403,6 +403,50 @@ domain; 3b, the API.
     only a race between the two could tell the difference, and the guard is there for exactly that race.
     And a credential can expire only by time passing, which no test can do while its status list stays
     fresh — the branch belongs to the verifier, whose own tests cover `Validity`.
+
+
+**Practical note on Batch 8 (delivery).**
+
+- **Custody moves** (§22.11, migration 000029). The claims are opened from the **issuer's own
+  disclosures** under `MATERIALIZATION` — the openings of exactly the commitments its signature covers —
+  filtered to what the authorization names, and re-sealed under the **relier's** `pii` key into
+  `delivered_claims`, which is append-only. The issuer crypto-shredding its copy later does not reach
+  into the relier's, and the relier's own retention obligations begin there.
+- **The relier verifies for itself.** A delivery carries the issuer's signed credential and its issuance
+  receipt, the platform's presentation receipt, and each claim with the salt that opens the issuer's
+  commitment to it. Nothing in it is a score, a distance or a capture; the holder check is a summary of
+  results and provenance.
+- **EP6 at release** (§30.17 row 2): the authorization ISSUED, unexpired and for this institution; the
+  consent CONSUMED and not WITHDRAWN; and the credential itself put through **the same §15.7 code that
+  ran at authorization**, split out so release asks the same question. A failure revokes the delivery and
+  invalidates the authorization; a late one expires both.
+- **A second retrieval reads the relier's own copy**, under `RELIER_ACCESS` and its own principal. The
+  issuer is not asked again, and nothing is materialised twice.
+- **Withdrawal after use** (§23.6): the consent goes to `WITHDRAWN`, and an open delivery is revoked with
+  its authorization. What was already materialised stays — no one reaches into another institution's
+  custody — and the transfer stays `DELIVERED`. The holder withdraws; carrying that to the delivery and
+  the authorization is the platform's own act (§30.17 row 4).
+- **What a delivery rests on is watched, not merely re-checked.** A sweep ends open deliveries whose
+  credential is no longer ACTIVE or whose issuer or relier has been suspended or lost its capability
+  (§30.16 row 4) — so an authorization stops being usable when the ground moves, not when someone
+  happens to ask.
+- **Withdrawal is on the session**, `POST …/consent:withdraw`, rather than the contract's
+  `/holder/consents/{consent_id}/withdraw`: a holder session is bound to one transfer, so naming a
+  consent in the path would let a holder ask about one that is not theirs to ask about. 12 §34.2 E says
+  so; the consent history route that lists several arrives with P1.11.
+- **Tests.** Retrieval end to end, with the claim opening the issuer's commitment, the copy in the
+  relier's own tenant under its own key, a second retrieval reading that copy, and the relier's view;
+  link-only delivering nothing; withdrawal before and after retrieval; expiry by a late relier and by the
+  sweep; a credential revoked before retrieval; the cascade for a revoked credential and a suspended
+  issuer or relier; a stranger retrieving nothing. Over HTTP: the whole path to a delivery, another
+  relier refused, and withdrawal afterwards.
+- **Mutation checks.** Twenty-four, twenty caught, after five gaps gained tests (the cascade itself, the
+  relier's custody of the copy, withdrawal's scope, a second withdrawal, and the release re-check).
+  - Four survive, all guards behind another guard: the withdrawn-consent and invalidated-authorization
+    clauses in the release check (the delivery's own state moves with both, so only a race could tell
+    them apart), the outer copy of the withdrawal's state check (the one inside the transaction is what
+    decides), and the claim filter (development fixtures issue single-claim credentials, so a filter that
+    kept everything would keep the same one claim).
 
 
 ## Decisions Recorded Up Front

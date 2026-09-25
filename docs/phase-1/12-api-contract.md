@@ -124,7 +124,11 @@ nothing of the transfer or the relier.
 
 **Phase 1B implementation notes (group D, Sprint 1.6 batch 3).**
 
-- **Built:** create, read and cancel; `delivery:retrieve` arrives with delivery (batch 8).
+- **Built:** create, read, cancel and `delivery:retrieve`.
+- **`delivery:retrieve`** needs `relier` and `can_rely`: an institution that may no longer rely may no
+  longer collect. The first call materialises into the relier's own custody; every later call reads that
+  copy, so a relier that asks twice gets the same claims and the issuer is not asked again. Another
+  institution's delivery is not found.
 - **The relier's projection** is §15.6, found by its own institution only. The transfer itself is the
   platform's record, so the relier's audit export never carries it.
 - **Access.** `transfer.create` needs `relier` and `can_rely`; read and cancel need only `relier`.
@@ -173,6 +177,11 @@ Served on the platform origin. Cookie-bound holder session; CSP `frame-ancestors
   the second lock on the same door.
 - **The holder's page** is served by the platform at `/holder/` in development only, from the platform's
   own origin, under these same headers. A deployment brings its own front end.
+- **Withdrawal is on the session, not on a consent id.** The contract's
+  `POST /api/v1/holder/consents/{consent_id}/withdraw` is served as
+  `POST /api/v1/holder/sessions/current/consent:withdraw`: a holder session is bound to one transfer, so
+  the consent is the session's, and naming it in the path would let a holder ask about one that is not.
+  The consent history route (`.../consents`), which lists more than one, arrives with P1.11.
 
 #### F. Consents — Institution Read (Phase 1A/1B)
 

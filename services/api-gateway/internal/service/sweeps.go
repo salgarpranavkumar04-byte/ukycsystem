@@ -51,8 +51,9 @@ type sweeps struct {
 	publisher *credential.Publisher
 	// transfers ends transfers and codes whose time ran out; validator checks
 	// the credential a holder selected.
-	transfers *transfer.Service
-	validator *transfer.Validator
+	transfers  *transfer.Service
+	validator  *transfer.Validator
+	deliveries *transfer.Deliveries
 }
 
 const (
@@ -107,6 +108,12 @@ func jobs(unit time.Duration, s sweeps) []Job {
 			Job{Name: "transfer-validation", Every: unit, Run: s.validateTransfers},
 			Job{Name: "transfer-pre-disclosure", Every: unit, Run: s.decideTransfers},
 			Job{Name: "transfer-authorization", Every: unit, Run: s.authorizeTransfers})
+	}
+	if s.deliveries != nil {
+		all = append(all,
+			Job{Name: "transfer-delivery", Every: unit, Run: s.makeDeliveriesAvailable},
+			Job{Name: "delivery-expiry", Every: 6 * unit, Run: s.expireDeliveries},
+			Job{Name: "delivery-invalidation", Every: 2 * unit, Run: s.invalidateDeliveries})
 	}
 	if s.governance != nil {
 		// RETIRING keys become RETIRED once their grace window has passed
@@ -418,6 +425,47 @@ func (s sweeps) decideTransfers(ctx context.Context) (int, error) {
 		   AND t.next_attempt_at <= now() AND (t.leased_until IS NULL OR t.leased_until < now())
 		 ORDER BY t.transfer_session_id LIMIT $2`,
 		func(it item) error { return s.validator.PreDiscloseDue(ctx, it.id) })
+}
+
+// makeDeliveriesAvailable creates the delivery an authorized transfer waits
+// for (§30.17 row 1).
+func (s sweeps) makeDeliveriesAvailable(ctx context.Context) (int, error) {
+	return s.sweep(ctx, `
+		SELECT i.tenant_id, t.transfer_session_id FROM credential_transfer_sessions t
+		  JOIN institutions i ON i.institution_id = t.relying_institution_id
+		 WHERE `+fmt.Sprintf(scoped, "i")+` AND t.transfer_session_id > $3 AND t.state = 'AUTHORIZED'
+		 ORDER BY t.transfer_session_id LIMIT $2`,
+		func(it item) error { return s.deliveries.MakeAvailable(ctx, it.id) })
+}
+
+// expireDeliveries ends what a relier did not retrieve in time (§30.17 row 3).
+func (s sweeps) expireDeliveries(ctx context.Context) (int, error) {
+	return s.sweep(ctx, `
+		SELECT i.tenant_id, d.transfer_session_id FROM deliveries d
+		  JOIN authorizations a ON a.authorization_id = d.authorization_id
+		  JOIN institutions i ON i.institution_id = a.audience_institution_id
+		 WHERE `+fmt.Sprintf(scoped, "i")+` AND d.transfer_session_id > $3
+		   AND d.state = 'AVAILABLE' AND a.expires_at <= now()
+		 ORDER BY d.transfer_session_id LIMIT $2`,
+		func(it item) error { return s.deliveries.Expire(ctx, it.id) })
+}
+
+// invalidateDeliveries ends open deliveries whose credential or institutions
+// no longer stand behind them (§30.16 row 4). It looks at what changed rather
+// than waiting for a relier to ask.
+func (s sweeps) invalidateDeliveries(ctx context.Context) (int, error) {
+	return s.sweep(ctx, `
+		SELECT i.tenant_id, d.transfer_session_id FROM deliveries d
+		  JOIN authorizations a ON a.authorization_id = d.authorization_id
+		  JOIN institutions i ON i.institution_id = a.audience_institution_id
+		  JOIN credential_transfer_sessions t ON t.transfer_session_id = d.transfer_session_id
+		  JOIN credentials c ON c.credential_id = t.credential_id
+		  JOIN institutions iss ON iss.institution_id = c.institution_id
+		 WHERE `+fmt.Sprintf(scoped, "i")+` AND d.transfer_session_id > $3 AND d.state = 'AVAILABLE'
+		   AND (c.state <> 'ACTIVE' OR iss.state <> 'ACTIVE' OR NOT iss.can_issue
+		        OR i.state <> 'ACTIVE' OR NOT i.can_rely)
+		 ORDER BY d.transfer_session_id LIMIT $2`,
+		func(it item) error { return s.deliveries.InvalidateDue(ctx, it.id) })
 }
 
 // authorizeTransfers re-checks an accepted transfer and authorizes it

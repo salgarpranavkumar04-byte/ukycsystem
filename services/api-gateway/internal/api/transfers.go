@@ -2,12 +2,15 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 
 	"ukyc/services/api-gateway/generated"
 	"ukyc/services/api-gateway/internal/domain/transfer"
 	"ukyc/services/api-gateway/internal/httpapi"
 	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
+	"ukyc/services/api-gateway/internal/portable"
 )
 
 // The relier's transfer routes (docs/phase-1/12-api-contract.md §34.2 D) and
@@ -115,4 +118,78 @@ func (h *Handlers) IssueShareCode(ctx context.Context, req generated.IssueShareC
 		return nil, err
 	}
 	return generated.IssueShareCode201JSONResponse{ShareCode: codeView(sc.Code), ExpiresAt: sc.ExpiresAt.UTC()}, nil
+}
+
+// RetrieveDelivery implements the generated interface.
+func (h *Handlers) RetrieveDelivery(ctx context.Context, req generated.RetrieveDeliveryRequestObject) (generated.RetrieveDeliveryResponseObject, error) {
+	c, err := h.transferring(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if h.deps.Deliveries == nil {
+		return nil, httpapi.Errorf(httpapi.CodeDependencyUnavailable, "deliveries are not configured")
+	}
+	d, err := h.deps.Deliveries.Retrieve(ctx, transfer.RetrieveInput{
+		TenantID: c.TenantID, InstitutionID: c.institutionID, TransferID: req.PresentationId,
+		Principal: c.AuditID(), CommandID: c.command(req.Params.IdempotencyKey, "retrieve-delivery"),
+	})
+	if err != nil {
+		return nil, err
+	}
+	view, err := deliveryView(d)
+	if err != nil {
+		return nil, err
+	}
+	return generated.RetrieveDelivery200JSONResponse(view), nil
+}
+
+// deliveryView is what the relier receives over the wire. The signed objects
+// are passed through exactly as they were signed, so the relier verifies the
+// same bytes the issuer and the platform signed.
+func deliveryView(d transfer.Delivery) (generated.DeliveryView, error) {
+	out := generated.DeliveryView{
+		DeliveryId: d.DeliveryID, PresentationId: d.PresentationID, IssuerInstitutionId: d.IssuerInstitutionID,
+		PurposeCode: d.PurposeCode, LinkOnly: d.LinkOnly,
+	}
+	for _, s := range []struct {
+		from portable.Signed
+		into *generated.SignedObject
+	}{
+		{d.Credential, &out.Credential}, {d.Receipt, &out.IssuanceReceipt}, {d.PresentationReceipt, &out.PresentationReceipt},
+	} {
+		var object map[string]any
+		if err := json.Unmarshal(s.from.Signed, &object); err != nil {
+			return generated.DeliveryView{}, fmt.Errorf("api: read a signed object: %w", err)
+		}
+		*s.into = generated.SignedObject{Signed: object, Sig: s.from.Sig}
+	}
+	out.Claims = make([]struct {
+		Name string `json:"name"`
+		Salt string `json:"salt"`
+
+		Value string `json:"value"`
+	}, 0, len(d.Claims))
+	for _, c := range d.Claims {
+		out.Claims = append(out.Claims, struct {
+			Name string `json:"name"`
+			Salt string `json:"salt"`
+
+			Value string `json:"value"`
+		}{Name: c.Name, Salt: c.Salt, Value: c.Value})
+	}
+	out.HolderVerification.Liveness = generated.DeliveryViewHolderVerificationLiveness(d.HolderVerification.Liveness)
+	out.HolderVerification.HolderMatch = generated.DeliveryViewHolderVerificationHolderMatch(d.HolderVerification.HolderMatch)
+	if d.HolderVerification.ProviderClass != "" {
+		class := generated.DeliveryViewHolderVerificationProviderClass(d.HolderVerification.ProviderClass)
+		out.HolderVerification.ProviderClass = &class
+	}
+	if len(d.HolderVerification.ModelVersions) > 0 {
+		versions := d.HolderVerification.ModelVersions
+		out.HolderVerification.ModelVersions = &versions
+	}
+	if d.HolderVerification.VerifiedAt != "" {
+		at := d.HolderVerification.VerifiedAt
+		out.HolderVerification.VerifiedAt = &at
+	}
+	return out, nil
 }

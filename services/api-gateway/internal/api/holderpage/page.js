@@ -54,7 +54,10 @@ function render(next) {
   show("select", view.scope === "ENGAGED" && view.state === "REQUESTED");
   show("verify", view.state === "CONSENT_CAPTURED" || view.state === "HOLDER_VERIFICATION_PENDING");
   show("challenge", challenge !== null);
-  show("granted", view.scope === "VERIFIED_HOLDER");
+  show("granted", view.scope === "VERIFIED_HOLDER" &&
+    (view.state === "HOLDER_VERIFIED" || view.state === "PRE_DISCLOSURE_ACCEPTED"));
+  show("used", view.scope === "VERIFIED_HOLDER" &&
+    (view.state === "AUTHORIZED" || view.state === "DELIVERY_PENDING" || view.state === "DELIVERED"));
   el("cancel-button").hidden = view.state.startsWith("TRANSFER_") || view.state === "MATERIALIZED";
   if (view.state === "CREDENTIAL_VALIDATED") {
     loadConsent();
@@ -93,6 +96,7 @@ on("capture-button", () => call(api + "/current/consent", {
 }));
 on("deny-button", () => call(api + "/current/consent", { body: { decision: "DENY" } }));
 on("revoke-button", () => call(api + "/current/consent:revoke", { body: {} }));
+on("withdraw-button", () => call(api + "/current/consent:withdraw", { body: {} }));
 on("cancel-button", () => call(api + "/current/cancel", { body: {} }));
 
 el("challenge-button").addEventListener("click", async () => {
