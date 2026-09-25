@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"ukyc/services/api-gateway/generated"
 	"ukyc/services/api-gateway/internal/domain/transfer"
@@ -192,4 +193,48 @@ func deliveryView(d transfer.Delivery) (generated.DeliveryView, error) {
 		out.HolderVerification.VerifiedAt = &at
 	}
 	return out, nil
+}
+
+// GetConsentRecord implements the generated interface (§34.2 F).
+func (h *Handlers) GetConsentRecord(ctx context.Context, req generated.GetConsentRecordRequestObject) (generated.GetConsentRecordResponseObject, error) {
+	c, err := h.caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r, err := transfer.ReadConsent(ctx, h.deps.DB, c.institutionID, req.ConsentId)
+	if err != nil {
+		return nil, err
+	}
+	out := generated.ConsentRecordView{
+		ConsentId: r.ConsentID, ConsentType: r.Type, State: r.State, ValidUntil: r.ValidUntil.UTC(),
+		SessionId: r.SessionID, PresentationId: r.TransferID,
+		CapturedAt: utc(r.CapturedAt), GrantedAt: utc(r.GrantedAt), ConsumedAt: utc(r.ConsumedAt),
+		WithdrawnAt: utc(r.WithdrawnAt), RevokedAt: utc(r.RevokedAt),
+	}
+	for _, s := range []struct {
+		from string
+		into **string
+	}{
+		{r.Purpose, &out.PurposeCode}, {r.TextDigest, &out.RenderedTextDigest},
+		{r.TextVersion, &out.ConsentTextVersion}, {r.RevocationReason, &out.RevocationReason},
+	} {
+		if s.from != "" {
+			v := s.from
+			*s.into = &v
+		}
+	}
+	if r.Claims != nil {
+		claims := r.Claims
+		out.Claims = &claims
+	}
+	return generated.GetConsentRecord200JSONResponse(out), nil
+}
+
+// utc is a nullable time as the API carries it.
+func utc(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	v := t.UTC()
+	return &v
 }

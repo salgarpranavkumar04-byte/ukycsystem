@@ -37,7 +37,7 @@ without either bank learning more than the design allows. By the end of the spri
 | 6 | T-TR-02, -03, -09, -12, -13, -14, -22 (throttle); T-CN-02; HG-CAPTURE, HG-LIVE-PRES, HG-HOLDER | ✅ **Holder verification.** A single-use challenge embedding the consent artefact's digest; a capture bound to it (digest, duration, no duplicate). Stand-in presentation liveness first; then, only on PASS, a 1:1 match against the reference, unwrapped under `HOLDER_MATCH`. The outcome matrix (§18.2), three attempts, and the lineage throttle. `HOLDER_VERIFIED` and consent `GRANTED` in one unit |
 | 7 | T-TR-07, -17; HG-ISSUER-TRUST, HG-RELIANCE-BASIS | ✅ **Pre-disclosure and authorization.** The policy's `relying` section (accepted issuers per purpose, allowed provider classes, reliance basis refused, status freshness). A `PRE_DISCLOSURE` decision. The §15.7 re-checks. A presentation receipt signed by the trust agent's root-certified `presentation_binding` key (its own agent schema). Authorization `ISSUED`, consent `CONSUMED` and evidence consumed, in one unit |
 | 8 | T-TR-08, -16, -18, -21; EP6 | ✅ **Delivery.** A delivery made `AVAILABLE`. Retrieval re-checks at release, unwraps only the disclosed claims under `MATERIALIZATION`, and re-encrypts them under Bank B's `pii` KEK; a repeat retrieval returns the stored copy. Withdrawal after consumption revokes the delivery and invalidates the authorization. Credential status changes, key compromise and institution suspension invalidate open authorizations (carried from Sprint 1.5). Expiry sweeps |
-| 9 | T-AZ-03, T-AZ-04, T-TR-20, T-TR-23, T-CA-01…04 | **API and security.** Groups D, E and F in the contract and the routes table; holder scopes; the BOLA suite; the projection over every terminal; issuer blindness across events, audit and records; cache and Valkey failure behaviour |
+| 9 | T-AZ-03, T-AZ-04, T-TR-20, T-TR-23, T-CA-01…04 | ✅ **API and security.** Groups D, E and F in the contract and the routes table; holder scopes; the BOLA suite; the projection over every terminal; issuer blindness across events, audit and records; cache and Valkey failure behaviour |
 | 10 | Gate 1B items 4–5 | **Drill, docs, review.** A committed drill with the real binaries: Bank A issues a bound credential; Bank B requests; the holder selects, consents and is verified; Bank B retrieves and checks the presentation receipt and commitments. Also: a mismatching presenter, a revocation mid-flow, and a replay. Mutation checks. Docs as built. The pass against the design, including other machines' effects on the new aggregates, before the sprint is called done |
 
 **Practical note on Batch 1 (foundations).**
@@ -447,6 +447,29 @@ domain; 3b, the API.
     them apart), the outer copy of the withdrawal's state check (the one inside the transaction is what
     decides), and the claim filter (development fixtures issue single-claim credentials, so a filter that
     kept everything would keep the same one claim).
+
+
+**Practical note on Batch 9 (API and security).**
+
+- **Group F is built** (`GET /api/v1/consents/{consent_id}`): an institution reads the consents of its
+  own verification sessions, and a relying institution reads the transfer consent it was given — but only
+  once the holder has been verified. Before that, a consent it could read would tell it the credential
+  validated, which is exactly the status oracle §15.6 exists to prevent. A consent that is not the
+  caller's is not found, whoever they are.
+- **The projection is tested over every terminal**, not only the ones a test happens to reach: every
+  pre-verification ending — a denied consent, a cancellation, an expiry, an invalid signature, a revoked,
+  expired or suspended credential, inconclusive trust data — shows the relier the same
+  `NOT_COMPLETED / HOLDER_DID_NOT_COMPLETE`. Holder verification's own failures show
+  `HOLDER_VERIFICATION_NOT_PASSED`, which is about the relier's channel and says nothing about the
+  credential. After verification the relier is told exactly where its transfer ended.
+- **Issuer blindness, across everything.** One test runs a whole transfer to delivery and then reads the
+  issuer's domain events, audit records, evidence, consents, credentials and delivered claims: none of
+  them names the transfer, the relier or the holder session.
+- **Valkey is an accounting device, not an authority** (§35). With it down, codes cannot be redeemed —
+  that fails closed — while consent, challenges and captures carry on, because none of them asks Valkey
+  anything.
+- **Mutation checks.** Eight, all caught: the consent read's ownership and its pre-verification silence,
+  the artefact it shows, and four ways the projection could have told a relier more than §15.6 allows.
 
 
 ## Decisions Recorded Up Front

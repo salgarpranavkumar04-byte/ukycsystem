@@ -752,6 +752,22 @@ paths:
         '200': { $ref: '#/components/responses/HolderTransfer' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/consents/{consent_id}:
+    get:
+      summary: >
+        The consent as the calling institution may see it (§34.2 F): an institution reads the consents of
+        its own verification sessions; a relying institution reads the transfer consent given to it, once
+        the holder has been verified — before that a transfer says nothing at all (§15.6).
+      operationId: GetConsentRecord
+      parameters: [{ $ref: '#/components/parameters/ConsentId' }]
+      responses:
+        '200':
+          description: The consent
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsentRecordView' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/credential-transfer-sessions/{presentation_id}/delivery:retrieve:
     post:
       summary: >
@@ -835,6 +851,11 @@ components:
       required: false
       description: The holder session cookie; the gateway authenticates it before the handler runs
       schema: { type: string }
+    ConsentId:
+      name: consent_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     HolderCSRF:
       name: X-UKYC-Holder-CSRF
       in: header
@@ -1422,6 +1443,30 @@ components:
         consent_type: { type: string, enum: [BIOMETRIC_REUSE_ENROLLMENT, SOURCE_DOCUMENT_FETCH, BIOMETRIC_AUTH] }
         text_version: { type: string, minLength: 1, maxLength: 128 }
         valid_until: { type: string, format: date-time }
+
+    ConsentRecordView:
+      description: >
+        What an institution is shown of a consent. A transfer consent carries the artefact's own fields —
+        purpose, the exact claims, validity — and the rendered text's digest, never the values of anything.
+      type: object
+      required: [consent_id, consent_type, state, valid_until]
+      properties:
+        consent_id: { type: string, format: uuid }
+        consent_type: { type: string }
+        state: { type: string }
+        valid_until: { type: string, format: date-time }
+        session_id: { description: For an onboarding consent, the session it was given in, type: string, format: uuid }
+        presentation_id: { description: For a transfer consent, the transfer it was given for, type: string, format: uuid }
+        purpose_code: { type: string }
+        claims: { description: Exactly what it permits to be disclosed, type: array, items: { type: string } }
+        rendered_text_digest: { description: base64url SHA-256 of the text the holder was shown, type: string }
+        consent_text_version: { type: string }
+        captured_at: { type: string, format: date-time }
+        granted_at: { type: string, format: date-time }
+        consumed_at: { type: string, format: date-time }
+        withdrawn_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time }
+        revocation_reason: { type: string }
 
     ConsentView:
       type: object

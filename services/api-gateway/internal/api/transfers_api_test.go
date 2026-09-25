@@ -512,3 +512,75 @@ func TestTheRelierRetrievesTheDeliveryOverTheAPI(t *testing.T) {
 		t.Fatalf("the relier's own copy after withdrawal: %s", again.raw)
 	}
 }
+
+// §34.2 F over HTTP, and §35: a relier reads the consent it was given once the
+// holder is verified, and nobody else reads it. And Valkey is an accounting
+// device, not an authority: with it down, codes cannot be redeemed — that
+// fails closed — while everything that does not depend on counting carries on.
+func TestTheConsentRecordAndAValkeyOutage(t *testing.T) {
+	w := newWorld(t)
+	bank := w.stack.IssuingTenant(t, false)
+	w.agents.Add(t, bank.InstitutionID, "dev", bank.CredentialKey, bank.StatusKey)
+	admin := client{t, w.srv, w.stack.Key(t, bank.Tenant, auth.RoleIssuerAdmin)}
+	person := "api-consent-record-" + uuid.NewString()[:8]
+	cred, _ := w.stack.IssuedBound(t, bank, person)
+	relier := w.stack.RelyingTenant(t)
+	rp := client{t, w.srv, w.stack.Key(t, relier, auth.RoleRelier)}
+
+	shared := admin.post("/api/v1/credentials/"+cred.String()+"/share-codes", nil).must(t, http.StatusCreated)
+	shareQR, _ := codeOf(shared, "share_code")
+	created := rp.post("/api/v1/credential-transfer-sessions", map[string]any{
+		"purpose_code": "ACCOUNT_OPENING", "requested_claims": []string{"subject_token"}, "min_assurance": "AL1",
+		"rp_nonce": rpNonce(),
+	}).must(t, http.StatusCreated)
+	transferID := created.str("presentation_id")
+	requestQR, _ := codeOf(created, "request_code")
+	holder, _ := open(t, w.srv, requestQR)
+	holder.post("/api/v1/holder/sessions/current/credential-selection", map[string]any{"share_code": shareQR}).
+		must(t, http.StatusOK)
+	w.stack.Validate(t, uuid.MustParse(transferID), bank.ID)
+	consent := holder.get("/api/v1/holder/sessions/current/consent").must(t, http.StatusOK)
+	consentID := consent.str("consent_id")
+
+	// Before the holder is verified, the relier reads nothing: a consent it
+	// could read would tell it the credential validated.
+	rp.get("/api/v1/consents/"+consentID).must(t, http.StatusNotFound)
+
+	// Valkey goes down. Codes cannot be redeemed — nothing is spent that
+	// cannot be counted — but the steps that need no counting carry on.
+	w.stack.Limiter.Down = true
+	holder.post("/api/v1/holder/sessions/current/consent", map[string]any{
+		"decision": "CAPTURE", "rendered_text_digest": consent.str("rendered_text_digest"),
+	}).must(t, http.StatusOK)
+	challenge := holder.post("/api/v1/holder/sessions/current/challenges", nil).must(t, http.StatusCreated)
+	ref := person + ":capture:" + uuid.NewString()
+	sum := sha256.Sum256([]byte(ref))
+	holder.post("/api/v1/holder/sessions/current/captures", map[string]any{
+		"challenge_id": challenge.str("challenge_id"), "server_nonce": challenge.str("server_nonce"),
+		"visual_code": challenge.str("visual_code"), "capture_ref": ref,
+		"capture_digest": base64.RawURLEncoding.EncodeToString(sum[:]), "duration_ms": 5000,
+	}).must(t, http.StatusOK)
+	if _, opened := open(t, w.srv, requestQR); opened.status != http.StatusServiceUnavailable {
+		t.Fatalf("a code was redeemed with the limiter down: %d", opened.status)
+	}
+	w.stack.Limiter.Down = false
+
+	// Now the relier reads the consent it was given, and no one else does.
+	record := rp.get("/api/v1/consents/"+consentID).must(t, http.StatusOK)
+	if record.str("consent_type") != "TRANSFER_DISCLOSURE" || record.str("state") != "GRANTED" ||
+		record.str("purpose_code") != "ACCOUNT_OPENING" || record.str("presentation_id") != transferID {
+		t.Fatalf("the consent record: %s", record.raw)
+	}
+	if record.str("rendered_text_digest") != consent.str("rendered_text_digest") {
+		t.Fatalf("the digest the relier reads is not the one the holder saw: %s", record.raw)
+	}
+	if strings.Contains(string(record.raw), person) {
+		t.Fatalf("the consent record names the person: %s", record.raw)
+	}
+	// The issuing bank, which may read its own consents, does not find this
+	// one: it is not a party to it.
+	issuerReader := client{t, w.srv, w.stack.Key(t, bank.Tenant, auth.RoleOnboarding)}
+	issuerReader.get("/api/v1/consents/"+consentID).must(t, http.StatusNotFound)
+	stranger := client{t, w.srv, w.stack.Key(t, w.stack.RelyingTenant(t), auth.RoleRelier)}
+	stranger.get("/api/v1/consents/"+consentID).must(t, http.StatusNotFound)
+}

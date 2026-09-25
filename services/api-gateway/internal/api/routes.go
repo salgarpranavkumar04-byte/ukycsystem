@@ -78,6 +78,12 @@ var Routes = map[string]RouteSpec{
 	"GET /api/v1/ovds/{ovd_id}":              {Action: authz.ActionSessionRead, Object: true},
 	"POST /api/v1/ovds/{ovd_id}/claims:read": {Action: authz.ActionOVDRead, Idempotent: true, Object: true},
 
+	// §34.2 F: a consent as the institution that may see it is shown it. The
+	// read decides ownership itself — an onboarding consent is its
+	// institution's, a transfer consent its recipient's — so it is not a
+	// tenant object route.
+	"GET /api/v1/consents/{consent_id}": {Action: authz.ActionConsentRead, Platform: true},
+
 	"GET /api/v1/identity-blocks/{block_id}":              {Action: authz.ActionBlockRead, Object: true},
 	"POST /api/v1/identity-blocks/{block_id}/claims:read": {Action: authz.ActionBlockClaimsRead, Idempotent: true, Object: true},
 	"POST /api/v1/identity-blocks/{block_id}/suspend":     {Action: authz.ActionBlockSuspend, Idempotent: true, Object: true},

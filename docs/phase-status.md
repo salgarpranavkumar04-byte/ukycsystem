@@ -334,6 +334,15 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         one unit; a presentation receipt signed by the platform's `presentation_binding` key in the
         trust agent, under a schema the agent checks. `verify.sh` 750 + 42; drills 23/23 and 25/25;
         12 of 14 mutations caught.
+  - [x] Batch 8: delivery. Claims opened from the issuer's disclosures under `MATERIALIZATION` and
+        re-sealed under the relier's own key (migration 000029); EP6 at release, including the same
+        §15.7 re-check; a second retrieval reads the relier's copy; withdrawal after use; expiry; and a
+        sweep that ends open deliveries whose credential or institutions no longer stand behind them.
+        `verify.sh` 758 + 42; drills 23/23 and 25/25; 20 of 24 mutations caught.
+  - [x] Batch 9: API and security. Group F (`GET /api/v1/consents/{consent_id}`), which tells a relier
+        nothing before its holder is verified; the projection tested over every terminal; issuer
+        blindness across events, audit, evidence, consents, credentials and delivered claims; Valkey
+        down fails code redemption closed and nothing else. `verify.sh` 763 + 42; 8 of 8 mutations caught.
 
 ## Decisions Log
 

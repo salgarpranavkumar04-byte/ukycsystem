@@ -88,6 +88,12 @@ func RelierProjection(ctx context.Context, db Reader, relierInstitutionID, trans
 	return v, nil
 }
 
+// RelierStatusFor is §15.6's table, for tests and for anything that must show
+// the same answer the projection would.
+func RelierStatusFor(s State, verified, holderStage bool) (status, coarse string) {
+	return relierStatus(s, verified, holderStage)
+}
+
 // relierStatus is §15.6's table. verified is whether the holder was verified;
 // holderStage whether holder verification was reached at all.
 func relierStatus(s State, verified, holderStage bool) (status, coarse string) {

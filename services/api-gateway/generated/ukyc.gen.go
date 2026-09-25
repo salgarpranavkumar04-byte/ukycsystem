@@ -1366,6 +1366,34 @@ type ConsentDecision struct {
 // ConsentDecisionDecision defines model for ConsentDecision.Decision.
 type ConsentDecisionDecision string
 
+// ConsentRecordView What an institution is shown of a consent. A transfer consent carries the artefact's own fields — purpose, the exact claims, validity — and the rendered text's digest, never the values of anything.
+type ConsentRecordView struct {
+	CapturedAt *time.Time `json:"captured_at,omitempty"`
+
+	// Claims Exactly what it permits to be disclosed
+	Claims             *[]string          `json:"claims,omitempty"`
+	ConsentId          openapi_types.UUID `json:"consent_id"`
+	ConsentTextVersion *string            `json:"consent_text_version,omitempty"`
+	ConsentType        string             `json:"consent_type"`
+	ConsumedAt         *time.Time         `json:"consumed_at,omitempty"`
+	GrantedAt          *time.Time         `json:"granted_at,omitempty"`
+
+	// PresentationId For a transfer consent
+	PresentationId *openapi_types.UUID `json:"presentation_id,omitempty"`
+	PurposeCode    *string             `json:"purpose_code,omitempty"`
+
+	// RenderedTextDigest base64url SHA-256 of the text the holder was shown
+	RenderedTextDigest *string    `json:"rendered_text_digest,omitempty"`
+	RevocationReason   *string    `json:"revocation_reason,omitempty"`
+	RevokedAt          *time.Time `json:"revoked_at,omitempty"`
+
+	// SessionId For an onboarding consent
+	SessionId   *openapi_types.UUID `json:"session_id,omitempty"`
+	State       string              `json:"state"`
+	ValidUntil  time.Time           `json:"valid_until"`
+	WithdrawnAt *time.Time          `json:"withdrawn_at,omitempty"`
+}
+
 // ConsentView defines model for ConsentView.
 type ConsentView struct {
 	ConsentId   openapi_types.UUID `json:"consent_id"`
@@ -2224,6 +2252,9 @@ type VerificationSessionViewSubtype string
 // BlockId defines model for BlockId.
 type BlockId = openapi_types.UUID
 
+// ConsentId defines model for ConsentId.
+type ConsentId = openapi_types.UUID
+
 // CredentialId defines model for CredentialId.
 type CredentialId = openapi_types.UUID
 
@@ -2707,6 +2738,9 @@ type ServerInterface interface {
 	// ListAuditRecords The tenant's own audit chain records, in order, for independent verification
 	// (GET /api/v1/audit/records)
 	ListAuditRecords(w http.ResponseWriter, r *http.Request, params ListAuditRecordsParams)
+	// GetConsentRecord The consent as the calling institution may see it (§34.2 F): an institution reads the consents of its own verification sessions; a relying institution reads the transfer consent given to it, once the holder has been verified — before that a transfer says nothing at all (§15.6).
+	// (GET /api/v1/consents/{consent_id})
+	GetConsentRecord(w http.ResponseWriter, r *http.Request, consentId ConsentId)
 	// CreateTransfer A relier asks for claims: a catalogued purpose, portable claim names, a minimum assurance and a 128-bit nonce of its own, used once. No holder identifier is accepted.
 	// (POST /api/v1/credential-transfer-sessions)
 	CreateTransfer(w http.ResponseWriter, r *http.Request, params CreateTransferParams)
@@ -3492,6 +3526,32 @@ func (siw *ServerInterfaceWrapper) ListAuditRecords(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListAuditRecords(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetConsentRecord operation middleware
+func (siw *ServerInterfaceWrapper) GetConsentRecord(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "consent_id" -------------
+	var consentId ConsentId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "consent_id", r.PathValue("consent_id"), &consentId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "consent_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetConsentRecord(w, r, consentId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5939,6 +5999,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/cancel", wrapper.CancelHolderSession)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/holder/sessions/current/consent", wrapper.GetConsent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/consent", wrapper.DecideConsent)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/consents/{consent_id}", wrapper.GetConsentRecord)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/credential-transfer-sessions/{presentation_id}/delivery:retrieve", wrapper.RetrieveDelivery)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/consent:withdraw", wrapper.WithdrawConsent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/challenges", wrapper.IssueChallenge)
@@ -6482,6 +6543,45 @@ type ListAuditRecordsdefaultJSONResponse struct {
 }
 
 func (response ListAuditRecordsdefaultJSONResponse) VisitListAuditRecordsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetConsentRecordRequestObject struct {
+	ConsentId ConsentId `json:"consent_id"`
+}
+
+type GetConsentRecordResponseObject interface {
+	VisitGetConsentRecordResponse(w http.ResponseWriter) error
+}
+
+type GetConsentRecord200JSONResponse ConsentRecordView
+
+func (response GetConsentRecord200JSONResponse) VisitGetConsentRecordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetConsentRecorddefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetConsentRecorddefaultJSONResponse) VisitGetConsentRecordResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -8375,6 +8475,9 @@ type StrictServerInterface interface {
 	// ListAuditRecords The tenant's own audit chain records, in order, for independent verification
 	// (GET /api/v1/audit/records)
 	ListAuditRecords(ctx context.Context, request ListAuditRecordsRequestObject) (ListAuditRecordsResponseObject, error)
+	// GetConsentRecord The consent as the calling institution may see it (§34.2 F): an institution reads the consents of its own verification sessions; a relying institution reads the transfer consent given to it, once the holder has been verified — before that a transfer says nothing at all (§15.6).
+	// (GET /api/v1/consents/{consent_id})
+	GetConsentRecord(ctx context.Context, request GetConsentRecordRequestObject) (GetConsentRecordResponseObject, error)
 	// CreateTransfer A relier asks for claims: a catalogued purpose, portable claim names, a minimum assurance and a 128-bit nonce of its own, used once. No holder identifier is accepted.
 	// (POST /api/v1/credential-transfer-sessions)
 	CreateTransfer(ctx context.Context, request CreateTransferRequestObject) (CreateTransferResponseObject, error)
@@ -8970,6 +9073,32 @@ func (sh *strictHandler) ListAuditRecords(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListAuditRecordsResponseObject); ok {
 		if err := validResponse.VisitListAuditRecordsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetConsentRecord operation middleware
+func (sh *strictHandler) GetConsentRecord(w http.ResponseWriter, r *http.Request, consentId ConsentId) {
+	var request GetConsentRecordRequestObject
+
+	request.ConsentId = consentId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetConsentRecord(ctx, request.(GetConsentRecordRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetConsentRecord")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetConsentRecordResponseObject); ok {
+		if err := validResponse.VisitGetConsentRecordResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
