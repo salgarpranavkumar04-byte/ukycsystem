@@ -240,6 +240,11 @@ func (va *Validator) Authorize(ctx context.Context, id uuid.UUID) error {
 		return nil
 	}
 	recheck, err := va.recheck(ctx, t)
+	if errors.Is(err, ErrNotYet) {
+		// The platform's own view is stale. Nothing is decided on it, and
+		// nothing is held against the transfer: the next sweep tries again.
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -259,6 +264,13 @@ func (va *Validator) Authorize(ctx context.Context, id uuid.UUID) error {
 	}
 	return va.issueAuthorization(ctx, t, authorizationID, recheck, receipt)
 }
+
+// ErrNotYet is a re-check that cannot be made now — the registry or the
+// issuer's list is not fresh enough to judge by. Nothing is decided and
+// nothing moves: the worker tries again. §30.14 offers no terminal for it from
+// PRE_DISCLOSURE_ACCEPTED, and inventing one would end a transfer for the
+// platform's own staleness.
+var ErrNotYet = errors.New("transfer: the trust data is not fresh enough to authorize on")
 
 // recheckResult is what the re-checks found.
 type recheckResult struct {
@@ -299,7 +311,12 @@ func (va *Validator) credentialRecheck(ctx context.Context, t transferRow) (rech
 	}
 	digest := sha256.Sum256(env.Signed)
 	out.digest, out.credentialDigest = digest[:], digest[:]
-	if res.Verdict != verifier.Valid || res.Payload == nil {
+	switch {
+	case res.Verdict == verifier.Unknown || res.Payload == nil:
+		// The platform cannot say. That is its own staleness, not a fault in
+		// the credential, and nothing is decided on it.
+		return out, ErrNotYet
+	case res.Verdict != verifier.Valid:
 		out.trigger, out.reason = TriggerCredentialInvalid, firstReason(res.ReasonCodes, verifier.ReasonSignatureInvalid)
 		return out, nil
 	}
@@ -308,22 +325,19 @@ func (va *Validator) credentialRecheck(ctx context.Context, t transferRow) (rech
 	last, _ := va.v.Accepted()
 	snap, err := va.provider.Latest(ctx, last)
 	if err != nil {
-		out.trigger, out.reason = TriggerInconclusive, ReasonTrustDataStale
-		return out, nil
+		return out, ErrNotYet
 	}
 	list, err := credential.LatestList(ctx, va.registryDB, t.issuer, p.Status.ListID)
 	if err != nil {
 		if fsm.IsCode(err, fsm.CodeNotFound) {
-			out.trigger, out.reason = TriggerInconclusive, ReasonTrustDataStale
-			return out, nil
+			return out, ErrNotYet
 		}
 		return recheckResult{}, err
 	}
 	st := va.v.Status(p, t.issuer.String(), list.SignedBytes, list.Signature, snap)
 	switch {
 	case st.Verdict != verifier.Valid:
-		out.trigger, out.reason = TriggerInconclusive, firstReason(st.ReasonCodes, ReasonTrustDataStale)
-		return out, nil
+		return out, ErrNotYet
 	case st.Status == verifier.StatusRevoked:
 		out.trigger, out.reason = TriggerCredentialRevoked, ReasonRevoked
 		return out, nil
@@ -345,8 +359,7 @@ func (va *Validator) credentialRecheck(ctx context.Context, t transferRow) (rech
 	// The relier's own bound on how old the status it relies on may be. The
 	// verifier applies the platform's; this applies the relier's, if stricter.
 	if err := va.statusFresh(t, list); err != nil {
-		out.trigger, out.reason = TriggerInconclusive, ReasonTrustDataStale
-		return out, nil
+		return out, ErrNotYet
 	}
 	claims, ok := disclosable(p, t)
 	if !ok {

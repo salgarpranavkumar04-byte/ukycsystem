@@ -144,6 +144,31 @@ UKYC_API_KEY=... go run ./cmd/trustctl credential verify --gateway <url> --regis
   --credential <envelope and receipt, as GET /api/v1/credentials/{id} returns them> --state <file>
 ```
 
+### The transfer: reuse with the holder in the middle (Phase 1B)
+
+Bank B asks for claims and is told nothing until the holder acts. The holder
+opens the platform's own channel with Bank B's code, chooses their credential
+with Bank A's, reads the platform's consent text and confirms it, and proves
+they are the holder with one capture. Only then does Bank B learn who verified
+its customer; the platform then decides on Bank B's policy, authorizes, and
+makes a delivery available. `scripts/drills/transfer.sh` runs the whole path
+with the real binaries and the platform's own timers, then a presenter who is
+not the holder, a revocation between authorization and retrieval, and replays.
+
+A development holder page is served at `/holder/` (ENV=dev only), on the
+platform's own origin. What a relier does with what it receives:
+
+```bash
+UKYC_API_KEY=... go run ./cmd/trustctl delivery verify --gateway <url> --registry <id> \
+  --in <the delivery, as POST /api/v1/credential-transfer-sessions/{id}/delivery:retrieve returns it> \
+  --audience <this institution's id>
+```
+
+It checks the issuer's signature and receipt against the registry, the
+presentation receipt under a certified `presentation_binding` key and
+addressed to this institution and this presentation, and that every claim
+opens the issuer's own commitment. The platform is trusted for none of it.
+
 ### Running the service and tests
 
 ```bash

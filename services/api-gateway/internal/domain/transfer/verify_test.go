@@ -675,3 +675,22 @@ func (w world) waitPast(t *testing.T, moment time.Time) {
 		time.Sleep(d)
 	}
 }
+
+// A challenge asked for before there is a consent to bind it to is refused,
+// not an error: the holder has simply got ahead of the platform.
+func TestAChallengeBeforeThereIsAConsentIsRefused(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	sess := w.engage(t, w.request(t).RequestCode.QR)
+
+	_, err := w.svc.IssueChallenge(ctx, sess.Holder, uuid.NewString())
+	if reasonOf(err) != transfer.ReasonHolderScope {
+		t.Fatalf("a challenge before selection: %v", err)
+	}
+	cred, _ := w.s.IssuedBound(t, w.issuer, "early-"+uuid.NewString()[:8])
+	must(t, w.svc.Select(ctx, transfer.SelectInput{Holder: sess.Holder, Code: w.share(t, cred).Code.QR,
+		CommandID: uuid.NewString()}))
+	if _, err := w.svc.IssueChallenge(ctx, w.holder(t, sess), uuid.NewString()); reasonOf(err) != transfer.ReasonHolderScope {
+		t.Fatalf("a challenge before the credential was validated: %v", err)
+	}
+}

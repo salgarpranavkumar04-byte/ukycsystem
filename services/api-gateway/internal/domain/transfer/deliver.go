@@ -67,20 +67,32 @@ func NewDeliveries(svc *Service, keys keyprovider.KeyProvider, validator *Valida
 func (d *Deliveries) MakeAvailable(ctx context.Context, transferID uuid.UUID) error {
 	cmd := "deliver:" + transferID.String()
 	return d.svc.app.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
-		if err := u.Lock(ctx, d.svc.lock(transferID)); err != nil {
+		authorizationID, err := authorizationOf(ctx, d.svc.db, transferID)
+		if err != nil {
+			return err
+		}
+		if err := u.Lock(ctx, d.svc.lock(transferID), authorizationLock(d.svc.platform, authorizationID)); err != nil {
 			return err
 		}
 		var (
-			state           string
-			authorizationID uuid.UUID
+			state        string
+			credentialID uuid.UUID
 		)
 		if err := u.Tx().QueryRow(ctx, `
-			SELECT state, authorization_id FROM credential_transfer_sessions WHERE transfer_session_id = $1`,
-			transferID).Scan(&state, &authorizationID); err != nil {
+			SELECT state, credential_id FROM credential_transfer_sessions WHERE transfer_session_id = $1`,
+			transferID).Scan(&state, &credentialID); err != nil {
 			return fmt.Errorf("transfer: read the transfer: %w", err)
 		}
 		if State(state) != StateAuthorized {
 			return nil
+		}
+		// Nothing is made available on ground that has moved since the
+		// authorization: the authorization is invalidated instead, and no
+		// delivery is ever created (§30.14, §30.16 row 4).
+		if reason, ended, err := d.standingFor(ctx, credentialID, transferID); err != nil {
+			return err
+		} else if ended {
+			return d.invalidateIn(ctx, u, transferID, authorizationID, reason)
 		}
 		deliveryID := uuid.Must(uuid.NewV7())
 		if _, err := applier.CreateIn(ctx, u, applier.Creation[DeliveryState]{
@@ -96,7 +108,7 @@ func (d *Deliveries) MakeAvailable(ctx context.Context, transferID uuid.UUID) er
 		}); err != nil {
 			return err
 		}
-		_, err := applier.ApplyIn(ctx, u, applier.Change[State]{
+		_, err = applier.ApplyIn(ctx, u, applier.Change[State]{
 			Machine: Machine, Table: "credential_transfer_sessions", IDColumn: "transfer_session_id", ID: transferID,
 			TenantID: d.svc.platform, Columns: map[string]any{"delivery_id": deliveryID},
 			Command: applier.Command{Trigger: TriggerDeliveryAvailable, Actor: d.svc.service(), CommandID: cmd},
@@ -241,6 +253,11 @@ func (d *Deliveries) releasable(ctx context.Context, r deliveryRow) error {
 		return err
 	}
 	recheck, err := d.validator.credentialRecheck(ctx, t)
+	if errors.Is(err, ErrNotYet) {
+		// The platform cannot say now whether the credential still stands, so
+		// it hands nothing over and says so: the relier asks again.
+		return fsm.PreconditionFailed(ReasonTrustDataStale, "this delivery cannot be released just now")
+	}
 	if err != nil {
 		return err
 	}
@@ -775,6 +792,28 @@ func (d *Deliveries) WithdrawConsent(ctx context.Context, h Holder, commandID st
 	})
 }
 
+// invalidateIn invalidates an authorization and ends its transfer, inside the
+// caller's unit. It is the delivery-less half of revoke.
+func (d *Deliveries) invalidateIn(ctx context.Context, u *applier.Unit, transferID, authorizationID uuid.UUID,
+	reason string) error {
+	cmd := "invalidate:" + authorizationID.String() + ":" + reason
+	if _, err := applier.ApplyIn(ctx, u, applier.Change[AuthorizationState]{
+		Machine: AuthorizationMachine, Table: "authorizations", IDColumn: "authorization_id", ID: authorizationID,
+		TenantID: d.svc.platform, Columns: map[string]any{"invalidation_reason": invalidationReason(reason)},
+		Command: applier.Command{Trigger: TriggerInvalidateAuthorization, Actor: d.svc.service(),
+			CommandID: cmd + ":authorization", ReasonCodes: []string{reason}},
+	}); err != nil {
+		return err
+	}
+	_, err := applier.ApplyIn(ctx, u, applier.Change[State]{
+		Machine: Machine, Table: "credential_transfer_sessions", IDColumn: "transfer_session_id", ID: transferID,
+		TenantID: d.svc.platform, Columns: map[string]any{"terminal_reason_code": reason},
+		Command: applier.Command{Trigger: TriggerRevokeAuthorization, Actor: d.svc.service(), CommandID: cmd,
+			ReasonCodes: []string{reason}},
+	})
+	return err
+}
+
 // InvalidateDue ends an open delivery whose credential or institutions no
 // longer stand behind it (§30.16 row 4, §30.17 row 4). A relier that turns up
 // afterwards finds nothing to retrieve, which is the point: an authorization
@@ -798,6 +837,13 @@ func (d *Deliveries) InvalidateDue(ctx context.Context, transferID uuid.UUID) er
 // standingOf says whether what an authorization rests on still stands: the
 // credential's own status, and both institutions'.
 func (d *Deliveries) standingOf(ctx context.Context, r deliveryRow) (string, bool, error) {
+	return d.standingFor(ctx, r.credential, r.transferID)
+}
+
+// standingFor is the same question for a transfer that may not have a delivery
+// yet — one authorized a moment ago (§30.14: invalidation before a delivery is
+// created).
+func (d *Deliveries) standingFor(ctx context.Context, credentialID, transferID uuid.UUID) (string, bool, error) {
 	var (
 		credentialState, issuerState, relierState string
 		issuerCanIssue, relierCanRely             bool
@@ -808,7 +854,7 @@ func (d *Deliveries) standingOf(ctx context.Context, r deliveryRow) (string, boo
 		  JOIN institutions i ON i.institution_id = c.institution_id
 		  JOIN credential_transfer_sessions t ON t.credential_id = c.credential_id
 		  JOIN institutions a ON a.institution_id = t.relying_institution_id
-		 WHERE c.credential_id = $1 AND t.transfer_session_id = $2`, r.credential, r.transferID).
+		 WHERE c.credential_id = $1 AND t.transfer_session_id = $2`, credentialID, transferID).
 		Scan(&credentialState, &issuerState, &issuerCanIssue, &relierState, &relierCanRely); err != nil {
 		return "", false, fmt.Errorf("transfer: read what the authorization rests on: %w", err)
 	}
@@ -823,4 +869,15 @@ func (d *Deliveries) standingOf(ctx context.Context, r deliveryRow) (string, boo
 		return ReasonRelierSuspended, true, nil
 	}
 	return "", false, nil
+}
+
+// authorizationOf is the authorization a transfer was given, for locking
+// before the unit that may end it.
+func authorizationOf(ctx context.Context, db DB, transferID uuid.UUID) (uuid.UUID, error) {
+	var id uuid.UUID
+	if err := db.QueryRow(ctx, `SELECT authorization_id FROM authorizations WHERE transfer_session_id = $1`,
+		transferID).Scan(&id); err != nil {
+		return uuid.Nil, fmt.Errorf("transfer: read the authorization: %w", err)
+	}
+	return id, nil
 }

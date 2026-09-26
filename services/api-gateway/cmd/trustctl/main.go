@@ -12,6 +12,7 @@
 //	trustctl registry reconcile — compare a signing agent's log with the registry
 //	trustctl audit verify      — recompute a tenant's audit chain and check its signed checkpoints
 //	trustctl credential verify — a relying party's verifier, from the registry's API alone
+//	trustctl delivery verify   — what a relying party checks in what it receives
 //
 // Both are deliberately separate from the service binary. Generating keys is not
 // something a running gateway should ever do, and verifying an audit chain is
@@ -82,6 +83,8 @@ func run(args []string) error {
 		return auditVerify(ctx, args[2:])
 	case "credential verify":
 		return credentialVerify(ctx, args[2:])
+	case "delivery verify":
+		return deliveryVerify(ctx, args[2:])
 	default:
 		usage()
 		return fmt.Errorf("unknown command %q", strings.Join(args[:2], " "))
@@ -181,6 +184,13 @@ func usage() {
         credential (V1–V10), its status list and its validity, and print the
         verdict as JSON. --state keeps the last accepted checkpoint and list
         versions between runs, so a rollback since the last run is refused.
+
+  trustctl delivery verify --gateway <url> --in <file> --audience <institution id> [--registry <id>] [--roots <pins>] [--env <env>]
+        What a relying party checks in a delivery it retrieved (UKYC_API_KEY of
+        any tenant): the issuer's signature and receipt against the registry,
+        the presentation receipt's signature under a certified
+        presentation_binding key and that it names this institution and this
+        presentation, and that every claim opens the issuer's own commitment.
 
 Environment:
   SECRETS_PATH   keyring root (default $HOME/.ukyc/secrets)

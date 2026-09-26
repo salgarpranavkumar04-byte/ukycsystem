@@ -5,7 +5,9 @@ _Last updated: 2026-09-19 — **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** b
 and CI are pending.** Plan and review in `docs/phase-1/sprint-1.4-plan.md`. **Sprint 1.5 (P1.7 issuance,
 P1.8 verifier) built: all 8 batches committed locally, reviewed against the design; not yet pushed**, plan,
 review and retrospective in `docs/phase-1/sprint-1.5-plan.md`. **Sprint 1.6 (P1.9 holder channel and consent,
-P1.10 transfer) planned and started**, plan in `docs/phase-1/sprint-1.6-plan.md`.
+P1.10 transfer) complete (2026-09-26)**, review, design pass and retrospective in
+`docs/phase-1/sprint-1.6-plan.md`. Next: Sprint 1.7 (P1.11 reuse onboarding and reliance links, P1.14
+KYC change propagation).
 Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness adapter), ask the product owner
 for the current liveness engine path._
 
@@ -23,7 +25,7 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 ```
 Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-16)
 Phase 1A — Core Onboarding Skeleton            COMPLETE (gate passed 2026-09-18)
-Phase 1B — Reusable Credential Core            IN PROGRESS — Sprint 1.4 (P1.6 trust registry + agents)
+Phase 1B — Reusable Credential Core            IN PROGRESS — Sprints 1.4–1.6 done; next 1.7 (P1.11, P1.14)
 Phase 2 — Core Hardening                       LOCKED
 Phase 3 — AI/ML Platform                       LOCKED
 Phase 4 — Mock Ecosystem                       LOCKED
@@ -296,7 +298,7 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
           (Sprint 1.6–1.7), an issuer cancel route (design decision), re-issuance on holder re-enrollment
           (no re-enrollment path yet), `ukyc_verifier`'s own login (Sprint 1.6).
 - [ ] Open the Sprint 1.4 and 1.5 PRs (1.5 is stacked on 1.4) and get CI green.
-- [ ] Sprint 1.6 — P1.9 (holder channel, consent and authorization) and P1.10 (transfer, holder
+- [x] Sprint 1.6 — P1.9 (holder channel, consent and authorization) and P1.10 (transfer, holder
       verification and delivery), 10 batches. Plan: `docs/phase-1/sprint-1.6-plan.md`. Branch
       `feature/phase-1b-sprint-1.6-transfer`, stacked on the Sprint 1.5 branch. Includes the stand-in
       minimum of P1.12's orchestrated enrollment (product owner, 2026-09-19). Before the rest of P1.12
@@ -343,6 +345,15 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         nothing before its holder is verified; the projection tested over every terminal; issuer
         blindness across events, audit, evidence, consents, credentials and delivered claims; Valkey
         down fails code redemption closed and nothing else. `verify.sh` 763 + 42; 8 of 8 mutations caught.
+  - [x] Batch 10: drill, docs, review. `scripts/drills/transfer.sh` (32 checks) runs the whole path with
+        the real binaries and the platform's own timers, and `trustctl delivery verify` gives a relier
+        the tool to check what it receives. The drill found three defects, each fixed with a test: a
+        challenge before a consent existed (500), an authorization left standing when its credential was
+        revoked before the delivery was created (§30.14's own row), and the re-check turning the
+        platform's own staleness into a verdict. `verify.sh` 766 + 42; drills 23/23, 25/25 and 32/32.
+- [x] **Sprint 1.6 complete (2026-09-26)** — review, design pass and retrospective in
+      `docs/phase-1/sprint-1.6-plan.md`. A person verified once at Bank A can be accepted by Bank B,
+      with the holder in the middle and neither bank learning what it should not.
 
 ## Decisions Log
 

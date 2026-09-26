@@ -206,11 +206,15 @@ type verificationRow struct {
 
 func (s *Service) verificationRow(ctx context.Context, q Reader, transferID uuid.UUID) (verificationRow, error) {
 	var t verificationRow
-	var state, consentState string
+	var state string
+	// A transfer has no consent until it is validated, so the consent's own
+	// columns are read as absent rather than assumed.
+	var consentState *string
 	err := q.QueryRow(ctx, `
 		SELECT t.transfer_session_id, t.state, t.relying_institution_id, coalesce(t.credential_id, '00000000-0000-0000-0000-000000000000'),
 		       coalesce(t.credential_lineage_id, '00000000-0000-0000-0000-000000000000'), t.holder_verification_attempts,
-		       c.consent_id, c.state, c.artefact_digest, coalesce(t.holder_session_id, '00000000-0000-0000-0000-000000000000')
+		       coalesce(c.consent_id, '00000000-0000-0000-0000-000000000000'), c.state, c.artefact_digest,
+		       coalesce(t.holder_session_id, '00000000-0000-0000-0000-000000000000')
 		  FROM credential_transfer_sessions t
 		  LEFT JOIN consents c ON c.transfer_session_id = t.transfer_session_id
 		 WHERE t.transfer_session_id = $1`, transferID).
@@ -222,7 +226,10 @@ func (s *Service) verificationRow(ctx context.Context, q Reader, transferID uuid
 	if err != nil {
 		return verificationRow{}, fmt.Errorf("transfer: read the transfer: %w", err)
 	}
-	t.state, t.consentState = State(state), consent.State(consentState)
+	t.state = State(state)
+	if consentState != nil {
+		t.consentState = consent.State(*consentState)
+	}
 	return t, nil
 }
 

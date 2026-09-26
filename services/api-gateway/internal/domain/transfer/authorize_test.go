@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"ukyc/services/api-gateway/internal/crypto/signing"
 	"ukyc/services/api-gateway/internal/domain/consent"
@@ -250,3 +253,49 @@ func TestWithoutAReceiptSignerNothingIsAuthorized(t *testing.T) {
 		t.Fatalf("after the refusal: %s", got)
 	}
 }
+
+// §30.14 has no INCONCLUSIVE from PRE_DISCLOSURE_ACCEPTED, and the platform's
+// own staleness is not the holder's fault: with nothing fresh to judge by,
+// authorization decides nothing and the transfer stays where it is for the
+// next attempt.
+func TestStaleTrustDataDefersAnAuthorizationRatherThanEndingIt(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	_, transferID := w.accepted(t, "stale-"+uuid.NewString()[:8])
+
+	// A validator whose view of the registry is unavailable: the credential is
+	// as it was, but nothing can be judged against it now.
+	blind, err := transfer.NewValidator(w.svc, unreadableRegistry{w.s.Pool}, w.s.Registry.RegistryID(), w.s.Roots,
+		w.s.Checks, w.s.Policies,
+		transfer.ValidatorOptions{Env: "dev", Name: "blind", Receipts: w.s.PresentationBinding})
+	must(t, err)
+	must(t, blind.Authorize(ctx, transferID))
+	if got := w.state(t, transferID); got != "PRE_DISCLOSURE_ACCEPTED" {
+		t.Fatalf("with nothing to judge by: %s", got)
+	}
+	var authorizations int
+	must(t, w.s.Pool.QueryRow(ctx, `SELECT count(*) FROM authorizations WHERE transfer_session_id = $1`,
+		transferID).Scan(&authorizations))
+	if authorizations != 0 {
+		t.Fatal("a transfer was authorized on trust data that could not be read")
+	}
+	// And the same transfer authorizes once the platform can see again.
+	must(t, w.validator(t).Authorize(ctx, transferID))
+	if got := w.state(t, transferID); got != "AUTHORIZED" {
+		t.Fatalf("after the platform could see again: %s", got)
+	}
+}
+
+// unreadableRegistry is the verifier's pool with the registry taken away: the
+// checkpoint and the entries cannot be read, so no snapshot can be built.
+type unreadableRegistry struct{ *pgxpool.Pool }
+
+func (unreadableRegistry) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return nil, errors.New("the registry cannot be read")
+}
+
+func (unreadableRegistry) QueryRow(context.Context, string, ...any) pgx.Row { return erroringRow{} }
+
+type erroringRow struct{}
+
+func (erroringRow) Scan(...any) error { return errors.New("the registry cannot be read") }

@@ -410,3 +410,33 @@ func TestOnlyAVerifiedHolderWithdrawsAUsedConsent(t *testing.T) {
 		t.Fatalf("a consent was withdrawn twice: %v", err)
 	}
 }
+
+// §30.14, AUTHORIZED → AUTHORIZATION_REVOKED: a credential revoked between the
+// authorization and the delivery being made available never gets a delivery at
+// all. The authorization is invalidated where it stands.
+func TestNoDeliveryIsMadeAvailableOnGroundThatHasMoved(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	_, transferID := w.accepted(t, "moved-under-"+uuid.NewString()[:8])
+	must(t, w.validator(t).Authorize(ctx, transferID))
+	must(t, w.s.Statuses.Revoke(ctx, credentialRequest(w, w.credentialOf(t, transferID))))
+
+	must(t, w.deliveries(t).MakeAvailable(ctx, transferID))
+	var (
+		state, authorizationState, invalidation string
+		deliveries                              int
+	)
+	must(t, w.s.Pool.QueryRow(ctx, `
+		SELECT t.state, a.state, coalesce(a.invalidation_reason, ''),
+		       (SELECT count(*) FROM deliveries d WHERE d.transfer_session_id = t.transfer_session_id)
+		  FROM credential_transfer_sessions t JOIN authorizations a ON a.transfer_session_id = t.transfer_session_id
+		 WHERE t.transfer_session_id = $1`, transferID).Scan(&state, &authorizationState, &invalidation, &deliveries))
+	if state != "AUTHORIZATION_REVOKED" || authorizationState != "INVALIDATED" || invalidation != "CREDENTIAL_REVOKED" ||
+		deliveries != 0 {
+		t.Fatalf("transfer %s, authorization %s (%s), %d deliveries", state, authorizationState, invalidation, deliveries)
+	}
+	// And the relier finds nothing to retrieve, which is the whole answer.
+	if _, err := w.retrieve(t, transferID); !fsm.IsCode(err, fsm.CodeNotFound) {
+		t.Fatalf("a transfer with no delivery answered: %v", err)
+	}
+}

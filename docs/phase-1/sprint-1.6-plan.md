@@ -38,7 +38,7 @@ without either bank learning more than the design allows. By the end of the spri
 | 7 | T-TR-07, -17; HG-ISSUER-TRUST, HG-RELIANCE-BASIS | ✅ **Pre-disclosure and authorization.** The policy's `relying` section (accepted issuers per purpose, allowed provider classes, reliance basis refused, status freshness). A `PRE_DISCLOSURE` decision. The §15.7 re-checks. A presentation receipt signed by the trust agent's root-certified `presentation_binding` key (its own agent schema). Authorization `ISSUED`, consent `CONSUMED` and evidence consumed, in one unit |
 | 8 | T-TR-08, -16, -18, -21; EP6 | ✅ **Delivery.** A delivery made `AVAILABLE`. Retrieval re-checks at release, unwraps only the disclosed claims under `MATERIALIZATION`, and re-encrypts them under Bank B's `pii` KEK; a repeat retrieval returns the stored copy. Withdrawal after consumption revokes the delivery and invalidates the authorization. Credential status changes, key compromise and institution suspension invalidate open authorizations (carried from Sprint 1.5). Expiry sweeps |
 | 9 | T-AZ-03, T-AZ-04, T-TR-20, T-TR-23, T-CA-01…04 | ✅ **API and security.** Groups D, E and F in the contract and the routes table; holder scopes; the BOLA suite; the projection over every terminal; issuer blindness across events, audit and records; cache and Valkey failure behaviour |
-| 10 | Gate 1B items 4–5 | **Drill, docs, review.** A committed drill with the real binaries: Bank A issues a bound credential; Bank B requests; the holder selects, consents and is verified; Bank B retrieves and checks the presentation receipt and commitments. Also: a mismatching presenter, a revocation mid-flow, and a replay. Mutation checks. Docs as built. The pass against the design, including other machines' effects on the new aggregates, before the sprint is called done |
+| 10 | Gate 1B items 4–5 | ✅ **Drill, docs, review.** A committed drill with the real binaries: Bank A issues a bound credential; Bank B requests; the holder selects, consents and is verified; Bank B retrieves and checks the presentation receipt and commitments. Also: a mismatching presenter, a revocation mid-flow, and a replay. Mutation checks. Docs as built. The pass against the design, including other machines' effects on the new aggregates, before the sprint is called done |
 
 **Practical note on Batch 1 (foundations).**
 
@@ -472,6 +472,33 @@ domain; 3b, the API.
   the artefact it shows, and four ways the projection could have told a relier more than §15.6 allows.
 
 
+**Practical note on Batch 10 (drill, docs, review).**
+
+- **`scripts/drills/transfer.sh`** — 32 checks with the real binaries, as separate processes: a trust
+  agent holding `registry_ops`, `trust_log` and now `presentation_binding`, Bank A's own signing agent,
+  and the gateway with its stand-ins, driven over HTTP with the platform's own timers doing the
+  platform's work. Bank A issues a bound credential; Bank B asks and is told nothing; the holder opens
+  the platform's channel with the code, chooses the credential, reads the platform's text and confirms
+  it, and proves they are the holder with one capture; only then does Bank B learn who verified its
+  customer; the platform decides, authorizes and delivers on its own; Bank B retrieves and checks
+  everything for itself. Then a presenter who is not the holder, a revocation between authorization and
+  retrieval, and two replays.
+- **`trustctl delivery verify`** is new, because the drill's most important check needed it and so does
+  a real relier: it verifies the issuer's signature and receipt against the registry, the presentation
+  receipt under a **certified** `presentation_binding` key and addressed to itself and this
+  presentation, and that every claim opens the issuer's own commitment. A relier runs it from outside
+  the platform and takes the platform's word for nothing.
+- **What the drill found, and the pass after it.** Three defects, each fixed with a test:
+  - a challenge asked for before a consent existed returned 500, because the consent's columns were read
+    as though they were always there;
+  - a credential revoked after `AUTHORIZED` but before the delivery was created left the authorization
+    standing — §30.14's own `AUTHORIZED → AUTHORIZATION_REVOKED` row, which nothing implemented;
+  - the re-check at authorization turned the platform's own staleness into a verdict: an unreadable
+    registry or a stale list settled `CREDENTIAL_INVALID` or attempted an `INCONCLUSIVE` that §30.14 does
+    not allow from `PRE_DISCLOSURE_ACCEPTED`. It now defers (`ErrNotYet`) and the sweep tries again;
+    release says so to the relier rather than handing anything over.
+
+
 ## Decisions Recorded Up Front
 
 | Topic | Decision |
@@ -490,11 +517,82 @@ domain; 3b, the API.
 
 ## Definition of Done (Sprint 1.6)
 
-- [ ] Every batch merged with CI green
-- [ ] Transfer, token, authorization and delivery machines, and consent's transfer rows, in the conformance suite
-- [ ] T-TR-01…18, T-TR-20…23, T-CN-01…04, T-CN-06, T-AZ-03, T-AZ-04, T-CA-01…04 green
-- [ ] A reviewed pass against the design before the sprint is called done: 04 §15–18, 07 §22.11, 08 §23–24, 09 §28 (transfer), 10 §30.14–30.17 and §30.21, 11 §33 (transfer), 12 §34.2 D–F. The pass also covers every other machine's effects on the new aggregates
-- [ ] `docs/phase-status.md` and this plan updated as built
+- [x] Every batch committed with `verify.sh` green (the branch's PR and CI are the product owner's to open)
+- [x] Transfer, token, authorization and delivery machines, and consent's transfer rows, in the conformance suite
+- [x] T-TR-01…18, T-TR-20…23, T-CN-01…04, T-CN-06, T-AZ-03, T-AZ-04, T-CA-01…04 green
+- [x] A reviewed pass against the design before the sprint is called done: 04 §15–18, 07 §22.11, 08 §23–24, 09 §28 (transfer), 10 §30.14–30.17 and §30.21, 11 §33 (transfer), 12 §34.2 D–F. The pass also covers every other machine's effects on the new aggregates
+- [x] `docs/phase-status.md` and this plan updated as built
+
+## Sprint Review
+
+**Delivered (2026-09-26):** all ten batches, in eleven commits — `a5007f4`, `1003e9b`, `b87ad34`,
+`a092d34`, `03b8418`, `43780cb`, `1baa45e`, `e61c46f`, `f33c240`, `417cf38`, `df72423`, and this one.
+
+- **The sprint goal is met.** A person verified once at Bank A can be accepted by Bank B, with the
+  holder in the middle of it and neither bank learning what it should not:
+  - Bank B asks for claims and names no holder; until the holder is verified it is told only
+    `IN_PROGRESS`, and every pre-verification ending looks the same to it.
+  - The holder is the only one who can bring the two together, with a code from each side, on the
+    platform's own channel.
+  - The consent text is the platform's, and the confirmation carries the digest of the exact words shown.
+  - One capture proves a live person and that they are the holder the credential was issued to; the
+    issuer's reference is opened for that one comparison and wiped.
+  - Bank B's own policy decides whether to accept at all, before anything is disclosed.
+  - The claims move into Bank B's custody with the salts that open Bank A's signed commitments, and a
+    presentation receipt that names Bank B alone.
+  - Bank A is never told where its credential went.
+- **Scale.** 29 migrations; 60 API routes; 21 machines in the conformance suite; 45 packages (766 tests)
+  and 42 under the dev tag; three process drills — the trust registry (25), issuance (23) and the
+  transfer (32).
+- **Mutation checks this sprint.** 132 across the batches. Every survivor is recorded with its reason:
+  each is a second layer of a control the first layer already enforces, or a branch the development
+  fixtures cannot reach.
+
+**The pass against the design.** Section by section, every row and field: built, or deferred with a
+reason.
+
+| Section | Result |
+|---|---|
+| 04 §15.1–15.5 Transfer, codes, receipts | Built. The request names no holder; codes are hashed, single-use and uniformly 404; the presentation receipt is signed by the platform's `presentation_binding` key under a schema the agent checks |
+| 04 §15.6 Relier projection | Built, and tested over **every** terminal (batch 9), not only those a test passes through |
+| 04 §15.7 Re-checks | Built, and the same code runs at release. The pass found that the platform's own staleness was being turned into a verdict; it now defers |
+| 04 §15.8 Caps and throttles | Built: three holder-verification attempts, five lineage failures a day, ten share-code redemptions an hour, twenty code redemptions a minute per source. "Transfer requests per relier per minute" is configurable and not configured: no Phase 1 deployment has a number for it |
+| 04 §15.9–15.10 Pre-disclosure and delivery contents | Built. The delivery carries the credential, both receipts, the claims with their salts and the holder summary |
+| 04 §16 Verification of a credential | Built in batch 4 by the isolated verifier, through the `ukyc_verifier` role |
+| 04 §17 Transfer-time liveness | Built. §17.2's "capture material is destroyed after evaluation" is vacuous in Phase 1: no media is stored, only a reference and a digest. The frames digest is P1.12's, with the engine |
+| 04 §18 Holder matching | Built, including the probe's face track. "Reference unavailable → INCONCLUSIVE" and the issuer's blindness are tested |
+| 07 §22.11 Materialisation | Built: opened under `MATERIALIZATION`, re-sealed under the relier's `pii` key, written once. HPKE push delivery is Phase 2, contract-only |
+| 08 §23.3–23.5 Consent artefact, capture, threats | Built. B1–B5 are each enforced and tested; the "equal prominence" of the decline button is the dev page's, and a UX review is Phase 2 |
+| 08 §23.6 Withdrawal | Built. The notice to the recipient and the link's move to `RETENTION_ONLY` are P1.11 |
+| 08 §24.1–24.7 Authorization | Built: principals, the matrix, the disclosure matrix, the authorization record, the holder session rules and the enforcement points EP1–EP6 |
+| 09 §28.3–28.4 Policy and pre-disclosure | Built: the `relying` section and the transfer decision table, as a pure function with its gate results recorded |
+| 10 §30.14 Transfer | All rows built. The pass amended one: the consent-revoked row is now the holder's **or** the service's, because a consent can end by paths the transfer does not see |
+| 10 §30.15 Consent | The transfer rows are built. A transfer's end carries its consent with it |
+| 10 §30.16 Authorization | Built, including invalidation before a delivery exists — which the drill found missing |
+| 10 §30.17 Delivery | Built: available, materialized, expired, revoked |
+| 10 §30.21 Single-use tokens | Built for request codes, share codes and capture challenges |
+| 11 §33 Data model | Built. `delivered_claims` holds the claims and their key; the presentation receipt is kept on the transfer rather than in that row, because it is the transfer's statement and is read without opening anything |
+| 12 §34.2 D, E, F | Built. Withdrawal is served on the holder's own session rather than by consent id (12 §34.2 E says why); the consent **history** route, which lists more than one, is P1.11 |
+
+**Deferred, with reasons, and already in the plan's Out of Scope:** reuse onboarding and reliance links
+(P1.11), notices including the lineage-throttle notice (P1.11), KYC change propagation (P1.14), and the
+liveness engine adapter with its contract files and conformance (P1.12, Sprint 1.8) — for which the
+product owner is still to be asked for the engine's current path.
+
+## Retrospective
+
+- **The drill earned its place again.** Three defects reached it that the unit and API tests did not:
+  a NULL read on a consent that did not exist yet, a missing row of §30.14, and the platform treating
+  its own staleness as a verdict. Each is the kind of thing that only appears when real processes run
+  on real timers in an order nobody chose.
+- **Mutation testing keeps paying, and keeps needing judgement.** Several survivors were genuinely
+  redundant second layers; two were tests that did not distinguish which layer refused. Naming the layer
+  in the assertion — the gateway's message against the service's — turned three of those into kills.
+- **Batches with a migration and an API in them are too big.** Batches 3 and 7 were split in flight, and
+  both were better for it. Sprint 1.7 should plan the split up front.
+- **A design that answers questions is worth the reading.** Every ambiguity this sprint — who may revoke
+  a consent, what a relier sees at each terminal, what a receipt names — was already settled in the
+  design; the work was finding the paragraph, not inventing the answer.
 
 ## Out of Scope
 
