@@ -21,6 +21,9 @@ const StubModelVersion = "score-stub-v0"
 var FeaturesV0 = FeatureSchema{
 	Version:  "features-v0",
 	Required: []string{FeatureDocumentAuthenticity, FeatureLivenessAssurance, FeatureIdentityAssurance},
+	// A reuse onboarding verified no document and saw no capture of its own:
+	// what it has is the intake of another institution's verification.
+	RequiredFor: map[string][]string{"ONBOARDING_REUSE": {FeatureReuseIntake}},
 }
 
 // Feature names in features-v0.
@@ -28,6 +31,9 @@ const (
 	FeatureDocumentAuthenticity = "document_authenticity"
 	FeatureLivenessAssurance    = "liveness_assurance"
 	FeatureIdentityAssurance    = "identity_assurance"
+	// FeatureReuseIntake is the reuse intake's own result: whether the
+	// delivery verified as this institution's own.
+	FeatureReuseIntake = "reuse_intake"
 )
 
 // StubV0 is the Phase 1 stand-in engine.

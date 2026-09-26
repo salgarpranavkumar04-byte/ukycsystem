@@ -41,6 +41,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
+	"ukyc/services/api-gateway/internal/domain/reuse"
 	"ukyc/services/api-gateway/internal/domain/scoring"
 	"ukyc/services/api-gateway/internal/domain/transfer"
 	"ukyc/services/api-gateway/internal/domain/trust"
@@ -51,6 +52,7 @@ import (
 	"ukyc/services/api-gateway/internal/kernel/outbox"
 	"ukyc/services/api-gateway/internal/ratelimit"
 	"ukyc/services/api-gateway/internal/server"
+	"ukyc/services/api-gateway/internal/snapshot"
 )
 
 // Stack is the assembled system.
@@ -222,8 +224,17 @@ func New(t testing.TB) *Stack {
 
 	duplicate, err := onboarding.NewDuplicateProvider(pool, s.Records, s.Blocks, "svc_checks")
 	must(t, err)
-	routes := map[verification.EvidenceType]string{verification.EvidenceDuplicateCheck: onboarding.DuplicateProviderID}
-	providers := []verification.Provider{duplicate}
+	// Reuse onboarding's intake: the relier's own check over a delivery,
+	// against the same registry snapshot a relier outside would read.
+	snapshots, err := trust.NewSnapshotProvider(verifierPool, registryID, s.Roots)
+	must(t, err)
+	intake, err := reuse.NewIntake(pool, s.Deliveries, snapshots, s.Policies, "dev", "svc_checks")
+	must(t, err)
+	routes := map[verification.EvidenceType]string{
+		verification.EvidenceDuplicateCheck:  onboarding.DuplicateProviderID,
+		verification.EvidenceCredentialReuse: reuse.IntakeProviderID,
+	}
+	providers := []verification.Provider{duplicate, intake}
 	for _, typ := range []verification.EvidenceType{
 		verification.EvidenceDocumentSourceSignature, verification.EvidenceDocumentIntegrity, verification.EvidenceDocumentExpiry,
 		verification.EvidenceLiveness, verification.EvidenceIdentityMatch, verification.EvidenceSanctionsScreening,
@@ -268,6 +279,17 @@ onboarding:
     scoring: { model_version: score-stub-v0, use_score: false }
     manual_review: { sla_hours: 72, four_eyes: true }
   cdd_refresh: *context
+reuse_onboarding:
+  purposes: [ACCOUNT_OPENING, LOAN_ORIGINATION, INSURANCE_ONBOARDING, LINK_EXISTING_RELATIONSHIP]
+  claims:
+    gates: [HG-REUSE-INTAKE, HG-PROV, HG-FRESH]
+    required_checks: [CREDENTIAL_REUSE]
+    optional_checks: [SANCTIONS_SCREENING]
+    attempt_caps: { default: 3 }
+    insufficient_evidence: { default: MANUAL_REVIEW, TRUST_DATA_STALE: MANUAL_REVIEW }
+    rules: { sanctions_hit: MANUAL_REVIEW }
+    scoring: { model_version: score-stub-v0, use_score: false }
+    manual_review: { sla_hours: 72, four_eyes: true }
 %s`
 
 // relyingDefault is what a test relier accepts: any registered issuer, for any
@@ -316,7 +338,50 @@ func (s *Stack) Relying(t testing.TB, tn Tenant, version, relying string) {
 	must(t, s.Policies.Add(pol))
 }
 
-// Key creates an API principal for a tenant and returns its plaintext key.
+// ReusePurposes replaces a tenant's policy with one that onboards by reuse for
+// exactly these purposes, so a test can say what its relier will rely for.
+func (s *Stack) ReusePurposes(t testing.TB, tn Tenant, version string, purposes ...string) {
+	t.Helper()
+	raw := fmt.Sprintf(policyTemplate, tn.InstitutionID, relyingDefault)
+	raw = strings.Replace(raw, "policy_version: policy-v1.0.0", "policy_version: "+version, 1)
+	from := "  purposes: [ACCOUNT_OPENING, LOAN_ORIGINATION, INSURANCE_ONBOARDING, LINK_EXISTING_RELATIONSHIP]"
+	if !strings.Contains(raw, from) {
+		t.Fatal("testenv: the policy template no longer lists reuse purposes")
+	}
+	raw = strings.Replace(raw, from, "  purposes: ["+strings.Join(purposes, ", ")+"]", 1)
+	pol, err := policy.Parse([]byte(raw), "dev")
+	must(t, err)
+	must(t, s.Policies.Add(pol))
+}
+
+// NoReuse replaces a tenant's policy with one that has no reuse configuration
+// at all: an institution that does not onboard by reuse.
+func (s *Stack) NoReuse(t testing.TB, tn Tenant, version string) {
+	t.Helper()
+	raw := fmt.Sprintf(policyTemplate, tn.InstitutionID, relyingDefault)
+	raw = strings.Replace(raw, "policy_version: policy-v1.0.0", "policy_version: "+version, 1)
+	start := strings.Index(raw, "reuse_onboarding:")
+	end := strings.Index(raw, "relying:")
+	if start < 0 || end < start {
+		t.Fatal("testenv: the policy template no longer has a reuse section")
+	}
+	pol, err := policy.Parse([]byte(raw[:start]+raw[end:]), "dev")
+	must(t, err)
+	must(t, s.Policies.Add(pol))
+}
+
+// Snapshot is the trust registry at its latest checkpoint, as a relier's
+// verifier reads it.
+func (s *Stack) Snapshot(t testing.TB) snapshot.Snapshot {
+	t.Helper()
+	provider, err := trust.NewSnapshotProvider(s.Pool, s.Registry.RegistryID(), s.Roots)
+	must(t, err)
+	snap, err := provider.Latest(context.Background(), snapshot.Checkpoint{})
+	must(t, err)
+	return snap
+}
+
+// Key creates an API principal for a tenant and returns its plaintext key.// Key creates an API principal for a tenant and returns its plaintext key.
 func (s *Stack) Key(t testing.TB, tn Tenant, roles ...auth.Role) string {
 	t.Helper()
 	key, err := auth.GenerateKey("dev")

@@ -126,6 +126,7 @@ func (e ConsentDecisionDecision) Valid() bool {
 // Defines values for CreateVerificationSessionRequestSubtype.
 const (
 	CreateVerificationSessionRequestSubtypeCDDREFRESH CreateVerificationSessionRequestSubtype = "CDD_REFRESH"
+	CreateVerificationSessionRequestSubtypeCLAIMS     CreateVerificationSessionRequestSubtype = "CLAIMS"
 	CreateVerificationSessionRequestSubtypeINITIAL    CreateVerificationSessionRequestSubtype = "INITIAL"
 )
 
@@ -133,6 +134,8 @@ const (
 func (e CreateVerificationSessionRequestSubtype) Valid() bool {
 	switch e {
 	case CreateVerificationSessionRequestSubtypeCDDREFRESH:
+		return true
+	case CreateVerificationSessionRequestSubtypeCLAIMS:
 		return true
 	case CreateVerificationSessionRequestSubtypeINITIAL:
 		return true
@@ -1154,13 +1157,16 @@ func (e VerificationSessionSubtype) Valid() bool {
 
 // Defines values for VerificationSessionViewSessionType.
 const (
-	VerificationSessionViewSessionTypeONBOARDINGFULL VerificationSessionViewSessionType = "ONBOARDING_FULL"
+	VerificationSessionViewSessionTypeONBOARDINGFULL  VerificationSessionViewSessionType = "ONBOARDING_FULL"
+	VerificationSessionViewSessionTypeONBOARDINGREUSE VerificationSessionViewSessionType = "ONBOARDING_REUSE"
 )
 
 // Valid indicates whether the value is a known member of the VerificationSessionViewSessionType enum.
 func (e VerificationSessionViewSessionType) Valid() bool {
 	switch e {
 	case VerificationSessionViewSessionTypeONBOARDINGFULL:
+		return true
+	case VerificationSessionViewSessionTypeONBOARDINGREUSE:
 		return true
 	default:
 		return false
@@ -1170,6 +1176,7 @@ func (e VerificationSessionViewSessionType) Valid() bool {
 // Defines values for VerificationSessionViewSubtype.
 const (
 	VerificationSessionViewSubtypeCDDREFRESH VerificationSessionViewSubtype = "CDD_REFRESH"
+	VerificationSessionViewSubtypeCLAIMS     VerificationSessionViewSubtype = "CLAIMS"
 	VerificationSessionViewSubtypeINITIAL    VerificationSessionViewSubtype = "INITIAL"
 )
 
@@ -1177,6 +1184,8 @@ const (
 func (e VerificationSessionViewSubtype) Valid() bool {
 	switch e {
 	case VerificationSessionViewSubtypeCDDREFRESH:
+		return true
+	case VerificationSessionViewSubtypeCLAIMS:
 		return true
 	case VerificationSessionViewSubtypeINITIAL:
 		return true
@@ -1405,11 +1414,16 @@ type ConsentView struct {
 // CreateVerificationSessionRequest defines model for CreateVerificationSessionRequest.
 type CreateVerificationSessionRequest struct {
 	// BlockId Required for CDD_REFRESH; the institution's own ACTIVE or SUSPENDED block.
-	BlockId *openapi_types.UUID                     `json:"block_id,omitempty"`
+	BlockId *openapi_types.UUID `json:"block_id,omitempty"`
+
+	// Subtype INITIAL and CDD_REFRESH open an ONBOARDING_FULL session; CLAIMS opens an ONBOARDING_REUSE session on a delivery this institution has collected.
 	Subtype CreateVerificationSessionRequestSubtype `json:"subtype"`
+
+	// TransferSessionId Required for CLAIMS; the DELIVERED transfer this institution onboards on.
+	TransferSessionId *openapi_types.UUID `json:"transfer_session_id,omitempty"`
 }
 
-// CreateVerificationSessionRequestSubtype defines model for CreateVerificationSessionRequest.Subtype.
+// CreateVerificationSessionRequestSubtype INITIAL and CDD_REFRESH open an ONBOARDING_FULL session; CLAIMS opens an ONBOARDING_REUSE session on a delivery this institution has collected.
 type CreateVerificationSessionRequestSubtype string
 
 // CredentialReceipt defines model for CredentialReceipt.
@@ -2239,7 +2253,10 @@ type VerificationSessionView struct {
 	State            string                             `json:"state"`
 	Subtype          VerificationSessionViewSubtype     `json:"subtype"`
 
-	// WaitingFor What the session needs next when it is not moving (DOCUMENT, CAPTURE, CHECKS, REVIEWER).
+	// TransferSessionId The delivery a reuse session onboards on.
+	TransferSessionId *openapi_types.UUID `json:"transfer_session_id,omitempty"`
+
+	// WaitingFor What the session needs next when it is not moving (DOCUMENT, CAPTURE, CHECKS, REVIEWER, LINK_CREATION).
 	WaitingFor *string `json:"waiting_for,omitempty"`
 }
 

@@ -239,6 +239,39 @@ func (d *Deliveries) deliveryOf(ctx context.Context, transferID uuid.UUID) (deli
 	return r, nil
 }
 
+// Standing is what a delivery still rests on: the authorization and the
+// consent behind it, and what it was for. A relier's own reuse intake asks for
+// this later, when it decides whether it may build on what it received.
+type Standing struct {
+	AuthorizationID     uuid.UUID
+	ConsentID           uuid.UUID
+	AuthorizationState  string
+	Expired             bool
+	ConsentState        string
+	PurposeCode         string
+	DisclosedClaims     []string
+	IssuerInstitutionID uuid.UUID
+	LinkOnly            bool
+	State               DeliveryState
+}
+
+// StandingFor reports what the delivery of a transfer to this institution
+// rests on. Another institution's delivery does not exist, as with Retrieve.
+func (d *Deliveries) StandingFor(ctx context.Context, institutionID, transferID uuid.UUID) (Standing, error) {
+	r, err := d.deliveryOf(ctx, transferID)
+	if err != nil {
+		return Standing{}, err
+	}
+	if r.audience != institutionID {
+		return Standing{}, fsm.NotFound("transfer %s does not exist", transferID)
+	}
+	return Standing{
+		AuthorizationID: r.authorizationID, ConsentID: r.consentID, AuthorizationState: r.authorizationState,
+		Expired: r.expired, ConsentState: r.consentState, PurposeCode: r.purpose, DisclosedClaims: r.claims,
+		IssuerInstitutionID: r.issuer, LinkOnly: r.linkOnly, State: r.state,
+	}, nil
+}
+
 // releasable is EP6: everything that must still hold when the claims are
 // handed over, read from PostgreSQL inside the retrieval.
 func (d *Deliveries) releasable(ctx context.Context, r deliveryRow) error {

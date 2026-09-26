@@ -33,6 +33,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
+	"ukyc/services/api-gateway/internal/domain/reuse"
 	"ukyc/services/api-gateway/internal/domain/scoring"
 	"ukyc/services/api-gateway/internal/domain/transfer"
 	"ukyc/services/api-gateway/internal/domain/trust"
@@ -273,29 +274,6 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, err
 	}
-	providers := append([]verification.Provider{signature, integrity, expiry, duplicate}, s.Providers...)
-	set, err := verification.NewProviderSet(providers...)
-	if err != nil {
-		return nil, err
-	}
-	routes := map[verification.EvidenceType]string{
-		verification.EvidenceDocumentSourceSignature: ovd.SignatureProviderID,
-		verification.EvidenceDocumentIntegrity:       ovd.IntegrityProviderID,
-		verification.EvidenceDocumentExpiry:          ovd.ExpiryProviderID,
-		verification.EvidenceDuplicateCheck:          onboarding.DuplicateProviderID,
-	}
-	for t, id := range s.Routes {
-		routes[t] = id
-	}
-
-	orch, err := onboarding.New(onboarding.Deps{
-		App: app, DB: pool, Checks: checks, Records: records, Materials: materials,
-		Scorer: scorer, Decisions: decisions, Blocks: blocks, Policies: policies,
-		References: references, Templates: s.Templates,
-	}, onboarding.Config{Env: s.Env, ActorID: actor, Routes: routes})
-	if err != nil {
-		return nil, err
-	}
 	cadence := s.Checkpoint
 	if cadence.Every <= 0 || cadence.Interval <= 0 {
 		cadence = checkpoint.DefaultPolicy
@@ -361,6 +339,45 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			return nil, err
 		}
 	}
+	providers := append([]verification.Provider{signature, integrity, expiry, duplicate}, s.Providers...)
+	routes := map[verification.EvidenceType]string{
+		verification.EvidenceDocumentSourceSignature: ovd.SignatureProviderID,
+		verification.EvidenceDocumentIntegrity:       ovd.IntegrityProviderID,
+		verification.EvidenceDocumentExpiry:          ovd.ExpiryProviderID,
+		verification.EvidenceDuplicateCheck:          onboarding.DuplicateProviderID,
+	}
+	// Reuse onboarding's intake verifies a delivery, so it exists only where
+	// transfers do: without a registry there is nothing to verify against, and
+	// a policy that requires the check finds no route for it.
+	if deliveries != nil {
+		snapshots, err := trust.NewSnapshotProvider(verifierPool, s.RegistryID, s.Roots)
+		if err != nil {
+			return nil, err
+		}
+		intake, err := reuse.NewIntake(pool, deliveries, snapshots, policies, s.Env, actor)
+		if err != nil {
+			return nil, err
+		}
+		providers = append(providers, intake)
+		routes[verification.EvidenceCredentialReuse] = reuse.IntakeProviderID
+	}
+	for t, id := range s.Routes {
+		routes[t] = id
+	}
+	set, err := verification.NewProviderSet(providers...)
+	if err != nil {
+		return nil, err
+	}
+
+	orch, err := onboarding.New(onboarding.Deps{
+		App: app, DB: pool, Checks: checks, Records: records, Materials: materials,
+		Scorer: scorer, Decisions: decisions, Blocks: blocks, Policies: policies,
+		References: references, Templates: s.Templates,
+	}, onboarding.Config{Env: s.Env, ActorID: actor, Routes: routes})
+	if err != nil {
+		return nil, err
+	}
+
 	if len(s.InstitutionAgents) > 0 && trustLog == nil {
 		return nil, errors.New("service: institution agents sign credentials the trust registry receipts; set TRUST_REGISTRY_ID")
 	}

@@ -68,14 +68,14 @@ func (w world) relierBlock(t *testing.T) uuid.UUID {
 // A reuse session as batch 2 will make one, written directly because reuse
 // onboarding does not exist yet. It is here so the trigger below can be shown
 // what it refuses and what it accepts, which is the whole of invariant I11.
-func (w world) reuseSession(t *testing.T, tn testenv.Tenant, state string) uuid.UUID {
+func (w world) reuseSession(t *testing.T, tn testenv.Tenant, transferID uuid.UUID, state string) uuid.UUID {
 	t.Helper()
 	id := uuid.Must(uuid.NewV7())
 	_, err := w.s.Pool.Exec(context.Background(), `
 		INSERT INTO verification_sessions (session_id, tenant_id, institution_id, session_type, subtype, state,
-			check_plan_version, created_by, expires_at)
-		VALUES ($1,$2,$3,'ONBOARDING_REUSE','CLAIMS',$4,'plan-v1.0.0','prin_relier',now() + interval '1 day')`,
-		id, tn.ID, tn.InstitutionID, state)
+			check_plan_version, created_by, expires_at, transfer_session_id)
+		VALUES ($1,$2,$3,'ONBOARDING_REUSE','CLAIMS',$4,'plan-v1.0.0','prin_relier',now() + interval '1 day',$5)`,
+		id, tn.ID, tn.InstitutionID, state, transferID)
 	must(t, err)
 	return id
 }
@@ -116,6 +116,11 @@ func TestABasisIsRefusedUnlessItWasEarned(t *testing.T) {
 	uncollected := w.s.Delivered(t, w.issuer, w.relier, "uncollected-"+uuid.NewString()[:8])
 
 	ownFull, _ := w.s.Verified(t, w.relier, "full-"+uuid.NewString()[:8])
+	// One live reuse session per delivery (migration 000031), so each of these
+	// is on a delivery of its own.
+	verified := w.reuseSession(t, w.relier, w.transfer.TransferID, "VERIFIED")
+	underway := w.reuseSession(t, w.relier, uncollected.TransferID, "REUSE_EVIDENCE_PENDING")
+	anothers := w.reuseSession(t, other, theirs.TransferID, "VERIFIED")
 
 	for _, tc := range []struct {
 		why      string
@@ -123,16 +128,11 @@ func TestABasisIsRefusedUnlessItWasEarned(t *testing.T) {
 		session  uuid.UUID
 	}{
 		{"no reuse session at all", w.transfer.TransferID, uuid.Must(uuid.NewV7())},
-		{"the relier's own full onboarding, which decided nothing about reuse",
-			w.transfer.TransferID, ownFull},
-		{"a reuse session still under way", w.transfer.TransferID,
-			w.reuseSession(t, w.relier, "REUSE_EVIDENCE_PENDING")},
-		{"another institution's reuse session", w.transfer.TransferID,
-			w.reuseSession(t, testenv.Tenant{ID: w.issuer.ID, InstitutionID: w.issuer.InstitutionID}, "VERIFIED")},
-		{"a transfer delivered to another institution", theirs.TransferID,
-			w.reuseSession(t, w.relier, "VERIFIED")},
-		{"a transfer the relier has not collected", uncollected.TransferID,
-			w.reuseSession(t, w.relier, "VERIFIED")},
+		{"the relier's own full onboarding, which decided nothing about reuse", w.transfer.TransferID, ownFull},
+		{"a reuse session still under way", w.transfer.TransferID, underway},
+		{"another institution's reuse session", w.transfer.TransferID, anothers},
+		{"a transfer delivered to another institution", theirs.TransferID, verified},
+		{"a transfer the relier has not collected", uncollected.TransferID, verified},
 	} {
 		if err := w.insertBasis(link, tc.transfer, tc.session); err == nil {
 			t.Errorf("a basis was accepted with %s", tc.why)
@@ -146,7 +146,7 @@ func TestABasisIsRefusedUnlessItWasEarned(t *testing.T) {
 
 	// And the one that was earned: a delivered transfer of this institution's,
 	// and a VERIFIED reuse session of its own.
-	must(t, w.insertBasis(link, w.transfer.TransferID, w.reuseSession(t, w.relier, "VERIFIED")))
+	must(t, w.insertBasis(link, w.transfer.TransferID, verified))
 	must(t, w.s.Pool.QueryRow(ctx, `SELECT count(*) FROM reliance_link_basis WHERE link_id = $1`, link).Scan(&basis))
 	if basis != 1 {
 		t.Fatalf("the earned basis left %d rows", basis)
@@ -227,7 +227,7 @@ func TestALinksProvenanceAndHistoryAreAppendOnly(t *testing.T) {
 
 	// And the provenance the relier relied on, which is the part a relier with
 	// a bad link would most want to change afterwards.
-	must(t, w.insertBasis(link, w.transfer.TransferID, w.reuseSession(t, w.relier, "VERIFIED")))
+	must(t, w.insertBasis(link, w.transfer.TransferID, w.reuseSession(t, w.relier, w.transfer.TransferID, "VERIFIED")))
 
 	for _, statement := range []string{
 		`UPDATE reliance_link_events SET reason_code = 'INVESTIGATION' WHERE link_id = $1`,

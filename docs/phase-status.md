@@ -367,6 +367,15 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         built on one. `verify.sh` 774 + 42; 17 of 17 mutations caught, four of them after the tests
         were strengthened (an extra machine row, the unpinned derivation, the trigger conditions no case
         reached, and the rewritable provenance).
+  - [x] Batch 2: reuse intake. `ONBOARDING_REUSE`/`CLAIMS` sessions on a collected delivery (§30.4's
+        preconditions in the inserting transaction, one live session per delivery, a block whose origin
+        says it was not verified here), the `CREDENTIAL_REUSE_INTAKE` check in `internal/domain/reuse`
+        with `HG-REUSE-INTAKE`, and the relier-side checks moved into the isolated verifier so
+        `trustctl delivery verify` runs the same code. The `reuse_onboarding` policy section (moved
+        forward from batch 3, since a session freezes a check plan) and per-session-type required
+        features. Migration 000031. A verified reuse decision waits at `DECISION_MADE` for batch 3's
+        effects. `verify.sh` 784 + 42; 19 of 19 mutations caught, four after the tests were
+        strengthened.
 
 ## Decisions Log
 

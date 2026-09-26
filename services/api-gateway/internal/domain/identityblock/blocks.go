@@ -50,6 +50,14 @@ type Options struct {
 	Retention time.Duration
 }
 
+// How a block came to exist (§7.1).
+const (
+	// OriginDirect is a block this institution verified itself.
+	OriginDirect = "DIRECT_ONBOARDING"
+	// OriginReuse is a block onboarded on another institution's verification.
+	OriginReuse = "ONBOARDING_REUSE"
+)
+
 // Reason codes.
 const (
 	ReasonDuplicateBlock        = "DUPLICATE_BLOCK_FOUND"
@@ -143,34 +151,45 @@ func (b *Blocks) ProvisionIn(ctx context.Context, u *applier.Unit, req Provision
 	if err != nil {
 		return uuid.Nil, err
 	}
+	// The origin is read from the session rather than passed in, so what a
+	// block says it came from cannot disagree with what made it (§7.1).
+	var origin string
 	res, err := applier.CreateIn(ctx, u, applier.Creation[State]{
 		Machine: Machine, Table: "identity_blocks", IDColumn: "block_id",
 		ID: id, TenantID: req.TenantID, InstitutionID: &req.InstitutionID,
 		Command: applier.Command{
 			Trigger: TriggerProvision, Actor: b.service(), CommandID: req.CommandID,
-			Payload: map[string]any{"session_id": req.SessionID.String(), "origin": "DIRECT_ONBOARDING"},
+			Payload: map[string]any{"session_id": req.SessionID.String()},
 		},
 		Insert: func(ctx context.Context, tx pgx.Tx, state State) error {
-			var subtype string
+			var sessionType, subtype string
 			var institution uuid.UUID
 			err := tx.QueryRow(ctx, `
-				SELECT subtype, institution_id FROM verification_sessions
-				 WHERE session_id = $1 AND tenant_id = $2 FOR UPDATE`, req.SessionID, req.TenantID).Scan(&subtype, &institution)
+				SELECT session_type, subtype, institution_id FROM verification_sessions
+				 WHERE session_id = $1 AND tenant_id = $2 FOR UPDATE`, req.SessionID, req.TenantID).
+				Scan(&sessionType, &subtype, &institution)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return fsm.NotFound("session %s does not exist", req.SessionID)
 			}
 			if err != nil {
 				return fmt.Errorf("identityblock: read session: %w", err)
 			}
-			if subtype != "INITIAL" || institution != req.InstitutionID {
+			switch {
+			case sessionType == "ONBOARDING_FULL" && subtype == "INITIAL":
+				origin = OriginDirect
+			case sessionType == "ONBOARDING_REUSE" && subtype == "CLAIMS":
+				origin = OriginReuse
+			}
+			if origin == "" || institution != req.InstitutionID {
 				return fsm.PreconditionFailed(ReasonWrongSession,
-					"a block is provisioned by its own institution's INITIAL onboarding session; this one is %s", subtype)
+					"a block is provisioned by its own institution's INITIAL onboarding or CLAIMS reuse session; this one is %s/%s",
+					sessionType, subtype)
 			}
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO identity_blocks (block_id, tenant_id, institution_id, subject_reference, origin,
 					created_from_session_id, state)
-				VALUES ($1,$2,$3,$4,'DIRECT_ONBOARDING',$5,$6)`,
-				id, req.TenantID, req.InstitutionID, subject, req.SessionID, string(state)); err != nil {
+				VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+				id, req.TenantID, req.InstitutionID, subject, origin, req.SessionID, string(state)); err != nil {
 				return fmt.Errorf("identityblock: insert block: %w", err)
 			}
 			tag, err := tx.Exec(ctx, `

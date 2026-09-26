@@ -33,7 +33,7 @@ the end of the sprint:
 | # | Serves | Batch |
 |---|---|---|
 | 1 | T-GR-01, T-SM (link FSM) | ✅ **Foundations.** The Reliance Link machine (§30.11, including the reserved Phase 5 states left out of the DB CHECK) in the conformance suite. Migration: `reliance_links`, `reliance_link_basis` (append-only, with the trigger that refuses a basis without a `DELIVERED` transfer and a `VERIFIED` reuse session of the same institution — invariant I11), `reliance_link_events`, the router mapping, and `institution_notices`. The opaque `issuer_lineage_ref` as a keyed digest |
-| 2 | T-GR-02, HG-REUSE-INTAKE | **Reuse intake.** `ONBOARDING_REUSE` sessions: the session type and its stage (`REUSE_EVIDENCE_PENDING → REUSE_EVIDENCE_VERIFIED`), the `CREDENTIAL_REUSE_INTAKE` check and its `CREDENTIAL_REUSE` evidence. The intake verifies the delivery as a relier must: the issuer's signature and receipt against the registry snapshot, the presentation receipt's audience, nonce and credential digest, every disclosed claim against its commitment, and the purpose. `HG-REUSE-INTAKE` on the result |
+| 2 | T-GR-02, HG-REUSE-INTAKE | ✅ **Reuse intake.** `ONBOARDING_REUSE` sessions: the session type and its stage (`REUSE_EVIDENCE_PENDING → REUSE_EVIDENCE_VERIFIED`), the `CREDENTIAL_REUSE_INTAKE` check and its `CREDENTIAL_REUSE` evidence. The intake verifies the delivery as a relier must: the issuer's signature and receipt against the registry snapshot, the presentation receipt's audience, nonce and credential digest, every disclosed claim against its commitment, and the purpose. `HG-REUSE-INTAKE` on the result |
 | 3 | T-GR-03, T-GR-04 | **Link creation.** On `VERIFIED`: the block activated (or referenced for `LINK_ONLY`), the link inserted `ACTIVE`, its basis appended, the router mapping written — one transaction, no API. A second reuse for the same pair appends a basis and extends `reliance_valid_until` rather than creating a second link; an `EXPIRED` link is renewed. The relier's policy section for reuse (`reuse_onboarding`) |
 | 4 | T-GR-05, T-GR-06 | **Notices and routing.** A platform consumer of the issuer's outbox derives notices into the relier's tenant in the same transaction as consuming the event: revoked, suspended, reinstated, superseded, and the key-compromise notice with its SUSPECT window. The default relier action per §8.4. `GET /api/v1/notices` and `POST /api/v1/notices/{id}/acknowledge`. The issuer's own transaction reads no link and receives no count |
 | 5 | T-GR-07, T-GR-08 | **The relier's own links, and the holder's.** `GET /api/v1/reliance-links?block_id=`, `GET /api/v1/reliance-links/{id}` with its basis, and suspend, reinstate and revoke with reasons. The holder channel's consent history (`GET /api/v1/holder/sessions/current/consents`) and the link challenge (`POST /api/v1/holder/reliance-challenges`), which suspends the link. The visibility matrix (§8.3) as tests |
@@ -90,6 +90,66 @@ the end of the sprint:
     everything is not the guard the design asked for.
   - The append-only test covered the history but not the provenance, so the basis could be made
     updatable. It now tries to rewrite the disclosed claims and the policy version too.
+
+**Practical note on Batch 2 (reuse intake).**
+
+- **The session.** `CreateReuseSession` opens an `ONBOARDING_REUSE`/`CLAIMS` session on a delivery the
+  institution has collected, over the same `POST /api/v1/verification-sessions` the design gives it
+  (§34.2 A), with `transfer_session_id` in place of a document. §30.4's preconditions are read in the
+  inserting transaction: the institution is ACTIVE and may rely, the transfer is `DELIVERED`, and this
+  institution is its audience — another institution's delivery is *not found*, not refused.
+  - One live reuse session per delivery, held by a partial unique index rather than by a query: a
+    delivery is one holder's one presentation, and onboarding on it twice would make two customers from
+    one consent. A session that was cancelled or expired decided nothing, so the relier may start again;
+    a rejected one has decided, and may not.
+  - The session provisions its own `PROVISIONAL` block, whose `origin` is `ONBOARDING_REUSE` — read from
+    the session rather than passed in, so what a block says it came from cannot disagree with what made
+    it. `LINK_ONLY` is refused until link creation builds it.
+- **The intake** (`internal/domain/reuse`) is a `verification.Provider` like any other check, so it gets
+  the same leases, attempts and evidence. It verifies the delivery as a relier must, trusting the
+  platform for none of it: the issuer's signature and transparency receipt against a registry snapshot,
+  the presentation receipt under a root-certified `presentation_binding` key and addressed to this
+  institution and this presentation, every claim opened against the issuer's own commitment, and the
+  purpose against the relier's own `reuse_onboarding` policy.
+  - The relier-side checks now live once, in the isolated `internal/verifier`
+    (`PresentationReceipt`, `OpenDisclosures`), and `trustctl delivery verify` calls the same code: what
+    the gateway checks for its reliers is what a relier can check for itself.
+  - `Check` is a pure function of the delivery, its standing, the snapshot and the policy, so every path
+    through it is tested — including the ones a working platform never produces.
+  - **The evidence's provider class is the holder check's, not the intake's own.** The cryptography is
+    exact, but reuse is only ever as good as the check that put the holder in front of the issuer's
+    reference: a stand-in there is a stand-in here, and `HG-PROV` refuses it outside dev.
+  - The intake judges under the policy the session froze, not the one loaded now, and answers only for
+    the delivery its own session names.
+  - A registry that cannot be read is `UNKNOWN` (`TRUST_DATA_STALE`), never a refusal: nothing is decided
+    from trust data the platform cannot verify.
+- **Where the batch stops.** A verified reuse decision is recorded and stands, and its effects — the
+  relier's block and the reliance link — are one transaction that batch 3 brings. Until then the session
+  waits at `DECISION_MADE`, which is what an effect that has not finished looks like anyway. A *rejected*
+  reuse session is complete: its provisional block is discarded, as §11.5 says.
+- **Deviations, recorded.**
+  - The `reuse_onboarding` policy section moved from batch 3 to here: a session cannot be created without
+    the check plan it freezes. `link_only` stays out until batch 3 builds it.
+  - `features-v0` required a document, a capture and a match of every session, so every reuse session
+    scored `ERRORED(MISSING_FEATURE)` and went to manual review. The required set is now per session
+    type, with `reuse_intake` derived from the `CREDENTIAL_REUSE` evidence (09 §27.3, as built). The
+    schema version is unchanged, and the golden file for full sessions with it.
+  - §24's cascade at intake time is one rule, not four: of everything that must hold for a release, only
+    the consent can change between the relier collecting a delivery and onboarding on it. Collecting it
+    exercised the authorization, and an EXERCISED authorization stays that way. Anything else that would
+    stop a release is the retrieval's to refuse, under its own reason code, so a relier can tell "the
+    basis is gone" from "the platform would not hand it over".
+- **Mutation checks.** 19, all killed. Four found real gaps:
+  - a single-claim delivery made "no claim at all" and "this claim is not the issuer's" the same
+    refusal, so the commitment check could be deleted unnoticed. They are now separate rules with
+    separate reasons, checked in that order.
+  - nothing reached `SUSPECT`: the compromise test declared a key compromised from its registration,
+    which is `INVALID` (revoked at issuance), not the window. It now runs the window properly — with a
+    verifier of its own, because one verifier that has accepted a checkpoint refuses an unrelated
+    snapshot of the same registry as a rollback, exactly as §20.4 says it should.
+  - the two overlapping refusals above hid each other.
+  - a check scheduled against another session's delivery had no test; it is a permanent error now, with
+    one.
 
 ## Decisions Recorded Up Front
 

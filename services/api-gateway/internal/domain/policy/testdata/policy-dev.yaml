@@ -27,6 +27,29 @@ onboarding:
     manual_review:
       sla_hours: 72
       four_eyes: true
+# Onboarding a customer on another institution's verification (02 §8.5).
+# The intake is a hard gate: no reuse without a delivery that verifies as this
+# institution's own, for a purpose named here.
+reuse_onboarding:
+  purposes: [ACCOUNT_OPENING, LOAN_ORIGINATION]
+  claims:
+    gates: [HG-REUSE-INTAKE, HG-PROV, HG-FRESH]
+    required_checks: [CREDENTIAL_REUSE]
+    optional_checks: [SANCTIONS_SCREENING]
+    attempt_caps:
+      default: 3
+    insufficient_evidence:
+      default: MANUAL_REVIEW
+      TRUST_DATA_STALE: MANUAL_REVIEW
+    rules:
+      sanctions_hit: MANUAL_REVIEW
+    scoring:
+      model_version: score-stub-v0
+      use_score: false
+    manual_review:
+      sla_hours: 72
+      four_eyes: true
+
 # What a VERIFIED onboarding issues (04 §14). Holder binding needs the block's
 # ACTIVE holder biometric reference; development onboarding enrolls none yet.
 issuance:

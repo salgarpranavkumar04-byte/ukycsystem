@@ -1399,9 +1399,18 @@ components:
       additionalProperties: false
       required: [subtype]
       properties:
-        subtype: { type: string, enum: [INITIAL, CDD_REFRESH] }
+        subtype:
+          description: >-
+            INITIAL and CDD_REFRESH open an ONBOARDING_FULL session; CLAIMS opens an
+            ONBOARDING_REUSE session on a delivery this institution has collected.
+          type: string
+          enum: [INITIAL, CDD_REFRESH, CLAIMS]
         block_id:
           description: Required for CDD_REFRESH; the institution's own ACTIVE or SUSPENDED block.
+          type: string
+          format: uuid
+        transfer_session_id:
+          description: Required for CLAIMS; the DELIVERED transfer this institution onboards on.
           type: string
           format: uuid
 
@@ -1423,15 +1432,21 @@ components:
       required: [session_id, session_type, subtype, state, check_plan_version, expires_at]
       properties:
         session_id: { type: string, format: uuid }
-        session_type: { type: string, enum: [ONBOARDING_FULL] }
-        subtype: { type: string, enum: [INITIAL, CDD_REFRESH] }
+        session_type: { type: string, enum: [ONBOARDING_FULL, ONBOARDING_REUSE] }
+        subtype: { type: string, enum: [INITIAL, CDD_REFRESH, CLAIMS] }
         state: { type: string }
         block_id: { type: string, format: uuid }
+        transfer_session_id:
+          description: The delivery a reuse session onboards on.
+          type: string
+          format: uuid
         check_plan_version: { type: string }
         expires_at: { type: string, format: date-time }
         review_due_at: { type: string, format: date-time }
         waiting_for:
-          description: What the session needs next when it is not moving (DOCUMENT, CAPTURE, CHECKS, REVIEWER).
+          description: >-
+            What the session needs next when it is not moving (DOCUMENT, CAPTURE, CHECKS, REVIEWER,
+            LINK_CREATION).
           type: string
         decision: { $ref: '#/components/schemas/DecisionSummary' }
 

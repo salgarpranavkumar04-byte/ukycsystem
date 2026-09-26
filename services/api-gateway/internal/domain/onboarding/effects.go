@@ -27,6 +27,13 @@ func (o *Orchestrator) applyDecision(ctx context.Context, s session) (Step, erro
 	}
 	switch standing.Decision.Outcome {
 	case policy.OutcomeVerified:
+		if s.sessionType == gates.SessionReuse {
+			// The decision is recorded and stands; what it does to the relier's
+			// block and to the reliance graph is one transaction that link
+			// creation brings (§8.5). Until then the session waits here, which
+			// is exactly what an effect that has not finished looks like.
+			return Step{From: s.state, To: s.state, Waiting: WaitingForLink}, nil
+		}
 		return o.verify(ctx, s, standing, verification.TriggerApplyVerified, o.service())
 	case policy.OutcomeRejected:
 		return o.reject(ctx, s, verification.TriggerApplyRejected, o.service())
@@ -132,7 +139,10 @@ func (o *Orchestrator) reject(ctx context.Context, s session, trigger fsm.Trigge
 }
 
 func (o *Orchestrator) discardBlock(ctx context.Context, s session) error {
-	if s.subtype != "INITIAL" || s.blockID == nil {
+	// A refresh's block is not the session's to discard; a session that
+	// provisioned its own — an initial onboarding or a reuse — leaves nothing
+	// standing. The state check below is what decides either way.
+	if s.blockID == nil || s.subtype == "CDD_REFRESH" {
 		return nil
 	}
 	block, err := identityblock.Load(ctx, o.DB, s.tenantID, *s.blockID)
@@ -264,7 +274,7 @@ func (o *Orchestrator) ResolveReview(ctx context.Context, req ResolveRequest) (S
 			return Step{}, err
 		}
 		decision, err := pol.Resolve(policy.Resolution{
-			SessionType: "ONBOARDING_FULL", Subtype: s.subtype, Outcome: req.Outcome, ReasonCodes: req.ReasonCodes,
+			SessionType: s.sessionType, Subtype: s.subtype, Outcome: req.Outcome, ReasonCodes: req.ReasonCodes,
 			ReviewerID: req.ReviewerID, SessionCreatedBy: s.createdBy, Gates: verdict,
 			PriorOutcome: standing.Decision.Outcome, ScoreResultID: standing.Decision.ScoreResultID,
 		})

@@ -75,8 +75,14 @@ type file struct {
 		Initial    contextFile  `yaml:"initial"`
 		CDDRefresh *contextFile `yaml:"cdd_refresh"`
 	} `yaml:"onboarding"`
-	Issuance *issuanceFile `yaml:"issuance"`
-	Relying  *relyingFile  `yaml:"relying"`
+	ReuseOnboarding *reuseFile    `yaml:"reuse_onboarding"`
+	Issuance        *issuanceFile `yaml:"issuance"`
+	Relying         *relyingFile  `yaml:"relying"`
+}
+
+type reuseFile struct {
+	Purposes []string    `yaml:"purposes"`
+	Claims   contextFile `yaml:"claims"`
 }
 
 type relyingFile struct {
@@ -103,6 +109,16 @@ type Relying struct {
 	AcceptRelianceBasis bool
 	// MaxStatusAge bounds how old the status list behind an acceptance may be.
 	MaxStatusAge time.Duration
+}
+
+// ReusePurposes are the purposes this institution onboards by reuse for
+// (§8.5). The second result is false for an institution that has no reuse
+// configuration at all, which cannot onboard by reuse.
+func (p *Policy) ReusePurposes() ([]string, bool) {
+	if p.reusePurposes == nil {
+		return nil, false
+	}
+	return slices.Clone(p.reusePurposes), true
 }
 
 // AnyIssuer accepts every registered issuer for a purpose.
@@ -174,6 +190,7 @@ type Policy struct {
 	contexts      map[contextKey]*Context
 	issuance      *Issuance
 	relying       *Relying
+	reusePurposes []string
 }
 
 // Relying is the policy's relying section; false when it has none, which means
@@ -295,6 +312,17 @@ func Parse(raw []byte, deploymentEnv string) (*Policy, error) {
 		contexts[contextKey{gates.SessionFull, "CDD_REFRESH"}] = refresh
 	}
 
+	var reusePurposes []string
+	if f.ReuseOnboarding != nil {
+		claims, err := buildContext(gates.SessionReuse, "CLAIMS", f.ReuseOnboarding.Claims)
+		if err != nil {
+			return nil, fmt.Errorf("%w: reuse_onboarding.claims: %v", ErrInvalid, err)
+		}
+		contexts[contextKey{gates.SessionReuse, "CLAIMS"}] = claims
+		reusePurposes = slices.Clone(f.ReuseOnboarding.Purposes)
+		sort.Strings(reusePurposes)
+	}
+
 	var issuance *Issuance
 	if f.Issuance != nil {
 		if slices.Contains(f.Issuance.PortableClaims, ClaimSubjectToken) && f.Environment != "dev" {
@@ -344,6 +372,7 @@ func Parse(raw []byte, deploymentEnv string) (*Policy, error) {
 		contexts:      contexts,
 		issuance:      issuance,
 		relying:       relying,
+		reusePurposes: reusePurposes,
 	}, nil
 }
 

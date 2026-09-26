@@ -36,8 +36,12 @@ const (
 	WaitingForChecks   = "CHECKS"
 	WaitingForCapture  = "CAPTURE"
 	WaitingForReviewer = "REVIEWER"
-	WaitingNothing     = "SESSION_ENDED"
-	WaitingRaced       = "RACED"
+	// WaitingForLink is a verified reuse decision whose effects — the relier's
+	// block and the reliance link — are not built yet. It is here for one
+	// batch: link creation replaces it with the effects themselves.
+	WaitingForLink = "LINK_CREATION"
+	WaitingNothing = "SESSION_ENDED"
+	WaitingRaced   = "RACED"
 )
 
 // Stage check types.
@@ -74,6 +78,9 @@ func (o *Orchestrator) advance(ctx context.Context, s session) (Step, error) {
 
 	switch s.state {
 	case verification.StateCreated:
+		if s.sessionType == gates.SessionReuse {
+			return o.startReuseStage(ctx, s)
+		}
 		return o.startDocumentStage(ctx, s)
 	case verification.StateDocumentPending:
 		return o.settleStage(ctx, s, documentChecks, verification.TriggerDocumentDone)
@@ -85,7 +92,9 @@ func (o *Orchestrator) advance(ctx context.Context, s session) (Step, error) {
 		return o.startIdentityStage(ctx, s)
 	case verification.StateIdentityPending:
 		return o.settleStage(ctx, s, identityChecks, verification.TriggerIdentityDone)
-	case verification.StateIdentityVerified:
+	case verification.StateReuseEvidencePending:
+		return o.settleStage(ctx, s, reuseChecks, verification.TriggerReuseDone)
+	case verification.StateIdentityVerified, verification.StateReuseEvidenceVerified:
 		return o.simple(ctx, s, verification.TriggerStartScoring, o.service())
 	case verification.StateScoring:
 		return o.scoreAndDecide(ctx, s)
@@ -473,7 +482,7 @@ func (o *Orchestrator) recordScoreAndDecision(ctx context.Context, u *applier.Un
 		return err
 	}
 	input := policy.Input{
-		SessionType: "ONBOARDING_FULL", Subtype: s.subtype, Gates: verdict, Evidence: in.Evidence,
+		SessionType: s.sessionType, Subtype: s.subtype, Gates: verdict, Evidence: in.Evidence,
 		Score: &policy.ScoreRef{ID: recorded.ScoreResultID, Status: recorded.Status, Score: computed.Result.Score},
 	}
 	if conflict != nil {

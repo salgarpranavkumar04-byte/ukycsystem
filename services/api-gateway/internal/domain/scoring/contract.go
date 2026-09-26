@@ -141,16 +141,38 @@ type Engine interface {
 type FeatureSchema struct {
 	Version  string
 	Required []string
-	Optional []string
+	// RequiredFor names what a particular session type requires instead of
+	// Required. A reuse onboarding has no document, capture or match of its
+	// own, and requiring them would make every reuse ERRORED — which reads as
+	// a scoring fault rather than as the different question it is.
+	RequiredFor map[string][]string
+	Optional    []string
 }
 
 func (s FeatureSchema) declares(name string) bool {
-	for _, n := range append(append([]string{}, s.Required...), s.Optional...) {
+	for _, n := range s.names() {
 		if n == name {
 			return true
 		}
 	}
 	return false
+}
+
+// names is every feature the schema knows, required anywhere or optional.
+func (s FeatureSchema) names() []string {
+	out := append(append([]string{}, s.Required...), s.Optional...)
+	for _, names := range s.RequiredFor {
+		out = append(out, names...)
+	}
+	return out
+}
+
+// requiredFor is what a session of this type cannot be scored without.
+func (s FeatureSchema) requiredFor(sessionType string) []string {
+	if names, ok := s.RequiredFor[sessionType]; ok {
+		return names
+	}
+	return s.Required
 }
 
 // Validate checks an input against the contract and a schema, returning the
@@ -183,7 +205,7 @@ func Validate(in Input, schema FeatureSchema) (reason string, detail string) {
 			return ReasonInputOutOfRange, fmt.Sprintf("feature %q is outside 0-%d", f.Name, MaxPPM)
 		}
 	}
-	for _, name := range schema.Required {
+	for _, name := range schema.requiredFor(in.SessionType) {
 		if !seen[name] {
 			// Never defaulted to zero.
 			return ReasonMissingFeature, fmt.Sprintf("required feature %q is missing", name)

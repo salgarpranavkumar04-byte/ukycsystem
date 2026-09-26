@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -11,8 +10,6 @@ import (
 	"os"
 
 	"ukyc/services/api-gateway/internal/crypto/canonjson"
-	"ukyc/services/api-gateway/internal/crypto/commit"
-	"ukyc/services/api-gateway/internal/crypto/signing"
 	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/portable"
 	"ukyc/services/api-gateway/internal/snapshot"
@@ -102,7 +99,14 @@ func deliveryVerify(ctx context.Context, args []string) error {
 
 	// The presentation receipt: signed by the key the registry certifies for
 	// presentation binding, and addressed to this institution alone.
-	receipt, reasons := verifyPresentationReceipt(d.PresentationReceipt, snap, *audience, d.PresentationID, credentialBytes)
+	presentationBytes, presentationErr := d.PresentationReceipt.bytes()
+	reasons := []string{verifier.ReasonPresentationMissing}
+	var receipt portable.PresentationReceiptPayload
+	if presentationErr == nil {
+		receipt, reasons = verifier.PresentationReceipt(verifier.Presentation{
+			Signed: presentationBytes, Sig: dec(d.PresentationReceipt.Sig), Audience: *audience,
+			PresentationID: d.PresentationID, Credential: credentialBytes}, snap)
+	}
 	out["receipt_verdict"], out["receipt_reasons"] = verifier.Valid, nonNil(reasons)
 	if len(reasons) > 0 {
 		out["receipt_verdict"] = verifier.Invalid
@@ -110,32 +114,11 @@ func deliveryVerify(ctx context.Context, args []string) error {
 	out["disclosed_claims"] = nonNil(receipt.DisclosedClaims)
 
 	// And every claim opens the issuer's own commitment to it.
-	opened, claimReasons := 0, []string{}
-	if res.Payload != nil {
-		for _, c := range d.Claims {
-			salt, err := commit.DecodeSalt(c.Salt)
-			if err != nil {
-				claimReasons = append(claimReasons, "CLAIM_SALT_INVALID:"+c.Name)
-				continue
-			}
-			var committed []byte
-			for _, a := range res.Payload.Assurance.Claims {
-				if a.Name == c.Name {
-					committed = dec(a.Commitment)
-				}
-			}
-			if committed == nil {
-				claimReasons = append(claimReasons, "CLAIM_NOT_COMMITTED:"+c.Name)
-				continue
-			}
-			if err := commit.Verify(commit.Commitment{Name: c.Name, Digest: committed},
-				commit.Disclosure{Name: c.Name, Value: c.Value, Salt: salt}); err != nil {
-				claimReasons = append(claimReasons, "CLAIM_DOES_NOT_OPEN:"+c.Name)
-				continue
-			}
-			opened++
-		}
+	disclosures := make([]verifier.Disclosure, 0, len(d.Claims))
+	for _, c := range d.Claims {
+		disclosures = append(disclosures, verifier.Disclosure{Name: c.Name, Value: c.Value, Salt: c.Salt})
 	}
+	opened, claimReasons := verifier.OpenDisclosures(res.Payload, disclosures)
 	out["claims_opened"], out["claim_reasons"] = opened, nonNil(claimReasons)
 	out["claims_verdict"] = verifier.Valid
 	if len(claimReasons) > 0 || opened != len(d.Claims) {
@@ -159,55 +142,4 @@ func (s signed) bytes() ([]byte, error) {
 		return nil, errors.New("the delivery carries no signing object")
 	}
 	return canonjson.Canonicalize(s.Signed)
-}
-
-// verifyPresentationReceipt checks the platform's statement about this
-// presentation: its signature under a certified presentation_binding key, its
-// audience, the transfer it names, and the credential it is about.
-func verifyPresentationReceipt(s signed, snap snapshot.Snapshot, audience, presentationID string,
-	credential []byte) (portable.PresentationReceiptPayload, []string) {
-	var payload portable.PresentationReceiptPayload
-	bytes, err := s.bytes()
-	if err != nil {
-		return payload, []string{"RECEIPT_MISSING"}
-	}
-	var obj signing.Object
-	if err := json.Unmarshal(bytes, &obj); err != nil {
-		return payload, []string{"RECEIPT_MALFORMED"}
-	}
-	if obj.Ctx != signing.CtxPresentationReceipt || obj.Hdr.Typ != portable.PresentationReceiptHeaderType {
-		return payload, []string{"RECEIPT_NOT_A_PRESENTATION_RECEIPT"}
-	}
-	// The key must be the one the root certified for presentation binding, at
-	// the checkpoint this snapshot is of.
-	public, ok := snap.PlatformKeyAt(string(signing.PurposePresentationBinding), obj.Hdr.KeyID, snap.Checkpoint.TreeSize)
-	if !ok {
-		return payload, []string{"RECEIPT_KEY_NOT_CERTIFIED"}
-	}
-	sig, err := base64.RawURLEncoding.DecodeString(s.Sig)
-	if err != nil {
-		return payload, []string{"RECEIPT_SIGNATURE_MALFORMED"}
-	}
-	if _, err := signing.Verify(signing.Key{KeyID: obj.Hdr.KeyID, Purpose: signing.PurposePresentationBinding,
-		Algorithm: signing.Ed25519, Public: public}, signing.CtxPresentationReceipt, bytes, sig); err != nil {
-		return payload, []string{"RECEIPT_SIGNATURE_INVALID"}
-	}
-	if err := json.Unmarshal(obj.Payload, &payload); err != nil {
-		return payload, []string{"RECEIPT_MALFORMED"}
-	}
-	var reasons []string
-	if payload.AudienceInstitutionID != audience {
-		reasons = append(reasons, "RECEIPT_FOR_ANOTHER_AUDIENCE")
-	}
-	if payload.PresentationID != presentationID {
-		reasons = append(reasons, "RECEIPT_FOR_ANOTHER_PRESENTATION")
-	}
-	sum := sha256.Sum256(credential)
-	if payload.CredentialDigest != base64.RawURLEncoding.EncodeToString(sum[:]) {
-		reasons = append(reasons, "RECEIPT_FOR_ANOTHER_CREDENTIAL")
-	}
-	if payload.HolderVerification.Result != "PASS" {
-		reasons = append(reasons, "RECEIPT_HOLDER_NOT_VERIFIED")
-	}
-	return payload, reasons
 }
