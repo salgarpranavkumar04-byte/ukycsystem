@@ -1,0 +1,120 @@
+package testenv
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"ukyc/services/api-gateway/internal/domain/transfer"
+)
+
+// Transferred is one credential presented by its holder to a relier, and
+// everything that came of it: what the relier may now build on.
+type Transferred struct {
+	TransferID   uuid.UUID
+	CredentialID uuid.UUID
+	LineageID    uuid.UUID
+	BlockID      uuid.UUID
+	// Holder is the session the person went through it with.
+	Holder transfer.Session
+}
+
+// Delivered carries a whole transfer, as the drills and the API do: the relier
+// asks, the holder engages with the request code and chooses the credential
+// with the issuer's share code, the platform validates it, the holder confirms
+// the platform's consent and answers one capture challenge, and the platform
+// decides, authorizes and makes the delivery available.
+//
+// It is here because everything built on a transfer — reuse onboarding, links,
+// notices — needs one, and a test that reproduced these fifteen steps would be
+// testing the transfer rather than its own subject.
+func (s *Stack) Delivered(t testing.TB, issuer IssuingTenant, relier Tenant, person string,
+	ask ...func(*transfer.RequestInput)) Transferred {
+	t.Helper()
+	ctx := context.Background()
+	credentialID, blockID := s.IssuedBound(t, issuer, person)
+
+	in := transfer.RequestInput{TenantID: relier.ID, InstitutionID: relier.InstitutionID, Purpose: "ACCOUNT_OPENING",
+		Claims: []string{"subject_token"}, MinAssurance: "AL1", RPNonce: randomNonce(), Principal: "prin_relier",
+		CommandID: uuid.NewString()}
+	for _, fn := range ask {
+		fn(&in)
+	}
+	requested, err := s.Transfers.Request(ctx, in)
+	must(t, err)
+
+	session, err := s.Transfers.Engage(ctx, transfer.EngageInput{Code: requested.RequestCode.QR, CommandID: uuid.NewString()})
+	must(t, err)
+	share, err := s.Transfers.IssueShareCode(ctx, transfer.ShareCodeInput{TenantID: issuer.ID,
+		InstitutionID: issuer.InstitutionID, CredentialID: credentialID, Principal: "prin_issuer", CommandID: uuid.NewString()})
+	must(t, err)
+	must(t, s.Transfers.Select(ctx, transfer.SelectInput{Holder: session.Holder, Code: share.Code.QR,
+		CommandID: uuid.NewString()}))
+
+	// The issuer's list published and the registry checkpointed, so the
+	// platform's own verifier has everything it needs.
+	_, err = s.Publisher.PublishDue(ctx, []uuid.UUID{issuer.ID}, 10)
+	must(t, err)
+	_, _, err = s.Registry.IssueCheckpoint(ctx)
+	must(t, err)
+	must(t, s.Validator.Validate(ctx, requested.TransferID))
+
+	holder := s.holderNow(t, session)
+	view, err := s.Transfers.Consent(ctx, holder)
+	must(t, err)
+	must(t, s.Transfers.CaptureConsent(ctx, transfer.ConsentDecision{Holder: holder, Digest: view.Digest,
+		CommandID: uuid.NewString()}))
+	challenge, err := s.Transfers.IssueChallenge(ctx, s.holderNow(t, session), uuid.NewString())
+	must(t, err)
+	ref := person + ":capture:" + uuid.NewString()
+	sum := sha256.Sum256([]byte(ref))
+	must(t, s.Transfers.SubmitCapture(ctx, transfer.CaptureInput{Holder: s.holderNow(t, session),
+		ChallengeID: challenge.ChallengeID, ServerNonce: challenge.ServerNonce, VisualCode: challenge.VisualCode,
+		Ref: ref, Digest: sum[:], DurationMS: 5000, CommandID: uuid.NewString()}))
+
+	s.Deliver(t, requested.TransferID)
+	var lineageID uuid.UUID
+	must(t, s.Pool.QueryRow(ctx, `SELECT credential_lineage_id FROM credential_transfer_sessions
+		 WHERE transfer_session_id = $1`, requested.TransferID).Scan(&lineageID))
+	return Transferred{TransferID: requested.TransferID, CredentialID: credentialID, LineageID: lineageID,
+		BlockID: blockID, Holder: s.holderSession(t, session)}
+}
+
+// Retrieve is the relier collecting what it was authorized to receive, so a
+// transfer reaches DELIVERED.
+func (s *Stack) Retrieve(t testing.TB, relier Tenant, transferID uuid.UUID) transfer.Delivery {
+	t.Helper()
+	d, err := s.Deliveries.Retrieve(context.Background(), transfer.RetrieveInput{TenantID: relier.ID,
+		InstitutionID: relier.InstitutionID, TransferID: transferID, Principal: "prin_relier", CommandID: uuid.NewString()})
+	must(t, err)
+	return d
+}
+
+// holderNow re-reads a holder session, so its scope is the database's rather
+// than the one the caller remembers.
+func (s *Stack) holderNow(t testing.TB, session transfer.Session) transfer.Holder {
+	t.Helper()
+	h, err := s.Transfers.Authenticate(context.Background(), session.Token)
+	must(t, err)
+	return h
+}
+
+// holderSession is the session as it now stands, token included.
+func (s *Stack) holderSession(t testing.TB, session transfer.Session) transfer.Session {
+	t.Helper()
+	session.Holder = s.holderNow(t, session)
+	return session
+}
+
+// randomNonce is a relier's 128-bit nonce, which it may not reuse.
+func randomNonce() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		panic("testenv: " + err.Error())
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
+}

@@ -6,8 +6,9 @@ and CI are pending.** Plan and review in `docs/phase-1/sprint-1.4-plan.md`. **Sp
 P1.8 verifier) built: all 8 batches committed locally, reviewed against the design; not yet pushed**, plan,
 review and retrospective in `docs/phase-1/sprint-1.5-plan.md`. **Sprint 1.6 (P1.9 holder channel and consent,
 P1.10 transfer) complete (2026-09-26)**, review, design pass and retrospective in
-`docs/phase-1/sprint-1.6-plan.md`. Next: Sprint 1.7 (P1.11 reuse onboarding and reliance links, P1.14
-KYC change propagation).
+`docs/phase-1/sprint-1.6-plan.md`. **Sprint 1.7 (P1.11 reuse onboarding and the reliance graph) IN
+PROGRESS**, plan and batch notes in `docs/phase-1/sprint-1.7-plan.md`. Next after it: Sprint 1.8 (P1.12
+liveness adapter, P1.14 KYC change propagation).
 Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness adapter), ask the product owner
 for the current liveness engine path._
 
@@ -354,6 +355,18 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
 - [x] **Sprint 1.6 complete (2026-09-26)** — review, design pass and retrospective in
       `docs/phase-1/sprint-1.6-plan.md`. A person verified once at Bank A can be accepted by Bank B,
       with the holder in the middle and neither bank learning what it should not.
+- [ ] Sprint 1.7 — P1.11 (reuse onboarding and the reliance graph), 7 batches. Plan:
+      `docs/phase-1/sprint-1.7-plan.md`. Branch `feature/phase-1b-sprint-1.7-reliance`, stacked on the
+      Sprint 1.6 branch.
+  - [x] Batch 1: foundations. The Reliance Link machine (§30.11; the Phase 5 states reserved, not built)
+        and the opaque `issuer_lineage_ref` as a keyed digest with its preimage pinned. Migration 000030:
+        `reliance_links` (one per relier block and issuer lineage), `reliance_link_basis` (append-only,
+        with invariant I11 as a trigger — a basis needs a DELIVERED transfer addressed to this
+        institution and a VERIFIED reuse session of its own), `reliance_link_events`, the platform's
+        router mapping and `institution_notices`. `testenv.Delivered` drives a whole transfer for what is
+        built on one. `verify.sh` 774 + 42; 17 of 17 mutations caught, four of them after the tests
+        were strengthened (an extra machine row, the unpinned derivation, the trigger conditions no case
+        reached, and the rewritable provenance).
 
 ## Decisions Log
 
