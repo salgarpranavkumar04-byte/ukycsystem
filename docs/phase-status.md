@@ -8,7 +8,9 @@ review and retrospective in `docs/phase-1/sprint-1.5-plan.md`. **Sprint 1.6 (P1.
 P1.10 transfer) complete (2026-09-26)**, review, design pass and retrospective in
 `docs/phase-1/sprint-1.6-plan.md`. **Sprint 1.7 (P1.11 reuse onboarding and the reliance graph) complete
 (2026-09-29)**, review, design pass and retrospective in `docs/phase-1/sprint-1.7-plan.md`. Next: Sprint
-1.8 (P1.12 liveness adapter, P1.14 KYC change propagation).
+1.8 (P1.14 KYC change propagation), planned in `docs/phase-1/sprint-1.8-plan.md`. **P1.12 (liveness
+adapter) is held at the product owner's request until they give the current engine's path** (asked and
+answered 2026-09-29: start with P1.14).
 Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness adapter), ask the product owner
 for the current liveness engine path._
 
@@ -421,6 +423,11 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
       challenge it, and nothing about it is ever deleted. Open question for the design: a block onboarded
       by reuse has no document, so its lookup index is not comparable with a directly onboarded block's,
       and a duplicate can exist between the two origins.
+
+- [ ] Sprint 1.8 — P1.14 (KYC change propagation), 7 batches. Plan: `docs/phase-1/sprint-1.8-plan.md`.
+      Branch `feature/phase-1b-sprint-1.8-change-propagation`, stacked on the Sprint 1.7 branch. P1.12
+      (liveness) is deliberately not in it: the product owner holds the current engine elsewhere and asked
+      to be consulted first.
 
 ## Decisions Log
 
