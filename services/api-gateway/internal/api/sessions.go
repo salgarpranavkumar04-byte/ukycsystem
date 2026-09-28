@@ -76,6 +76,12 @@ func waitingFor(s verification.State) *string {
 	return nil
 }
 
+// reuseSubtype reports whether a subtype opens a reuse session.
+func reuseSubtype(s generated.CreateVerificationSessionRequestSubtype) bool {
+	return s == generated.CreateVerificationSessionRequestSubtypeCLAIMS ||
+		s == generated.CreateVerificationSessionRequestSubtypeLINKONLY
+}
+
 // CreateVerificationSession implements the generated interface.
 func (h *Handlers) CreateVerificationSession(ctx context.Context, req generated.CreateVerificationSessionRequestObject) (generated.CreateVerificationSessionResponseObject, error) {
 	c, err := h.caller(ctx)
@@ -83,7 +89,7 @@ func (h *Handlers) CreateVerificationSession(ctx context.Context, req generated.
 		return nil, err
 	}
 	var created onboarding.Created
-	if req.Body.Subtype == generated.CreateVerificationSessionRequestSubtypeCLAIMS {
+	if reuseSubtype(req.Body.Subtype) {
 		// A reuse session decides on a delivery this institution collected, so
 		// it names that delivery rather than a document of its own.
 		if req.Body.TransferSessionId == nil {
@@ -91,7 +97,7 @@ func (h *Handlers) CreateVerificationSession(ctx context.Context, req generated.
 		}
 		created, err = h.deps.Orchestrator.CreateReuseSession(ctx, onboarding.ReuseRequest{
 			TenantID: c.TenantID, InstitutionID: c.institutionID, TransferID: *req.Body.TransferSessionId,
-			Subtype: string(req.Body.Subtype), Principal: c.AuditID(),
+			Subtype: string(req.Body.Subtype), BlockID: req.Body.BlockId, Principal: c.AuditID(),
 			CommandID: c.command(req.Params.IdempotencyKey, "create-session"),
 		})
 	} else {

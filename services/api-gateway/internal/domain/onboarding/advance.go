@@ -13,6 +13,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
+	"ukyc/services/api-gateway/internal/domain/reuse"
 	"ukyc/services/api-gateway/internal/domain/scoring"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/kernel/applier"
@@ -36,12 +37,8 @@ const (
 	WaitingForChecks   = "CHECKS"
 	WaitingForCapture  = "CAPTURE"
 	WaitingForReviewer = "REVIEWER"
-	// WaitingForLink is a verified reuse decision whose effects — the relier's
-	// block and the reliance link — are not built yet. It is here for one
-	// batch: link creation replaces it with the effects themselves.
-	WaitingForLink = "LINK_CREATION"
-	WaitingNothing = "SESSION_ENDED"
-	WaitingRaced   = "RACED"
+	WaitingNothing     = "SESSION_ENDED"
+	WaitingRaced       = "RACED"
 )
 
 // Stage check types.
@@ -131,10 +128,33 @@ func (o *Orchestrator) simple(ctx context.Context, s session, trigger fsm.Trigge
 // meet another block for the same person, and a VERIFIED decision is never
 // superseded (§30.19). A refresh holds its own block already.
 func (o *Orchestrator) reserveSubject(ctx context.Context, s session) (*identityblock.Conflict, error) {
-	if s.subtype != "INITIAL" || s.blockID == nil {
+	if s.blockID == nil {
 		return nil, nil
 	}
-	claims, lookup, _, err := o.claims(ctx, s)
+	var (
+		claims identityblock.Claims
+		lookup identityblock.LookupSubject
+		err    error
+	)
+	switch {
+	case s.sessionType == gates.SessionReuse:
+		// The person is the one the delivery is about. A LINK_ONLY session
+		// reserves nothing: it names a block this institution already holds,
+		// and whose person it reserved when it onboarded them itself.
+		if o.Reuse == nil {
+			return nil, errors.New("onboarding: a reuse session needs the reuse effects")
+		}
+		var linkOnly bool
+		claims, lookup, linkOnly, err = o.Reuse.Subject(ctx, reuse.Request{TenantID: s.tenantID,
+			InstitutionID: s.institutionID, SessionID: s.id, BlockID: *s.blockID, CommandID: reserveCommand(s.id)})
+		if err != nil || linkOnly {
+			return nil, err
+		}
+	case s.subtype != "INITIAL":
+		return nil, nil
+	default:
+		claims, lookup, _, err = o.claims(ctx, s)
+	}
 	if err != nil {
 		return nil, err
 	}

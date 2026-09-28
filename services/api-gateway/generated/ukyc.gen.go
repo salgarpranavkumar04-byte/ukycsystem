@@ -128,6 +128,7 @@ const (
 	CreateVerificationSessionRequestSubtypeCDDREFRESH CreateVerificationSessionRequestSubtype = "CDD_REFRESH"
 	CreateVerificationSessionRequestSubtypeCLAIMS     CreateVerificationSessionRequestSubtype = "CLAIMS"
 	CreateVerificationSessionRequestSubtypeINITIAL    CreateVerificationSessionRequestSubtype = "INITIAL"
+	CreateVerificationSessionRequestSubtypeLINKONLY   CreateVerificationSessionRequestSubtype = "LINK_ONLY"
 )
 
 // Valid indicates whether the value is a known member of the CreateVerificationSessionRequestSubtype enum.
@@ -138,6 +139,8 @@ func (e CreateVerificationSessionRequestSubtype) Valid() bool {
 	case CreateVerificationSessionRequestSubtypeCLAIMS:
 		return true
 	case CreateVerificationSessionRequestSubtypeINITIAL:
+		return true
+	case CreateVerificationSessionRequestSubtypeLINKONLY:
 		return true
 	default:
 		return false
@@ -1178,6 +1181,7 @@ const (
 	VerificationSessionViewSubtypeCDDREFRESH VerificationSessionViewSubtype = "CDD_REFRESH"
 	VerificationSessionViewSubtypeCLAIMS     VerificationSessionViewSubtype = "CLAIMS"
 	VerificationSessionViewSubtypeINITIAL    VerificationSessionViewSubtype = "INITIAL"
+	VerificationSessionViewSubtypeLINKONLY   VerificationSessionViewSubtype = "LINK_ONLY"
 )
 
 // Valid indicates whether the value is a known member of the VerificationSessionViewSubtype enum.
@@ -1188,6 +1192,8 @@ func (e VerificationSessionViewSubtype) Valid() bool {
 	case VerificationSessionViewSubtypeCLAIMS:
 		return true
 	case VerificationSessionViewSubtypeINITIAL:
+		return true
+	case VerificationSessionViewSubtypeLINKONLY:
 		return true
 	default:
 		return false
@@ -1413,17 +1419,17 @@ type ConsentView struct {
 
 // CreateVerificationSessionRequest defines model for CreateVerificationSessionRequest.
 type CreateVerificationSessionRequest struct {
-	// BlockId Required for CDD_REFRESH; the institution's own ACTIVE or SUSPENDED block.
+	// BlockId Required for CDD_REFRESH (the institution's own ACTIVE or SUSPENDED block) and for LINK_ONLY (its own ACTIVE block).
 	BlockId *openapi_types.UUID `json:"block_id,omitempty"`
 
-	// Subtype INITIAL and CDD_REFRESH open an ONBOARDING_FULL session; CLAIMS opens an ONBOARDING_REUSE session on a delivery this institution has collected.
+	// Subtype INITIAL and CDD_REFRESH open an ONBOARDING_FULL session; CLAIMS and LINK_ONLY open an ONBOARDING_REUSE session on a delivery this institution has collected. LINK_ONLY links a customer it already holds and delivers no claim.
 	Subtype CreateVerificationSessionRequestSubtype `json:"subtype"`
 
 	// TransferSessionId Required for CLAIMS; the DELIVERED transfer this institution onboards on.
 	TransferSessionId *openapi_types.UUID `json:"transfer_session_id,omitempty"`
 }
 
-// CreateVerificationSessionRequestSubtype INITIAL and CDD_REFRESH open an ONBOARDING_FULL session; CLAIMS opens an ONBOARDING_REUSE session on a delivery this institution has collected.
+// CreateVerificationSessionRequestSubtype INITIAL and CDD_REFRESH open an ONBOARDING_FULL session; CLAIMS and LINK_ONLY open an ONBOARDING_REUSE session on a delivery this institution has collected. LINK_ONLY links a customer it already holds and delivers no claim.
 type CreateVerificationSessionRequestSubtype string
 
 // CredentialReceipt defines model for CredentialReceipt.

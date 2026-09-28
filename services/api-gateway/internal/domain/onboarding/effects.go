@@ -14,6 +14,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
+	"ukyc/services/api-gateway/internal/domain/reuse"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
@@ -28,11 +29,7 @@ func (o *Orchestrator) applyDecision(ctx context.Context, s session) (Step, erro
 	switch standing.Decision.Outcome {
 	case policy.OutcomeVerified:
 		if s.sessionType == gates.SessionReuse {
-			// The decision is recorded and stands; what it does to the relier's
-			// block and to the reliance graph is one transaction that link
-			// creation brings (§8.5). Until then the session waits here, which
-			// is exactly what an effect that has not finished looks like.
-			return Step{From: s.state, To: s.state, Waiting: WaitingForLink}, nil
+			return o.verifyReuse(ctx, s, standing, verification.TriggerApplyVerified, o.service())
 		}
 		return o.verify(ctx, s, standing, verification.TriggerApplyVerified, o.service())
 	case policy.OutcomeRejected:
@@ -56,6 +53,9 @@ func (o *Orchestrator) finishReview(ctx context.Context, s session) (Step, error
 	}
 	reviewer := applier.Actor{Kind: fsm.ActorReviewer, ID: standing.DecidedBy}
 	if standing.Decision.Outcome == policy.OutcomeVerified {
+		if s.sessionType == gates.SessionReuse {
+			return o.verifyReuse(ctx, s, standing, verification.TriggerResolveVerified, reviewer)
+		}
 		return o.verify(ctx, s, standing, verification.TriggerResolveVerified, reviewer)
 	}
 	return o.reject(ctx, s, verification.TriggerResolveRejected, reviewer)
@@ -121,6 +121,63 @@ func (o *Orchestrator) verify(ctx context.Context, s session, standing policy.St
 			}
 		}
 		return nil
+	})
+	if err != nil {
+		return Step{}, err
+	}
+	return Step{From: s.state, To: verification.StateVerified}, nil
+}
+
+// verifyReuse applies a verified reuse session's effects (§8.5): the relier's
+// block holds the claims the holder disclosed to it, and the relier's graph
+// holds one link to the lineage it relied on.
+//
+// The block is activated first, on its own, as an initial onboarding's is. The
+// link, its basis and the router mapping are then written in the same unit as
+// the session's move to VERIFIED — in that order, because the database refuses
+// a basis whose reuse session has not verified (invariant I11). So a link cannot
+// exist without the decision behind it, and a session cannot reach VERIFIED
+// while its link is refused: if the relier's graph will not take it, the session
+// stays where it is and says why.
+func (o *Orchestrator) verifyReuse(ctx context.Context, s session, standing policy.Stored, trigger fsm.Trigger,
+	actor applier.Actor) (Step, error) {
+	if o.Reuse == nil {
+		return Step{}, errors.New("onboarding: a reuse session needs the reuse effects")
+	}
+	if s.blockID == nil {
+		return Step{}, errors.New("onboarding: a verified reuse session has no block")
+	}
+	prepared, err := o.Reuse.Prepare(ctx, reuse.Request{
+		TenantID: s.tenantID, InstitutionID: s.institutionID, SessionID: s.id, BlockID: *s.blockID,
+		DecisionID: standing.DecisionID, PolicyVersion: s.planVersion, CommandID: once(s, "reuse"),
+	}, o.cfg.RiskCategory)
+	if err != nil {
+		return Step{}, err
+	}
+	if err := o.Reuse.ActivateBlock(ctx, prepared); err != nil {
+		return Step{}, err
+	}
+
+	cmd := step(s, string(trigger))
+	err = o.App.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
+		refs := append([]applier.LockRef{sessionLock(s)}, o.Reuse.Locks(prepared)...)
+		for _, e := range prepared.EvidenceIDs {
+			refs = append(refs, verification.EvidenceLockRef(s.tenantID, e))
+		}
+		if err := u.Lock(ctx, refs...); err != nil {
+			return err
+		}
+		res, err := o.move(ctx, u, s, trigger, actor, cmd, nil, nil)
+		if err != nil || res.Replayed {
+			return err
+		}
+		for _, e := range prepared.EvidenceIDs {
+			if err := o.Checks.ConsumeEvidenceIn(ctx, u, s.tenantID, e, standing.DecisionID, cmd); err != nil {
+				return err
+			}
+		}
+		_, err = o.Reuse.ApplyIn(ctx, u, prepared)
+		return err
 	})
 	if err != nil {
 		return Step{}, err

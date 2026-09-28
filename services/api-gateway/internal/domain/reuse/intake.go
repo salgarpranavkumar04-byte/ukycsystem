@@ -69,6 +69,18 @@ const (
 	ReasonNoReusePolicy = "REUSE_NOT_CONFIGURED"
 )
 
+// Signals the intake records for what follows it: the link a verified reuse
+// decision creates takes these from the evidence, not from the issuer's rows.
+const (
+	// SignalUpstreamAssurance is the credential's own overall assurance level.
+	SignalUpstreamAssurance = "upstream_assurance"
+	// SignalCredentialValidUntil bounds what the relier may rely on (§9.2).
+	SignalCredentialValidUntil = "credential_valid_until"
+	// SignalHolderAssurance is the holder check's method, provider class and
+	// level, as one string.
+	SignalHolderAssurance = "holder_verification_assurance"
+)
+
 // Deliveries hands the intake what the relier received.
 type Deliveries interface {
 	Retrieve(ctx context.Context, in transfer.RetrieveInput) (transfer.Delivery, error)
@@ -86,9 +98,10 @@ type Policies interface {
 	Version(institutionID uuid.UUID, version string) (*policy.Policy, error)
 }
 
-// DB is what the intake reads sessions with.
+// DB is what the intake and the effects read with.
 type DB interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
 // Intake implements verification.Provider for CREDENTIAL_REUSE_INTAKE.
@@ -138,7 +151,7 @@ func (i *Intake) Evaluate(ctx context.Context, req verification.ProviderRequest)
 	if err != nil {
 		return verification.Finding{}, verification.Permanent(fmt.Errorf("reuse: %q is not a transfer id", req.SubjectRef))
 	}
-	planVersion, sessionTransfer, err := i.session(ctx, req.TenantID, req.SessionID)
+	planVersion, sessionTransfer, err := sessionOf(ctx, i.db, req.TenantID, req.SessionID)
 	if err != nil {
 		return verification.Finding{}, err
 	}
@@ -192,14 +205,14 @@ func (i *Intake) Evaluate(ctx context.Context, req verification.ProviderRequest)
 		Audience: req.InstitutionID, Purposes: purposes}), nil
 }
 
-// session reads what the check must agree with: the policy the session froze
-// and the delivery it was opened on.
-func (i *Intake) session(ctx context.Context, tenantID, sessionID uuid.UUID) (string, uuid.UUID, error) {
+// sessionOf reads what a reuse session was opened under: the policy it froze
+// and the delivery it decides on.
+func sessionOf(ctx context.Context, db DB, tenantID, sessionID uuid.UUID) (string, uuid.UUID, error) {
 	var (
 		planVersion string
 		transferID  *uuid.UUID
 	)
-	err := i.db.QueryRow(ctx, `
+	err := db.QueryRow(ctx, `
 		SELECT check_plan_version, transfer_session_id FROM verification_sessions
 		 WHERE session_id = $1 AND tenant_id = $2`, sessionID, tenantID).Scan(&planVersion, &transferID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -306,6 +319,19 @@ func (i *Intake) Check(in CheckInput) verification.Finding {
 		return finding(verification.ResultFail, ReasonPresentationNotForUs)
 	}
 	signals["disclosed_claims"] = len(receipt.DisclosedClaims)
+
+	// What the relier may rely on, and until when, as the credential itself
+	// says: the link the decision creates records these, and records them from
+	// the evidence that justified it rather than from the issuer's own rows.
+	if p := res.Payload; p != nil {
+		signals[SignalUpstreamAssurance] = p.Assurance.OverallLevel
+		signals[SignalCredentialValidUntil] = p.ValidUntil
+		method, level := "UNBOUND", ""
+		if p.HolderBinding != nil {
+			method, level = p.HolderBinding.Method, p.HolderBinding.EnrollmentAssurance
+		}
+		signals[SignalHolderAssurance] = method + "/" + d.HolderVerification.ProviderClass + "/" + level
+	}
 
 	// A LINK_ONLY delivery carries no claim; a CLAIMS one that carries none was
 	// disclosed nothing, and there is nothing to onboard on.

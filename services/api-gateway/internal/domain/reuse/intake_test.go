@@ -52,6 +52,9 @@ type delivered struct {
 	issuer   testenv.IssuingTenant
 	relier   testenv.Tenant
 	transfer testenv.Transferred
+	// person is the stand-in fixture the holder is, so the same person can
+	// present the same credential again.
+	person string
 }
 
 func newDelivered(t *testing.T) delivered {
@@ -61,9 +64,10 @@ func newDelivered(t *testing.T) delivered {
 	issuer := s.IssuingTenant(t, false)
 	agents.Add(t, issuer.InstitutionID, "dev", issuer.CredentialKey, issuer.StatusKey)
 	relier := s.RelyingTenant(t)
-	d := s.Delivered(t, issuer, relier, "reused-"+uuid.NewString()[:8])
+	person := "reused-" + uuid.NewString()[:8]
+	d := s.Delivered(t, issuer, relier, person)
 	s.Retrieve(t, relier, d.TransferID)
-	return delivered{s: s, issuer: issuer, relier: relier, transfer: d}
+	return delivered{s: s, issuer: issuer, relier: relier, transfer: d, person: person}
 }
 
 func (d delivered) open(t *testing.T, subtype string) (onboarding.Created, error) {
@@ -83,16 +87,13 @@ func TestAReuseSessionDecidesOnTheDelivery(t *testing.T) {
 	created, err := d.open(t, onboarding.SubtypeClaims)
 	must(t, err)
 
-	step := d.s.Drive(t, d.relier, created.SessionID)
-	if step.Waiting != onboarding.WaitingForLink {
-		t.Fatalf("the session is waiting for %q at %s", step.Waiting, step.To)
-	}
+	d.s.Drive(t, d.relier, created.SessionID)
 	var state, decision string
 	must(t, d.s.Pool.QueryRow(ctx, `
 		SELECT s.state, d.outcome FROM verification_sessions s
 		  JOIN decisions d ON d.session_id = s.session_id AND d.state = 'FINAL'
 		 WHERE s.session_id = $1`, created.SessionID).Scan(&state, &decision))
-	if state != "DECISION_MADE" || decision != "VERIFIED" {
+	if state != "VERIFIED" || decision != "VERIFIED" {
 		t.Fatalf("session %s with a %s decision", state, decision)
 	}
 
@@ -104,7 +105,7 @@ func TestAReuseSessionDecidesOnTheDelivery(t *testing.T) {
 	)
 	must(t, d.s.Pool.QueryRow(ctx, `
 		SELECT result, context, provider_class, signals FROM evidence
-		 WHERE session_id = $1 AND evidence_type = 'CREDENTIAL_REUSE' AND state = 'ACTIVE'`,
+		 WHERE session_id = $1 AND evidence_type = 'CREDENTIAL_REUSE'`,
 		created.SessionID).Scan(&result, &context_, &class, &signals))
 	if result != "PASS" || context_ != "ONBOARDING_REUSE" {
 		t.Fatalf("the intake recorded %s in context %s", result, context_)
@@ -127,16 +128,14 @@ func TestAReuseSessionDecidesOnTheDelivery(t *testing.T) {
 		}
 	}
 
-	// And the block the decision may activate is still provisional: nothing
-	// about the customer is settled until the link is created.
+	// The relier now holds a customer: an ACTIVE block whose origin records
+	// that it was never verified here.
 	var blockState, origin string
 	must(t, d.s.Pool.QueryRow(ctx, `SELECT state, origin FROM identity_blocks WHERE block_id = $1`,
 		created.BlockID).Scan(&blockState, &origin))
-	if blockState != "PROVISIONAL" {
-		t.Fatalf("the relier's block is %s before its link exists", blockState)
+	if blockState != "ACTIVE" {
+		t.Fatalf("the relier's block is %s", blockState)
 	}
-	// What the block was built from is recorded, not inferred later: this one
-	// was never verified by the institution that holds it.
 	if origin != identityblock.OriginReuse {
 		t.Fatalf("the relier's block says it came from %s", origin)
 	}
@@ -147,13 +146,33 @@ func TestAReuseSessionDecidesOnTheDelivery(t *testing.T) {
 func TestWhatCannotOpenAReuseSession(t *testing.T) {
 	d := newDelivered(t)
 
-	if _, err := d.open(t, "LINK_ONLY"); reasonOf(err) != onboarding.ReasonSubtypeUnsupported {
-		t.Errorf("a LINK_ONLY session was opened: %v", err)
+	if _, err := d.open(t, "CDD_REFRESH"); reasonOf(err) != onboarding.ReasonSubtypeUnsupported {
+		t.Errorf("a full-onboarding subtype opened a reuse session: %v", err)
+	}
+	// The session's kind must match what the holder presented. A link-only
+	// session on a delivery of claims would link on claims nobody asked to link.
+	_, ownBlock := d.s.Verified(t, d.relier, "already-"+uuid.NewString()[:8])
+	_, err := d.s.Orchestrator.CreateReuseSession(context.Background(), onboarding.ReuseRequest{
+		TenantID: d.relier.ID, InstitutionID: d.relier.InstitutionID, TransferID: d.transfer.TransferID,
+		Subtype: onboarding.SubtypeLinkOnly, BlockID: &ownBlock, Principal: "prin_relier",
+		CommandID: uuid.NewString()})
+	if reasonOf(err) != onboarding.ReasonSubtypeMismatch {
+		t.Errorf("a link-only session onboarded on a claims delivery: %v", err)
+	}
+
+	// And a link-only session may only name this institution's own ACTIVE block.
+	issuersBlock := d.transfer.BlockID
+	_, err = d.s.Orchestrator.CreateReuseSession(context.Background(), onboarding.ReuseRequest{
+		TenantID: d.relier.ID, InstitutionID: d.relier.InstitutionID, TransferID: d.transfer.TransferID,
+		Subtype: onboarding.SubtypeLinkOnly, BlockID: &issuersBlock, Principal: "prin_relier",
+		CommandID: uuid.NewString()})
+	if reasonOf(err) != onboarding.ReasonBlockNotLinkable && reasonOf(err) != onboarding.ReasonSubtypeMismatch {
+		t.Errorf("a link-only session named another institution's block: %v", err)
 	}
 
 	// Another institution's delivery does not exist.
 	other := d.s.RelyingTenant(t)
-	_, err := d.s.Orchestrator.CreateReuseSession(context.Background(), onboarding.ReuseRequest{
+	_, err = d.s.Orchestrator.CreateReuseSession(context.Background(), onboarding.ReuseRequest{
 		TenantID: other.ID, InstitutionID: other.InstitutionID, TransferID: d.transfer.TransferID,
 		Subtype: onboarding.SubtypeClaims, Principal: "prin_other", CommandID: uuid.NewString()})
 	if !fsm.IsCode(err, fsm.CodeNotFound) {
@@ -213,7 +232,7 @@ func TestAPurposeTheRelierDoesNotOnboardForIsRefused(t *testing.T) {
 	var reasons []string
 	must(t, d.s.Pool.QueryRow(context.Background(), `
 		SELECT result, reason_codes FROM evidence
-		 WHERE session_id = $1 AND evidence_type = 'CREDENTIAL_REUSE' AND state = 'ACTIVE'`,
+		 WHERE session_id = $1 AND evidence_type = 'CREDENTIAL_REUSE'`,
 		created.SessionID).Scan(&result, &reasons))
 	if result != "FAIL" || len(reasons) == 0 || reasons[0] != reuse.ReasonPurposeNotAccepted {
 		t.Fatalf("the intake returned %s %v", result, reasons)
@@ -246,7 +265,7 @@ func TestAWithdrawnConsentStopsTheIntake(t *testing.T) {
 	var signals map[string]any
 	must(t, d.s.Pool.QueryRow(context.Background(), `
 		SELECT result, reason_codes, signals FROM evidence
-		 WHERE session_id = $1 AND evidence_type = 'CREDENTIAL_REUSE' AND state = 'ACTIVE'`,
+		 WHERE session_id = $1 AND evidence_type = 'CREDENTIAL_REUSE'`,
 		created.SessionID).Scan(&result, &reasons, &signals))
 	if result != "FAIL" || len(reasons) == 0 || reasons[0] != reuse.ReasonNotRelianceable {
 		t.Fatalf("the intake returned %s %v", result, reasons)
@@ -274,7 +293,7 @@ func TestAReuseSessionIsJudgedUnderThePolicyItFroze(t *testing.T) {
 		  FROM evidence e
 		  JOIN verification_sessions s ON s.session_id = e.session_id
 		  JOIN decisions dec ON dec.session_id = s.session_id AND dec.state = 'FINAL'
-		 WHERE e.session_id = $1 AND e.evidence_type = 'CREDENTIAL_REUSE' AND e.state = 'ACTIVE'`,
+		 WHERE e.session_id = $1 AND e.evidence_type = 'CREDENTIAL_REUSE'`,
 		created.SessionID).Scan(&result, &planVersion, &policyVersion))
 	if result != "PASS" {
 		t.Fatalf("the intake read the policy loaded now, not the session's: %s", result)

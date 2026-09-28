@@ -215,6 +215,11 @@ type VersionRequest struct {
 	TenantID      uuid.UUID
 	InstitutionID uuid.UUID
 	BlockID       uuid.UUID
+	// Origin is how the block came to exist: OriginDirect, whose claims rest on
+	// this institution's own verified documents, or OriginReuse, whose claims
+	// were disclosed to it by the holder and rest on the delivery its link
+	// records. It defaults to OriginDirect.
+	Origin string
 	// SessionID and DecisionID are the session that verified these claims and
 	// its standing VERIFIED decision.
 	SessionID    uuid.UUID
@@ -325,7 +330,7 @@ func (b *Blocks) writeVersion(ctx context.Context, req VersionRequest, trigger f
 					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
 					req.BlockID, versionNo, req.TenantID, req.InstitutionID, sealed, wrapped.DEKID,
 					claims.Names(), ClaimSchemaV1, fingerprintJSON, fingerprints.KeyVersion,
-					req.SessionID, req.DecisionID, req.OVDRecordIDs, orEmpty(req.EvidenceIDs), material, changed); err != nil {
+					req.SessionID, req.DecisionID, orEmpty(req.OVDRecordIDs), orEmpty(req.EvidenceIDs), material, changed); err != nil {
 					return fmt.Errorf("identityblock: insert version: %w", err)
 				}
 				return nil
@@ -356,8 +361,15 @@ func validateVersionRequest(req VersionRequest, opts Options) error {
 		return errors.New("identityblock: a version needs a tenant, institution and block")
 	case req.SessionID == uuid.Nil || req.DecisionID == uuid.Nil || req.CommandID == "":
 		return errors.New("identityblock: a version needs the verifying session, its decision and a command")
-	case len(req.OVDRecordIDs) == 0:
+	case req.Origin != OriginReuse && len(req.OVDRecordIDs) == 0:
 		return errors.New("identityblock: a version must name the documents it rests on")
+	case req.Origin == OriginReuse && (len(req.OVDRecordIDs) > 0 || len(req.Claims.OVDReferences) > 0):
+		// A relier that onboarded by reuse verified no document of its own, and
+		// a block that claimed otherwise would misstate where its claims came
+		// from — to its own auditors above all.
+		return errors.New("identityblock: a block onboarded by reuse rests on a delivery, not on documents")
+	case req.Origin == OriginReuse && len(req.EvidenceIDs) == 0:
+		return errors.New("identityblock: a block onboarded by reuse names the evidence it rests on")
 	case opts.CDDInterval[req.RiskCategory] <= 0:
 		return fmt.Errorf("identityblock: unknown risk category %q", req.RiskCategory)
 	}

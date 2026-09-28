@@ -47,7 +47,6 @@ func sampleSubject() identityblock.LookupSubject {
 
 func TestMalformedClaimsAreRefused(t *testing.T) {
 	cases := map[string]func(*identityblock.Claims){
-		"no documents":            func(c *identityblock.Claims) { c.OVDReferences = nil },
 		"no primary document":     func(c *identityblock.Claims) { c.OVDReferences[0].Primary = false },
 		"two primary documents":   func(c *identityblock.Claims) { c.OVDReferences[1].Primary = true },
 		"an unmasked number":      func(c *identityblock.Claims) { c.OVDReferences[0].NumberMasked = "Z1234821" },
@@ -65,6 +64,15 @@ func TestMalformedClaimsAreRefused(t *testing.T) {
 				t.Fatalf("Validate: %v", err)
 			}
 		})
+	}
+	// A claim set with no documents is well-formed: whether a block may hold
+	// one depends on how it came to exist, which the version request knows —
+	// a block onboarded by reuse holds claims the holder disclosed and no
+	// documents of its own.
+	noDocuments := sampleClaims()
+	noDocuments.OVDReferences = nil
+	if err := noDocuments.Validate(); err != nil {
+		t.Fatalf("claims without documents refused: %v", err)
 	}
 	if err := sampleClaims().Validate(); err != nil {
 		t.Fatalf("valid claims refused: %v", err)

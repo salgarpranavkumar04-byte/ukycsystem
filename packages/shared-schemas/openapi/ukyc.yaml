@@ -1401,12 +1401,15 @@ components:
       properties:
         subtype:
           description: >-
-            INITIAL and CDD_REFRESH open an ONBOARDING_FULL session; CLAIMS opens an
-            ONBOARDING_REUSE session on a delivery this institution has collected.
+            INITIAL and CDD_REFRESH open an ONBOARDING_FULL session; CLAIMS and LINK_ONLY open an
+            ONBOARDING_REUSE session on a delivery this institution has collected. LINK_ONLY links a
+            customer it already holds and delivers no claim.
           type: string
-          enum: [INITIAL, CDD_REFRESH, CLAIMS]
+          enum: [INITIAL, CDD_REFRESH, CLAIMS, LINK_ONLY]
         block_id:
-          description: Required for CDD_REFRESH; the institution's own ACTIVE or SUSPENDED block.
+          description: >-
+            Required for CDD_REFRESH (the institution's own ACTIVE or SUSPENDED block) and for
+            LINK_ONLY (its own ACTIVE block).
           type: string
           format: uuid
         transfer_session_id:
@@ -1433,7 +1436,7 @@ components:
       properties:
         session_id: { type: string, format: uuid }
         session_type: { type: string, enum: [ONBOARDING_FULL, ONBOARDING_REUSE] }
-        subtype: { type: string, enum: [INITIAL, CDD_REFRESH, CLAIMS] }
+        subtype: { type: string, enum: [INITIAL, CDD_REFRESH, CLAIMS, LINK_ONLY] }
         state: { type: string }
         block_id: { type: string, format: uuid }
         transfer_session_id:

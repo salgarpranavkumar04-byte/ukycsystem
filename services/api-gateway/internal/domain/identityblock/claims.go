@@ -68,9 +68,6 @@ var ErrInvalidClaims = errors.New("identityblock: invalid claims")
 
 // Validate checks a claim set is well-formed before anything is derived from it.
 func (c Claims) Validate() error {
-	if len(c.OVDReferences) == 0 {
-		return fmt.Errorf("%w: a block rests on at least one verified document", ErrInvalidClaims)
-	}
 	primaries := 0
 	seen := map[uuid.UUID]bool{}
 	for _, r := range c.OVDReferences {
@@ -91,7 +88,11 @@ func (c Claims) Validate() error {
 			primaries++
 		}
 	}
-	if primaries != 1 {
+	// Where there are documents, exactly one of them is the primary the lookup
+	// index is computed over. Whether there must be any at all depends on how
+	// the block came to exist, which the version request knows and this does
+	// not: a block onboarded by reuse holds claims and no documents.
+	if len(c.OVDReferences) > 0 && primaries != 1 {
 		return fmt.Errorf("%w: exactly one document must be primary, found %d", ErrInvalidClaims, primaries)
 	}
 	if c.DateOfBirth != "" && !isDate(c.DateOfBirth) {
@@ -164,9 +165,18 @@ const lookupAttribute = "identity_block.lookup.v1"
 // Stand-in documents carry a subject token instead of a name and date of birth,
 // so a stand-in block and a real one for the same person would not collide.
 // That is acceptable for fixtures and is why the token is part of the input.
+//
+// A block onboarded by reuse has no document of its own: the relier never saw
+// one, and the issuer's document number is not something it may hold. Its index
+// is computed over the identifying claims it does have, with the document
+// fields empty. **Two blocks of different origins for one person therefore do
+// not collide** — the index is not comparable across origins, and the unique
+// constraint will not catch that duplicate. `LINK_ONLY` is the path that avoids
+// it, and the index's cross-origin definition is an open question for the
+// design (recorded in the Sprint 1.7 plan).
 func LookupIndex(keys *digest.Keyring, institutionID uuid.UUID, s LookupSubject) ([]byte, int, error) {
-	if s.PrimaryDocumentType == "" || normaliseNumber(s.PrimaryDocumentNumber) == "" {
-		return nil, 0, fmt.Errorf("%w: the lookup index needs the primary document's type and number", ErrInvalidClaims)
+	if (s.PrimaryDocumentType == "") != (normaliseNumber(s.PrimaryDocumentNumber) == "") {
+		return nil, 0, fmt.Errorf("%w: a primary document needs both its type and its number", ErrInvalidClaims)
 	}
 	if s.LegalName == "" && s.SubjectToken == "" {
 		return nil, 0, fmt.Errorf("%w: the lookup index needs a legal name or a stand-in subject token", ErrInvalidClaims)
@@ -206,7 +216,7 @@ func Fingerprint(keys *digest.Keyring, institutionID uuid.UUID, c Claims) (Finge
 		// same passport in a refresh is not a change of identity document.
 		ClaimPrimaryOVD: []string{primary.DocumentType, primary.NumberMasked, primary.IssuingAuthority},
 	}
-	var refs [][]string
+	refs := [][]string{}
 	for _, r := range c.OVDReferences {
 		refs = append(refs, []string{r.DocumentType, r.NumberMasked, r.IssuingAuthority, r.ExpiresOn})
 	}
@@ -215,7 +225,16 @@ func Fingerprint(keys *digest.Keyring, institutionID uuid.UUID, c Claims) (Finge
 
 	out := Fingerprints{Values: map[string]string{}}
 	for name, v := range values {
+		// A claim the block does not hold has no fingerprint, rather than a
+		// fingerprint of nothing: a block onboarded by reuse holds no documents,
+		// and the next refresh must not read that as a document that changed.
 		if s, ok := v.(string); ok && s == "" {
+			continue
+		}
+		if list, ok := v.([][]string); ok && len(list) == 0 {
+			continue
+		}
+		if list, ok := v.([]string); ok && strings.Join(list, "") == "" {
 			continue
 		}
 		encoded, err := canonjson.Marshal(v)

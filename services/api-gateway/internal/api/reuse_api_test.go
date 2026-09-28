@@ -45,11 +45,11 @@ func TestAnInstitutionOnboardsOnADeliveryOverTheAPI(t *testing.T) {
 		"subtype": "INITIAL", "transfer_session_id": delivered.TransferID.String(),
 	}).must(t, http.StatusUnprocessableEntity)
 
-	// And the session runs to its decision.
+	// And the session runs to its decision and its effects.
 	session := uuid.MustParse(created.str("session_id"))
 	s.Drive(t, relier, session)
 	got := c.get("/api/v1/verification-sessions/"+session.String()).must(t, http.StatusOK)
-	if got.str("state") != "DECISION_MADE" {
+	if got.str("state") != "VERIFIED" {
 		t.Fatalf("the session is %s", got.raw)
 	}
 	decision, _ := got.body["decision"].(map[string]any)

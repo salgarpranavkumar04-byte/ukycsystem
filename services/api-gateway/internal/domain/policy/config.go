@@ -81,8 +81,9 @@ type file struct {
 }
 
 type reuseFile struct {
-	Purposes []string    `yaml:"purposes"`
-	Claims   contextFile `yaml:"claims"`
+	Purposes []string     `yaml:"purposes"`
+	Claims   contextFile  `yaml:"claims"`
+	LinkOnly *contextFile `yaml:"link_only"`
 }
 
 type relyingFile struct {
@@ -319,6 +320,13 @@ func Parse(raw []byte, deploymentEnv string) (*Policy, error) {
 			return nil, fmt.Errorf("%w: reuse_onboarding.claims: %v", ErrInvalid, err)
 		}
 		contexts[contextKey{gates.SessionReuse, "CLAIMS"}] = claims
+		if f.ReuseOnboarding.LinkOnly != nil {
+			linkOnly, err := buildContext(gates.SessionReuse, "LINK_ONLY", *f.ReuseOnboarding.LinkOnly)
+			if err != nil {
+				return nil, fmt.Errorf("%w: reuse_onboarding.link_only: %v", ErrInvalid, err)
+			}
+			contexts[contextKey{gates.SessionReuse, "LINK_ONLY"}] = linkOnly
+		}
 		reusePurposes = slices.Clone(f.ReuseOnboarding.Purposes)
 		sort.Strings(reusePurposes)
 	}

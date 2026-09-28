@@ -63,6 +63,9 @@
         },
         "claims": {
           "$ref": "#/$defs/context"
+        },
+        "link_only": {
+          "$ref": "#/$defs/context"
         }
       }
     },

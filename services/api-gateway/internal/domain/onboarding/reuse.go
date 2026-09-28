@@ -34,10 +34,23 @@ const (
 	ReasonAlreadyOnboarded      = "DELIVERY_ALREADY_ONBOARDED"
 	ReasonInstitutionCannotRely = "INSTITUTION_MAY_NOT_RELY"
 	ReasonNoReuseConfiguration  = "REUSE_NOT_CONFIGURED"
+	// ReasonSubtypeMismatch is a session whose kind does not match what the
+	// holder presented.
+	ReasonSubtypeMismatch = "DELIVERY_SUBTYPE_MISMATCH"
+	// ReasonBlockNotLinkable is a link-only session naming a block that is not
+	// this institution's own and ACTIVE.
+	ReasonBlockNotLinkable = "BLOCK_NOT_LINKABLE"
 )
 
-// SubtypeClaims is a reuse session that onboards on disclosed claims.
-const SubtypeClaims = "CLAIMS"
+// Reuse subtypes.
+const (
+	// SubtypeClaims onboards a new customer on the claims disclosed to it.
+	SubtypeClaims = "CLAIMS"
+	// SubtypeLinkOnly connects a customer this institution already holds to the
+	// credential lineage the holder presented. No claim is delivered, and the
+	// block is not changed: what is new is the link.
+	SubtypeLinkOnly = "LINK_ONLY"
+)
 
 // ReuseRequest opens a reuse onboarding session.
 type ReuseRequest struct {
@@ -45,9 +58,11 @@ type ReuseRequest struct {
 	InstitutionID uuid.UUID
 	// TransferID is the delivered transfer this session onboards on.
 	TransferID uuid.UUID
-	// Subtype is CLAIMS. LINK_ONLY, which links an existing customer without
-	// claims, arrives with link creation.
+	// Subtype is CLAIMS or LINK_ONLY.
 	Subtype string
+	// BlockID is the institution's own ACTIVE block a LINK_ONLY session links.
+	// A CLAIMS session provisions its own and names none.
+	BlockID *uuid.UUID
 	// Principal is the institution principal opening the session.
 	Principal string
 	CommandID string
@@ -66,9 +81,13 @@ func (o *Orchestrator) CreateReuseSession(ctx context.Context, req ReuseRequest)
 	case req.TenantID == uuid.Nil || req.InstitutionID == uuid.Nil || req.TransferID == uuid.Nil ||
 		req.CommandID == "" || strings.TrimSpace(req.Principal) == "":
 		return Created{}, errors.New("onboarding: a reuse session needs a tenant, institution, transfer, principal and command")
-	case req.Subtype != SubtypeClaims:
+	case req.Subtype != SubtypeClaims && req.Subtype != SubtypeLinkOnly:
 		return Created{}, fsm.PreconditionFailed(ReasonSubtypeUnsupported,
-			"reuse onboarding runs %s sessions, not %q", SubtypeClaims, req.Subtype)
+			"reuse onboarding runs %s and %s sessions, not %q", SubtypeClaims, SubtypeLinkOnly, req.Subtype)
+	case req.Subtype == SubtypeLinkOnly && req.BlockID == nil:
+		return Created{}, errors.New("onboarding: a link-only session names the block it links")
+	case req.Subtype == SubtypeClaims && req.BlockID != nil:
+		return Created{}, errors.New("onboarding: a claims session provisions its own block")
 	}
 	pol, err := o.Policies.Current(req.InstitutionID)
 	if err != nil {
@@ -96,10 +115,10 @@ func (o *Orchestrator) CreateReuseSession(ctx context.Context, req ReuseRequest)
 				}
 				_, err := tx.Exec(ctx, `
 					INSERT INTO verification_sessions (session_id, tenant_id, institution_id, session_type, subtype, state,
-						check_plan_version, created_by, expires_at, transfer_session_id)
-					VALUES ($1,$2,$3,'ONBOARDING_REUSE',$4,$5,$6,$7, now() + make_interval(secs => $8), $9)`,
+						check_plan_version, created_by, expires_at, transfer_session_id, block_id)
+					VALUES ($1,$2,$3,'ONBOARDING_REUSE',$4,$5,$6,$7, now() + make_interval(secs => $8), $9, $10)`,
 					id, req.TenantID, req.InstitutionID, req.Subtype, string(state), pol.Version(), req.Principal,
-					o.cfg.SessionTTL.Seconds(), req.TransferID)
+					o.cfg.SessionTTL.Seconds(), req.TransferID, req.BlockID)
 				if err != nil {
 					return reuseInsertError(err)
 				}
@@ -110,6 +129,12 @@ func (o *Orchestrator) CreateReuseSession(ctx context.Context, req ReuseRequest)
 			return err
 		}
 		out.SessionID = res.AggregateID
+		if req.BlockID != nil {
+			// A link-only session changes nothing about the block: it links the
+			// customer this institution already has.
+			out.BlockID = *req.BlockID
+			return nil
+		}
 		// The block a reuse decision may activate. It is provisional until the
 		// session verifies, exactly as an initial onboarding's is: a delivery
 		// received is not a customer onboarded.
@@ -147,10 +172,11 @@ func reuseAllowed(ctx context.Context, tx pgx.Tx, req ReuseRequest) error {
 	var (
 		transferState string
 		audience      uuid.UUID
+		linkOnly      bool
 	)
 	err := tx.QueryRow(ctx, `
-		SELECT t.state, t.relying_institution_id FROM credential_transfer_sessions t
-		 WHERE t.transfer_session_id = $1 FOR SHARE`, req.TransferID).Scan(&transferState, &audience)
+		SELECT t.state, t.relying_institution_id, t.link_only FROM credential_transfer_sessions t
+		 WHERE t.transfer_session_id = $1 FOR SHARE`, req.TransferID).Scan(&transferState, &audience, &linkOnly)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fsm.NotFound("transfer %s does not exist", req.TransferID)
 	}
@@ -165,6 +191,24 @@ func reuseAllowed(ctx context.Context, tx pgx.Tx, req ReuseRequest) error {
 	if transferState != "DELIVERED" {
 		return fsm.PreconditionFailed(ReasonTransferNotDelivered,
 			"this transfer is %s; reuse onboarding needs a delivery the institution has collected", transferState)
+	}
+	if (req.Subtype == SubtypeLinkOnly) != linkOnly {
+		// A link-only session links what a link-only presentation delivered, and
+		// a claims session onboards on claims. Crossing them would either link on
+		// claims nobody asked to link, or onboard a customer on a presentation
+		// that disclosed nothing.
+		return fsm.PreconditionFailed(ReasonSubtypeMismatch,
+			"a %s session cannot onboard on that delivery", req.Subtype)
+	}
+	if req.BlockID == nil {
+		return nil
+	}
+	var blockState string
+	if err := tx.QueryRow(ctx, `
+		SELECT state FROM identity_blocks WHERE block_id = $1 AND institution_id = $2 FOR SHARE`,
+		*req.BlockID, req.InstitutionID).Scan(&blockState); err != nil || blockState != "ACTIVE" {
+		return fsm.PreconditionFailed(ReasonBlockNotLinkable,
+			"a link-only session links this institution's own ACTIVE block")
 	}
 	return nil
 }

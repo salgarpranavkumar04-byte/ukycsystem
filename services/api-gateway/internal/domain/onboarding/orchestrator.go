@@ -30,6 +30,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
+	"ukyc/services/api-gateway/internal/domain/reuse"
 	"ukyc/services/api-gateway/internal/domain/scoring"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/kernel/applier"
@@ -75,6 +76,12 @@ type Deps struct {
 	// without them, blocks activate with no reference.
 	References *biometricref.References
 	Templates  biometricref.TemplateExtractor
+	// Reuse applies a verified reuse session's effects: the relier's block and
+	// its reliance link (§8.5). It lives outside this package because what it
+	// touches — a delivery, the reliance graph — is the transfer's and the
+	// graph's. Without it a reuse session can be created and decided, and its
+	// decision cannot be applied.
+	Reuse *reuse.Onboarding
 }
 
 // Orchestrator drives onboarding sessions.

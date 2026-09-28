@@ -33,6 +33,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
+	"ukyc/services/api-gateway/internal/domain/reliance"
 	"ukyc/services/api-gateway/internal/domain/reuse"
 	"ukyc/services/api-gateway/internal/domain/scoring"
 	"ukyc/services/api-gateway/internal/domain/transfer"
@@ -290,6 +291,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		validator    *transfer.Validator
 		deliveries   *transfer.Deliveries
 		verifierPool *pgxpool.Pool
+		reuseEffects *reuse.Onboarding
 	)
 	if s.RegistryID != "" {
 		if s.TrustAgent.URL == "" {
@@ -360,6 +362,18 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		}
 		providers = append(providers, intake)
 		routes[verification.EvidenceCredentialReuse] = reuse.IntakeProviderID
+
+		platform, err := trust.PlatformTenant(ctx, pool)
+		if err != nil {
+			return nil, err
+		}
+		links, err := reliance.NewLinks(pool, digests, platform, actor)
+		if err != nil {
+			return nil, err
+		}
+		if reuseEffects, err = reuse.NewOnboarding(pool, deliveries, blocks, links); err != nil {
+			return nil, err
+		}
 	}
 	for t, id := range s.Routes {
 		routes[t] = id
@@ -372,7 +386,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	orch, err := onboarding.New(onboarding.Deps{
 		App: app, DB: pool, Checks: checks, Records: records, Materials: materials,
 		Scorer: scorer, Decisions: decisions, Blocks: blocks, Policies: policies,
-		References: references, Templates: s.Templates,
+		References: references, Templates: s.Templates, Reuse: reuseEffects,
 	}, onboarding.Config{Env: s.Env, ActorID: actor, Routes: routes})
 	if err != nil {
 		return nil, err

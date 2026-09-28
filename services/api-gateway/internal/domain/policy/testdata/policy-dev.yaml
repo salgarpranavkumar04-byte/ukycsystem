@@ -49,6 +49,19 @@ reuse_onboarding:
     manual_review:
       sla_hours: 72
       four_eyes: true
+  link_only:
+    gates: [HG-REUSE-INTAKE, HG-PROV, HG-FRESH]
+    required_checks: [CREDENTIAL_REUSE]
+    attempt_caps:
+      default: 3
+    insufficient_evidence:
+      default: MANUAL_REVIEW
+    scoring:
+      model_version: score-stub-v0
+      use_score: false
+    manual_review:
+      sla_hours: 72
+      four_eyes: true
 
 # What a VERIFIED onboarding issues (04 §14). Holder binding needs the block's
 # ACTIVE holder biometric reference; development onboarding enrolls none yet.

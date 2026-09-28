@@ -35,8 +35,18 @@ type Transferred struct {
 func (s *Stack) Delivered(t testing.TB, issuer IssuingTenant, relier Tenant, person string,
 	ask ...func(*transfer.RequestInput)) Transferred {
 	t.Helper()
-	ctx := context.Background()
 	credentialID, blockID := s.IssuedBound(t, issuer, person)
+	return s.Presented(t, issuer, relier, credentialID, blockID, person, ask...)
+}
+
+// Presented is Delivered for a credential the holder already has: the same
+// person presenting the same credential again, to the same relier or another.
+// What builds on a second presentation — a link's later basis, a renewal —
+// needs one.
+func (s *Stack) Presented(t testing.TB, issuer IssuingTenant, relier Tenant, credentialID, blockID uuid.UUID,
+	person string, ask ...func(*transfer.RequestInput)) Transferred {
+	t.Helper()
+	ctx := context.Background()
 
 	in := transfer.RequestInput{TenantID: relier.ID, InstitutionID: relier.InstitutionID, Purpose: "ACCOUNT_OPENING",
 		Claims: []string{"subject_token"}, MinAssurance: "AL1", RPNonce: randomNonce(), Principal: "prin_relier",

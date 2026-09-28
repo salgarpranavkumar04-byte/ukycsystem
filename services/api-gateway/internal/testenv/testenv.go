@@ -41,6 +41,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
+	"ukyc/services/api-gateway/internal/domain/reliance"
 	"ukyc/services/api-gateway/internal/domain/reuse"
 	"ukyc/services/api-gateway/internal/domain/scoring"
 	"ukyc/services/api-gateway/internal/domain/transfer"
@@ -99,7 +100,11 @@ type Stack struct {
 	Validator *transfer.Validator
 	// Deliveries hands a relier what it was authorized to receive.
 	Deliveries *transfer.Deliveries
-	Limiter    *ratelimit.Memory
+	// Links and Reuse are the reliance graph and what writes to it: a verified
+	// reuse session's effects.
+	Links   *reliance.Links
+	Reuse   *reuse.Onboarding
+	Limiter *ratelimit.Memory
 }
 
 // New builds a stack, or skips the test when no database is configured.
@@ -230,6 +235,10 @@ func New(t testing.TB) *Stack {
 	must(t, err)
 	intake, err := reuse.NewIntake(pool, s.Deliveries, snapshots, s.Policies, "dev", "svc_checks")
 	must(t, err)
+	s.Links, err = reliance.NewLinks(pool, s.Digests, s.Platform, "svc_reuse")
+	must(t, err)
+	s.Reuse, err = reuse.NewOnboarding(pool, s.Deliveries, s.Blocks, s.Links)
+	must(t, err)
 	routes := map[verification.EvidenceType]string{
 		verification.EvidenceDuplicateCheck:  onboarding.DuplicateProviderID,
 		verification.EvidenceCredentialReuse: reuse.IntakeProviderID,
@@ -253,7 +262,7 @@ func New(t testing.TB) *Stack {
 	s.Orchestrator, err = onboarding.New(onboarding.Deps{
 		App: s.App, DB: pool, Checks: s.Checks, Records: s.Records, Materials: s.Materials,
 		Scorer: scorer, Decisions: s.Decisions, Blocks: s.Blocks, Policies: s.Policies,
-		References: s.References, Templates: Templates{},
+		References: s.References, Templates: Templates{}, Reuse: s.Reuse,
 	}, onboarding.Config{Env: "dev", ActorID: "svc_orchestrator", Routes: routes})
 	must(t, err)
 	return s
@@ -288,6 +297,13 @@ reuse_onboarding:
     attempt_caps: { default: 3 }
     insufficient_evidence: { default: MANUAL_REVIEW, TRUST_DATA_STALE: MANUAL_REVIEW }
     rules: { sanctions_hit: MANUAL_REVIEW }
+    scoring: { model_version: score-stub-v0, use_score: false }
+    manual_review: { sla_hours: 72, four_eyes: true }
+  link_only:
+    gates: [HG-REUSE-INTAKE, HG-PROV, HG-FRESH]
+    required_checks: [CREDENTIAL_REUSE]
+    attempt_caps: { default: 3 }
+    insufficient_evidence: { default: MANUAL_REVIEW }
     scoring: { model_version: score-stub-v0, use_score: false }
     manual_review: { sla_hours: 72, four_eyes: true }
 %s`

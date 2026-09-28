@@ -376,6 +376,16 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         features. Migration 000031. A verified reuse decision waits at `DECISION_MADE` for batch 3's
         effects. `verify.sh` 784 + 42; 19 of 19 mutations caught, four after the tests were
         strengthened.
+  - [x] Batch 3: link creation. A verified reuse session activates the relier's block with the claims the
+        holder disclosed and writes one reliance link — its basis and the router mapping — in the same
+        unit as the session's move to `VERIFIED`, after that move, because the I11 trigger refuses a basis
+        before it. A later presentation of the same lineage appends a basis and extends the reliance
+        (`LINK_ONLY` sessions, which link a customer the relier already holds and touch no block); an
+        `EXPIRED` link is renewed; a suspended or revoked one stops the session until the relier clears
+        it. Migration 000032 (a version rests on documents **or** evidence) and the `link_only` policy
+        context. Open question for the design pass: the lookup index is not comparable across block
+        origins, so a duplicate can exist between a direct and a reuse block. `verify.sh` 791 + 42;
+        19 of 19 mutations caught, five after the tests were strengthened.
 
 ## Decisions Log
 

@@ -34,7 +34,7 @@ the end of the sprint:
 |---|---|---|
 | 1 | T-GR-01, T-SM (link FSM) | ✅ **Foundations.** The Reliance Link machine (§30.11, including the reserved Phase 5 states left out of the DB CHECK) in the conformance suite. Migration: `reliance_links`, `reliance_link_basis` (append-only, with the trigger that refuses a basis without a `DELIVERED` transfer and a `VERIFIED` reuse session of the same institution — invariant I11), `reliance_link_events`, the router mapping, and `institution_notices`. The opaque `issuer_lineage_ref` as a keyed digest |
 | 2 | T-GR-02, HG-REUSE-INTAKE | ✅ **Reuse intake.** `ONBOARDING_REUSE` sessions: the session type and its stage (`REUSE_EVIDENCE_PENDING → REUSE_EVIDENCE_VERIFIED`), the `CREDENTIAL_REUSE_INTAKE` check and its `CREDENTIAL_REUSE` evidence. The intake verifies the delivery as a relier must: the issuer's signature and receipt against the registry snapshot, the presentation receipt's audience, nonce and credential digest, every disclosed claim against its commitment, and the purpose. `HG-REUSE-INTAKE` on the result |
-| 3 | T-GR-03, T-GR-04 | **Link creation.** On `VERIFIED`: the block activated (or referenced for `LINK_ONLY`), the link inserted `ACTIVE`, its basis appended, the router mapping written — one transaction, no API. A second reuse for the same pair appends a basis and extends `reliance_valid_until` rather than creating a second link; an `EXPIRED` link is renewed. The relier's policy section for reuse (`reuse_onboarding`) |
+| 3 | T-GR-03, T-GR-04 | ✅ **Link creation.** On `VERIFIED`: the block activated (or referenced for `LINK_ONLY`), the link inserted `ACTIVE`, its basis appended, the router mapping written — one transaction, no API. A second reuse for the same pair appends a basis and extends `reliance_valid_until` rather than creating a second link; an `EXPIRED` link is renewed. The relier's policy section for reuse (`reuse_onboarding`) |
 | 4 | T-GR-05, T-GR-06 | **Notices and routing.** A platform consumer of the issuer's outbox derives notices into the relier's tenant in the same transaction as consuming the event: revoked, suspended, reinstated, superseded, and the key-compromise notice with its SUSPECT window. The default relier action per §8.4. `GET /api/v1/notices` and `POST /api/v1/notices/{id}/acknowledge`. The issuer's own transaction reads no link and receives no count |
 | 5 | T-GR-07, T-GR-08 | **The relier's own links, and the holder's.** `GET /api/v1/reliance-links?block_id=`, `GET /api/v1/reliance-links/{id}` with its basis, and suspend, reinstate and revoke with reasons. The holder channel's consent history (`GET /api/v1/holder/sessions/current/consents`) and the link challenge (`POST /api/v1/holder/reliance-challenges`), which suspends the link. The visibility matrix (§8.3) as tests |
 | 6 | T-GR-09, EP-retention | **Ends.** A consent withdrawn or a relier block closed moves its links to `RETENTION_ONLY` and the router mapping inactive; the sweeps expire links past `reliance_valid_until` and close them past `retention_until`. Withdrawal's notice to the recipient, carried from Sprint 1.6 |
@@ -150,6 +150,46 @@ the end of the sprint:
   - the two overlapping refusals above hid each other.
   - a check scheduled against another session's delivery had no test; it is a permanent error now, with
     one.
+
+**Practical note on Batch 3 (link creation).**
+
+- **What a verified reuse session leaves.** The relier's block holds the claims the holder disclosed to
+  it, `ACTIVE` with its first version; the relier's graph holds one link to the issuer's lineage, with the
+  purpose of the originating transfer and the credential's own validity as its `reliance_valid_until`; and
+  the platform's tenant holds the router mapping. The link's terms are taken from the intake's evidence —
+  the credential's assurance, its validity, the holder check's method and class — rather than from the
+  issuer's own rows, so every term traces to the record that justified it.
+- **Ordering, and what it buys.** The block is activated first, on its own, as an initial onboarding's is.
+  The link, its basis and the router mapping are then written **in the same unit as the session's move to
+  `VERIFIED`, after that move** — because the I11 trigger refuses a basis whose reuse session has not
+  verified. So a link cannot exist without the decision behind it, and a session cannot reach `VERIFIED`
+  while the relier's graph refuses its link: the unit rolls back, the session stays `DECISION_MADE`, and
+  the error says why. §8.5 asks for one transaction around the block as well; this is one step short of
+  that, and the batch's tests pin what the ordering guarantees instead.
+- **A second presentation is the same relationship** (§9.4 Q13). `LINK_ONLY` sessions link a customer the
+  relier already holds: no claim is delivered, the block is not touched, a basis is appended and the
+  reliance is extended — never shortened. An `EXPIRED` link is renewed the same way. A link the relier has
+  suspended or revoked is **not** revived by a new presentation: clearing it is the relier's decision, and
+  until then the session cannot verify on it.
+- **Deviations and open questions, recorded.**
+  - **The lookup index is not comparable across origins.** A block onboarded by reuse has no document of
+    its own, so its index is computed over the identifying claims it does have. A relier that already
+    holds a directly-onboarded block for the same person therefore does not collide on it, and the unique
+    constraint will not catch that duplicate; `LINK_ONLY` is the path that avoids it. Whether the index's
+    definition should change (or a claim-fingerprint duplicate check should run for reuse) is a design
+    question, raised in the sprint's design pass rather than settled in a batch.
+  - `identity_block_versions` required at least one document per version. Migration 000032 relaxes it to
+    "documents or evidence": which of the two applies is the block's origin, which the service knows and
+    a row-level CHECK cannot see.
+  - A claim set with no documents is now well-formed in itself; whether a block may hold one is the
+    version request's rule, by origin. A fingerprint is recorded only for claims the block has, so a
+    later refresh cannot read an absent document as a document that changed.
+  - The `link_only` policy context arrives here, with the sessions that need it.
+  - `reliance_routes.tenant_id` is the **relier's** tenant, not the platform's: it is where a notice about
+    that lineage has to be routed (§8.6 query G4). What makes the table the platform's is that no
+    institution may read it and that writing a mapping is accounted for in the platform's own chain —
+    which is how it is built. Migration 000030's comment reads as though the row itself sat in the
+    platform's tenant; the row is platform-internal, and its tenant is the destination.
 
 ## Decisions Recorded Up Front
 

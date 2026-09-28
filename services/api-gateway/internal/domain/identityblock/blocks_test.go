@@ -284,6 +284,41 @@ func TestActivationNeedsAStandingVerifiedDecision(t *testing.T) {
 	}
 }
 
+// §7.1: a version says what it rests on, and the block's origin says which of
+// the two it must be. A block this institution verified rests on its own
+// documents; a block onboarded by reuse rests on the evidence of the delivery it
+// was given, and holds no document — claiming otherwise would misstate where its
+// claims came from, to its own auditors above all.
+func TestAVersionRestsOnDocumentsOrOnADelivery(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	block, session := f.provision(t, f.instID)
+	claims, subject := uniqueSubject()
+	decision := f.decision(t, f.instID, session, "VERIFIED")
+
+	noDocuments := f.versionRequest(f.instID, block, session, decision, claims, subject)
+	noDocuments.OVDRecordIDs = nil
+	noDocuments.Claims.OVDReferences = nil
+	if err := f.blocks.Activate(ctx, noDocuments); err == nil {
+		t.Error("a directly onboarded block was activated on no documents")
+	}
+
+	withDocuments := f.versionRequest(f.instID, block, session, decision, claims, subject)
+	withDocuments.Origin = identityblock.OriginReuse
+	if err := f.blocks.Activate(ctx, withDocuments); err == nil {
+		t.Error("a block onboarded by reuse was activated on documents of its own")
+	}
+
+	byReuse := f.versionRequest(f.instID, block, session, decision, claims, subject)
+	byReuse.Origin = identityblock.OriginReuse
+	byReuse.OVDRecordIDs = nil
+	byReuse.Claims.OVDReferences = nil
+	byReuse.EvidenceIDs = nil
+	if err := f.blocks.Activate(ctx, byReuse); err == nil {
+		t.Error("a block onboarded by reuse was activated on nothing at all")
+	}
+}
+
 func TestAnActivatedBlockHoldsEncryptedClaimsAndCascades(t *testing.T) {
 	f := newFixture(t)
 	block, session := f.provision(t, f.instID)
