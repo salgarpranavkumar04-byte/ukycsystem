@@ -396,6 +396,10 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         event it came from, so a redelivered message writes nothing. `GET /api/v1/notices` and
         `POST /api/v1/notices/{id}/acknowledge`, both in the BOLA suite. `verify.sh` 801 + 42; 18 of 18
         mutations caught.
+  - [x] Batch 5: the relier's own links (G1, G2 and the lifecycle with reasons, all scoped to its own
+        block and its own link), the link's append-only history, retention and de-routing at the ends,
+        and the holder's own consent history (G5) with the challenge that suspends a link. §8.3's
+        visibility matrix as tests. `verify.sh` 806 + 42; 12 of 12 mutations caught.
 
 ## Decisions Log
 

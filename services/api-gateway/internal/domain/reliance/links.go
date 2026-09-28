@@ -44,11 +44,17 @@ type DB interface {
 
 // Links creates and extends reliance links.
 type Links struct {
-	db       DB
-	digests  Digester
-	platform uuid.UUID
-	actorID  string
+	db        DB
+	digests   Digester
+	platform  uuid.UUID
+	actorID   string
+	retention time.Duration
 }
+
+// DefaultRetention is how long a link is kept after it stops being relied on,
+// when the deployment names no other period. It is the same order as a block's,
+// because a link is part of how the relier can account for that block's KYC.
+const DefaultRetention = 5 * 365 * 24 * time.Hour
 
 // NewLinks builds the service. platform is the platform tenant, whose chain the
 // router mapping is accounted for in.
@@ -59,7 +65,15 @@ func NewLinks(db DB, digests Digester, platform uuid.UUID, actorID string) (*Lin
 	if platform == uuid.Nil || strings.TrimSpace(actorID) == "" {
 		return nil, errors.New("reliance: links need the platform tenant and a service identity")
 	}
-	return &Links{db: db, digests: digests, platform: platform, actorID: actorID}, nil
+	return &Links{db: db, digests: digests, platform: platform, actorID: actorID, retention: DefaultRetention}, nil
+}
+
+// WithRetention sets how long a link is kept after it stops being relied on.
+func (l *Links) WithRetention(d time.Duration) *Links {
+	if d > 0 {
+		l.retention = d
+	}
+	return l
 }
 
 func (l *Links) service() applier.Actor { return applier.Actor{Kind: fsm.ActorService, ID: l.actorID} }

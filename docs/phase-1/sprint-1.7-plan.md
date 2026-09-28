@@ -36,7 +36,7 @@ the end of the sprint:
 | 2 | T-GR-02, HG-REUSE-INTAKE | ✅ **Reuse intake.** `ONBOARDING_REUSE` sessions: the session type and its stage (`REUSE_EVIDENCE_PENDING → REUSE_EVIDENCE_VERIFIED`), the `CREDENTIAL_REUSE_INTAKE` check and its `CREDENTIAL_REUSE` evidence. The intake verifies the delivery as a relier must: the issuer's signature and receipt against the registry snapshot, the presentation receipt's audience, nonce and credential digest, every disclosed claim against its commitment, and the purpose. `HG-REUSE-INTAKE` on the result |
 | 3 | T-GR-03, T-GR-04 | ✅ **Link creation.** On `VERIFIED`: the block activated (or referenced for `LINK_ONLY`), the link inserted `ACTIVE`, its basis appended, the router mapping written — one transaction, no API. A second reuse for the same pair appends a basis and extends `reliance_valid_until` rather than creating a second link; an `EXPIRED` link is renewed. The relier's policy section for reuse (`reuse_onboarding`) |
 | 4 | T-GR-05, T-GR-06 | ✅ **Notices and routing.** A platform consumer of the issuer's outbox derives notices into the relier's tenant in the same transaction as consuming the event: revoked, suspended, reinstated, superseded, and the key-compromise notice with its SUSPECT window. The default relier action per §8.4. `GET /api/v1/notices` and `POST /api/v1/notices/{id}/acknowledge`. The issuer's own transaction reads no link and receives no count |
-| 5 | T-GR-07, T-GR-08 | **The relier's own links, and the holder's.** `GET /api/v1/reliance-links?block_id=`, `GET /api/v1/reliance-links/{id}` with its basis, and suspend, reinstate and revoke with reasons. The holder channel's consent history (`GET /api/v1/holder/sessions/current/consents`) and the link challenge (`POST /api/v1/holder/reliance-challenges`), which suspends the link. The visibility matrix (§8.3) as tests |
+| 5 | T-GR-07, T-GR-08 | ✅ **The relier's own links, and the holder's.** `GET /api/v1/reliance-links?block_id=`, `GET /api/v1/reliance-links/{id}` with its basis, and suspend, reinstate and revoke with reasons. The holder channel's consent history (`GET /api/v1/holder/sessions/current/consents`) and the link challenge (`POST /api/v1/holder/reliance-challenges`), which suspends the link. The visibility matrix (§8.3) as tests |
 | 6 | T-GR-09, EP-retention | **Ends.** A consent withdrawn or a relier block closed moves its links to `RETENTION_ONLY` and the router mapping inactive; the sweeps expire links past `reliance_valid_until` and close them past `retention_until`. Withdrawal's notice to the recipient, carried from Sprint 1.6 |
 | 7 | Gate 1B items | **Drill, docs, review.** A committed drill with the real binaries: Bank A issues, Bank B transfers and onboards on it, the link exists and Bank A cannot see it; then a revocation at Bank A that reaches Bank B as a notice, a holder challenge, and a withdrawal. Mutation checks. Docs as built. The pass against the design before the sprint is called done |
 
@@ -219,6 +219,34 @@ the end of the sprint:
   was vacuous (a second worker never re-claims a finished message, so it now calls the handler directly),
   and the compromise window and the key-revocation filter are now pure functions with a table test, since
   an orderly key retirement is not something the test stack can stage cheaply.
+
+**Practical note on Batch 5 (the relier's links, and the holder's).**
+
+- **The relier's graph, and only its own.** `GET /api/v1/reliance-links?block_id=` (G1) and
+  `GET /api/v1/reliance-links/{id}` (G2, with the presentations behind it and the link's history), plus
+  suspend, reinstate and revoke, each with a reason. Every read is by this institution's own block or its
+  own link; a link of another's is *not found*, and the lifecycle calls are not found either, because the
+  unit's own lock is taken by tenant and link together. There is no listing by issuer or by lineage, and
+  no count of anything: those are the queries §8.6 does not have.
+- **A link's history** is written for every move, with the reason and the kind of actor behind it, and is
+  append-only. A move with no reason code is refused before anything is written; the database's own CHECK
+  is the second line, not the first.
+- **Ends and routing.** A revoked or retained link gets a retention date — the database refuses one
+  without it, because a record kept for no stated period is kept forever — and stops being routed to. A
+  *suspended* link keeps its mapping: a suspension is how it waits for news, and the news it waits for is
+  usually the issuer reinstating what it rests on.
+- **The holder's own history** (`GET /api/v1/holder/sessions/current/consents`, query G5). The holder is
+  the one party who may see every institution that received this credential — they consented to each one —
+  so the list names each recipient as the registry names it, with the link it produced. It carries nothing
+  of the relier's internal records.
+- **The challenge** (`POST /api/v1/holder/reliance-challenges`) suspends the link and nothing more:
+  whether the reliance was wrong is the relier's to find out, and the holder's word is enough to stop it
+  being relied on meanwhile. The lineage bounds it — a link of another credential is not theirs to
+  challenge — and the history records *which* holder said so, while the relier's view does not carry the
+  holder's session.
+- **Mutation checks.** 12, all killed. One was not expressible and was dropped rather than left as a
+  survivor: the API cannot act on another institution's link because the tenant is part of the lock the
+  kernel takes, not a check this code performs.
 
 ## Decisions Recorded Up Front
 

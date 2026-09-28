@@ -460,7 +460,7 @@ func (s *Stack) Server(t testing.TB) *httptest.Server {
 		DB: s.Pool, Orchestrator: s.Orchestrator, Consents: s.Consents, Records: s.Records,
 		Blocks: s.Blocks, Checkpoints: s.Checkpoints, Source: s.Source,
 		Governance: s.Governance, Registry: s.Registry, Issuer: s.Issuer, Statuses: s.Statuses, Transfers: s.Transfers,
-		Deliveries: s.Deliveries, Notices: s.Notices,
+		Deliveries: s.Deliveries, Notices: s.Notices, Links: s.Links, App: s.App,
 	})
 	// Env "dev": the stack's server serves the development holder page, as a
 	// developer's own does.

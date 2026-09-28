@@ -293,6 +293,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		verifierPool *pgxpool.Pool
 		reuseEffects *reuse.Onboarding
 		router       *reliance.Router
+		links        *reliance.Links
 	)
 	if s.RegistryID != "" {
 		if s.TrustAgent.URL == "" {
@@ -368,8 +369,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		if err != nil {
 			return nil, err
 		}
-		links, err := reliance.NewLinks(pool, digests, platform, actor)
-		if err != nil {
+		if links, err = reliance.NewLinks(pool, digests, platform, actor); err != nil {
 			return nil, err
 		}
 		if reuseEffects, err = reuse.NewOnboarding(pool, deliveries, blocks, links); err != nil {
@@ -486,7 +486,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			DB: pool, Orchestrator: orch, Consents: consents, Records: records,
 			Blocks: blocks, Checkpoints: checkpoints, Source: s.Source,
 			Governance: gov, Registry: trustLog, Issuer: issuer, Statuses: statuses, Transfers: transfers,
-			Deliveries: deliveries, Notices: notices,
+			Deliveries: deliveries, Notices: notices, Links: links, App: app,
 		}),
 		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
 		Agents: agents, Receipts: receipts, Issuer: issuer, Statuses: statuses, Publisher: publisher,

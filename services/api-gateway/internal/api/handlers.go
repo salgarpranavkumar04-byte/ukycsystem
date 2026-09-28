@@ -22,6 +22,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/httpapi"
+	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/checkpoint"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
 )
@@ -72,8 +73,11 @@ type Deps struct {
 	// Deliveries hands a relier what it was authorized to receive.
 	Transfers  *transfer.Service
 	Deliveries *transfer.Deliveries
-	// Notices are what an institution has been told about its own records.
+	// Notices are what an institution has been told about its own records, and
+	// Links its own reliance graph. App applies a link's lifecycle changes.
 	Notices *reliance.Notices
+	Links   *reliance.Links
+	App     *applier.Applier
 }
 
 // Handlers implements the generated server interface, except the health check.
