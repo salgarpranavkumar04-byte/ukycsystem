@@ -386,6 +386,16 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         context. Open question for the design pass: the lookup index is not comparable across block
         origins, so a duplicate can exist between a direct and a reuse block. `verify.sh` 791 + 42;
         19 of 19 mutations caught, five after the tests were strengthened.
+  - [x] Batch 4: notices and routing. A platform consumer of the issuer's outbox resolves a lineage
+        through the router's own mapping and writes a coarse notice into each relier's tenant — the
+        recipient's own link, a notice type and a reason class, never the issuer's own reason code or
+        records — and applies §8.4's default action: suspend on a revocation or suspension upstream,
+        nothing on a supersession, suspend what a compromised key signed inside its window. A
+        reinstatement clears only a suspension the router itself made, which needed §30.11's reinstate
+        row to admit `SYS:router` (recorded in the design as built). Migration 000033: a notice names the
+        event it came from, so a redelivered message writes nothing. `GET /api/v1/notices` and
+        `POST /api/v1/notices/{id}/acknowledge`, both in the BOLA suite. `verify.sh` 801 + 42; 18 of 18
+        mutations caught.
 
 ## Decisions Log
 

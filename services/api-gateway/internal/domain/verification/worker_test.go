@@ -145,18 +145,15 @@ func TestTheWorkerRunsFromTheRealOutbox(t *testing.T) {
 	provider := passing("prov-docs")
 	f := newWorkerFixture(t, provider, 5*time.Second)
 
-	// The development database is shared, and earlier tests leave unpublished
-	// check messages behind in their own tenants. The outbox claims oldest
-	// first — correctly — so without this the worker would spend its batches on
-	// other tests' leftovers. Tests in this package run one at a time, so every
-	// such message belongs to a test that has already finished.
-	mustExec(t, f.pool, `UPDATE outbox SET published_at = now()
-		WHERE topic = $1 AND published_at IS NULL AND tenant_id <> $2`, verification.CheckTopic, f.tenantID)
-
 	ref := f.scheduleFor(t, provider.ID(), 3)
 
+	// The development database is shared, and other packages' tests run beside
+	// this one, leaving their own unpublished check messages. The outbox claims
+	// oldest first — correctly — so this worker claims for this tenant alone,
+	// exactly as a deployment's worker does for the tenants it serves.
 	ob, err := outbox.NewWorker(f.pool, outbox.Config{
-		Name: "check-worker-" + uuid.NewString(), Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Name: "check-worker-" + uuid.NewString(), Tenants: []uuid.UUID{f.tenantID},
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}, map[string]outbox.Handler{verification.CheckTopic: f.worker.Handler()})
 	if err != nil {
 		t.Fatalf("outbox.NewWorker: %v", err)

@@ -54,6 +54,10 @@ const (
 	ReasonBlockClosed       = "RELIER_BLOCK_CLOSED"
 	ReasonValidityElapsed   = "RELIANCE_VALIDITY_ELAPSED"
 	ReasonRetentionElapsed  = "RETENTION_ELAPSED"
+	// ReasonUpstreamCleared reinstates a link the router suspended, because the
+	// issuer reinstated what it rests on. A link suspended for any other reason
+	// is not cleared by that.
+	ReasonUpstreamCleared = "UPSTREAM_REINSTATED"
 	// ReasonUpstreamRevokedRefused is a reinstatement refused because the
 	// credential the link rests on is revoked: nothing at the relier's end can
 	// make it rely on that again.
@@ -66,8 +70,13 @@ var (
 	// saying it was not them, governance, and the router carrying an upstream
 	// change (§30.11).
 	suspenders = []fsm.ActorKind{fsm.ActorRelier, fsm.ActorHolder, fsm.ActorGovernance, fsm.ActorService}
-	clearers   = []fsm.ActorKind{fsm.ActorRelier, fsm.ActorGovernance}
-	revokers   = []fsm.ActorKind{fsm.ActorRelier, fsm.ActorGovernance}
+	// Clearing is the relier's or governance's — and the router's, for the one
+	// case §8.4 gives it: a suspension the router itself made because the issuer
+	// suspended what the link rests on, which the issuer has now reinstated.
+	// The router clears nothing it did not cause; that guard is in the router,
+	// because the machine cannot see who suspended what.
+	clearers = []fsm.ActorKind{fsm.ActorRelier, fsm.ActorGovernance, fsm.ActorService}
+	revokers = []fsm.ActorKind{fsm.ActorRelier, fsm.ActorGovernance}
 )
 
 // Machine implements §30.11. The Phase 5 states PROPOSED,

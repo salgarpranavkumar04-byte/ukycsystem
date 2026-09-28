@@ -36,8 +36,9 @@ const (
 	ReasonValidityNotExtended = "RELIANCE_VALIDITY_NOT_EXTENDED"
 )
 
-// DB is what link creation reads with.
+// DB is what link creation and routing read with.
 type DB interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 

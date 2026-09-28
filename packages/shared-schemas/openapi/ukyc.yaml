@@ -531,6 +531,53 @@ paths:
               schema: { $ref: '#/components/schemas/RegistryEntryPage' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/notices:
+    get:
+      summary: Notices this institution has been sent, newest first
+      description: >-
+        Coarse notices about this institution's own records: what happened, to which of its links, and a
+        reason class. Never another institution's identifiers, and never a count of anything.
+      operationId: ListNotices
+      parameters:
+        - name: unacknowledged
+          in: query
+          description: Only notices not yet acknowledged.
+          schema: { type: boolean }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        '200':
+          description: The notices
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [notices]
+                properties:
+                  notices:
+                    type: array
+                    items: { $ref: '#/components/schemas/NoticeView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/notices/{notice_id}/acknowledge:
+    post:
+      summary: Acknowledge a notice
+      operationId: AcknowledgeNotice
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - name: notice_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The notice, acknowledged
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NoticeView' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/trust/registry/checkpoints/latest:
     get:
       summary: The trust registry's latest signed checkpoint (any authenticated tenant)
@@ -1429,6 +1476,21 @@ components:
         basis: { type: string, enum: [AUTOMATED, MANUAL_REVIEW] }
         policy_version: { type: string }
         decided_at: { type: string, format: date-time }
+
+    NoticeView:
+      description: >-
+        A notice in the recipient's own vocabulary: its link, its block, its credential. What happened is
+        a type and a reason class, never the issuer's own reason code or records.
+      type: object
+      required: [notice_id, notice_type, subject_type, subject_id, created_at]
+      properties:
+        notice_id: { type: string, format: uuid }
+        notice_type: { type: string }
+        subject_type: { type: string }
+        subject_id: { type: string, format: uuid }
+        reason_class: { type: string }
+        created_at: { type: string, format: date-time }
+        acknowledged_at: { type: string, format: date-time }
 
     VerificationSessionView:
       type: object

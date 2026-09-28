@@ -43,6 +43,7 @@ var bodies = map[string]any{
 	"POST /api/v1/credentials/{credential_id}/share-codes":                          nil,
 	"POST /api/v1/credential-transfer-sessions/{presentation_id}/cancel":            nil,
 	"POST /api/v1/credential-transfer-sessions/{presentation_id}/delivery:retrieve": nil,
+	"POST /api/v1/notices/{notice_id}/acknowledge":                                  nil,
 }
 
 var idPattern = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b\d+\b`)
@@ -78,11 +79,13 @@ func TestEveryObjectRouteHidesAnotherTenantsResources(t *testing.T) {
 	job, credential := ownedCredential(t, w, session, block)
 	// A transfer belongs to the relier that asked; the intruder is not it.
 	transferID := ownedTransfer(t, w)
+	// A notice belongs to the institution it was written for.
+	notice := ownedNotice(t, w, block)
 	owned := map[string]string{"session_id": session, "ovd_id": ovd, "block_id": block, "checkpoint_seq": "2", "key_id": key,
-		"job_id": job, "credential_id": credential, "presentation_id": transferID}
+		"job_id": job, "credential_id": credential, "presentation_id": transferID, "notice_id": notice}
 	absent := map[string]string{"session_id": uuid.NewString(), "ovd_id": uuid.NewString(), "block_id": uuid.NewString(),
 		"checkpoint_seq": "999999", "key_id": uuid.NewString() + ".credential_signing.v1", "job_id": uuid.NewString(),
-		"credential_id": uuid.NewString(), "presentation_id": uuid.NewString()}
+		"credential_id": uuid.NewString(), "presentation_id": uuid.NewString(), "notice_id": uuid.NewString()}
 
 	// The intruder: another tenant, every role the matrix has, and an
 	// institution that may issue and rely — so the credential and transfer
@@ -166,6 +169,21 @@ func ownedTransfer(t *testing.T, w *world) string {
 		"purpose_code": "ACCOUNT_OPENING", "requested_claims": []string{"legal_name"}, "min_assurance": "AL1", "rp_nonce": rpNonce(),
 	}).must(t, http.StatusCreated)
 	return created.str("presentation_id")
+}
+
+// ownedNotice is a notice written for this world's institution, about its own
+// block: what an intruder must not be able to acknowledge.
+func ownedNotice(t *testing.T, w *world, block string) string {
+	t.Helper()
+	id := uuid.Must(uuid.NewV7())
+	_, err := w.stack.Pool.Exec(context.Background(), `
+		INSERT INTO institution_notices (notice_id, tenant_id, institution_id, notice_type, subject_type, subject_id)
+		VALUES ($1,$2,$3,'UPSTREAM_CREDENTIAL_REVOKED','identity_block',$4)`,
+		id, w.tenant.ID, w.tenant.InstitutionID, block)
+	if err != nil {
+		t.Fatalf("insert notice: %v", err)
+	}
+	return id.String()
 }
 
 // snapshot is everything an intruder's request could have changed.

@@ -292,6 +292,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		deliveries   *transfer.Deliveries
 		verifierPool *pgxpool.Pool
 		reuseEffects *reuse.Onboarding
+		router       *reliance.Router
 	)
 	if s.RegistryID != "" {
 		if s.TrustAgent.URL == "" {
@@ -374,6 +375,15 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		if reuseEffects, err = reuse.NewOnboarding(pool, deliveries, blocks, links); err != nil {
 			return nil, err
 		}
+		// Routing runs as the platform's own consumer of the issuer's outbox, so
+		// the issuer's transaction never reads a link or learns a count (§8.4).
+		if router, err = reliance.NewRouter(app, pool, links, actor); err != nil {
+			return nil, err
+		}
+	}
+	notices, err := reliance.NewNotices(app, pool)
+	if err != nil {
+		return nil, err
 	}
 	for t, id := range s.Routes {
 		routes[t] = id
@@ -447,11 +457,18 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, err
 	}
+	handlers := map[string]outbox.Handler{
+		verification.CheckTopic: checkHandler(pool, checkWorker, orch),
+	}
+	if router != nil {
+		// The issuer's own events, routed to the reliers that rely on them.
+		for topic, h := range router.Handlers() {
+			handlers[topic] = h
+		}
+	}
 	worker, err := outbox.NewWorker(pool, outbox.Config{
 		Name: "check-worker", Logger: s.Logger, Tenants: s.Tenants,
-	}, map[string]outbox.Handler{
-		verification.CheckTopic: checkHandler(pool, checkWorker, orch),
-	})
+	}, handlers)
 	if err != nil {
 		return nil, err
 	}
@@ -469,7 +486,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			DB: pool, Orchestrator: orch, Consents: consents, Records: records,
 			Blocks: blocks, Checkpoints: checkpoints, Source: s.Source,
 			Governance: gov, Registry: trustLog, Issuer: issuer, Statuses: statuses, Transfers: transfers,
-			Deliveries: deliveries,
+			Deliveries: deliveries, Notices: notices,
 		}),
 		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
 		Agents: agents, Receipts: receipts, Issuer: issuer, Statuses: statuses, Publisher: publisher,

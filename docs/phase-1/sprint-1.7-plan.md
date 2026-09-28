@@ -35,7 +35,7 @@ the end of the sprint:
 | 1 | T-GR-01, T-SM (link FSM) | ✅ **Foundations.** The Reliance Link machine (§30.11, including the reserved Phase 5 states left out of the DB CHECK) in the conformance suite. Migration: `reliance_links`, `reliance_link_basis` (append-only, with the trigger that refuses a basis without a `DELIVERED` transfer and a `VERIFIED` reuse session of the same institution — invariant I11), `reliance_link_events`, the router mapping, and `institution_notices`. The opaque `issuer_lineage_ref` as a keyed digest |
 | 2 | T-GR-02, HG-REUSE-INTAKE | ✅ **Reuse intake.** `ONBOARDING_REUSE` sessions: the session type and its stage (`REUSE_EVIDENCE_PENDING → REUSE_EVIDENCE_VERIFIED`), the `CREDENTIAL_REUSE_INTAKE` check and its `CREDENTIAL_REUSE` evidence. The intake verifies the delivery as a relier must: the issuer's signature and receipt against the registry snapshot, the presentation receipt's audience, nonce and credential digest, every disclosed claim against its commitment, and the purpose. `HG-REUSE-INTAKE` on the result |
 | 3 | T-GR-03, T-GR-04 | ✅ **Link creation.** On `VERIFIED`: the block activated (or referenced for `LINK_ONLY`), the link inserted `ACTIVE`, its basis appended, the router mapping written — one transaction, no API. A second reuse for the same pair appends a basis and extends `reliance_valid_until` rather than creating a second link; an `EXPIRED` link is renewed. The relier's policy section for reuse (`reuse_onboarding`) |
-| 4 | T-GR-05, T-GR-06 | **Notices and routing.** A platform consumer of the issuer's outbox derives notices into the relier's tenant in the same transaction as consuming the event: revoked, suspended, reinstated, superseded, and the key-compromise notice with its SUSPECT window. The default relier action per §8.4. `GET /api/v1/notices` and `POST /api/v1/notices/{id}/acknowledge`. The issuer's own transaction reads no link and receives no count |
+| 4 | T-GR-05, T-GR-06 | ✅ **Notices and routing.** A platform consumer of the issuer's outbox derives notices into the relier's tenant in the same transaction as consuming the event: revoked, suspended, reinstated, superseded, and the key-compromise notice with its SUSPECT window. The default relier action per §8.4. `GET /api/v1/notices` and `POST /api/v1/notices/{id}/acknowledge`. The issuer's own transaction reads no link and receives no count |
 | 5 | T-GR-07, T-GR-08 | **The relier's own links, and the holder's.** `GET /api/v1/reliance-links?block_id=`, `GET /api/v1/reliance-links/{id}` with its basis, and suspend, reinstate and revoke with reasons. The holder channel's consent history (`GET /api/v1/holder/sessions/current/consents`) and the link challenge (`POST /api/v1/holder/reliance-challenges`), which suspends the link. The visibility matrix (§8.3) as tests |
 | 6 | T-GR-09, EP-retention | **Ends.** A consent withdrawn or a relier block closed moves its links to `RETENTION_ONLY` and the router mapping inactive; the sweeps expire links past `reliance_valid_until` and close them past `retention_until`. Withdrawal's notice to the recipient, carried from Sprint 1.6 |
 | 7 | Gate 1B items | **Drill, docs, review.** A committed drill with the real binaries: Bank A issues, Bank B transfers and onboards on it, the link exists and Bank A cannot see it; then a revocation at Bank A that reaches Bank B as a notice, a holder challenge, and a withdrawal. Mutation checks. Docs as built. The pass against the design before the sprint is called done |
@@ -190,6 +190,35 @@ the end of the sprint:
     institution may read it and that writing a mapping is accounted for in the platform's own chain —
     which is how it is built. Migration 000030's comment reads as though the row itself sat in the
     platform's tenant; the row is platform-internal, and its tenant is the destination.
+
+**Practical note on Batch 4 (notices and routing).**
+
+- **The router is the platform's, not the issuer's.** It consumes the issuer's outbox as a separate
+  consumer (`credential` and `signing_key` topics), resolves the lineage through the router's own mapping,
+  and writes a notice into each relier's tenant. The issuer's transaction reads no link and learns no
+  count — tested by looking in the issuer's tenant for notices, events and rows, and finding none.
+- **What a notice says.** Its subject is the recipient's own link; what happened is a notice type and a
+  reason *class*. The issuer's own reason code stays with the issuer: an `ADMINISTRATIVE` revocation
+  reaches the relier as `ISSUER_REVOKED`, and the test asserts the class is not the code.
+- **Default actions** (§8.4): a revocation or a suspension upstream suspends the link; a supersession
+  tells the relier and changes nothing; a key compromise suspends what it signed inside the window and
+  tells the rest. The mapping is restated as a table test, the way the machines are.
+- **Clearing.** A reinstatement upstream clears **only a suspension the router itself made**. A link the
+  relier suspended, or the holder challenged, is not un-suspended because the issuer changed its mind.
+  That needed §30.11's reinstate row to admit `SYS:router` beside RP and GOV — recorded in the design as
+  built, with the "only its own" guard in the router, because the machine cannot see who suspended what.
+- **Redelivery.** A notice names the event it came from (migration 000033), and the unique constraint is
+  on that rather than on `created_at`. A worker that wrote the notices and then failed to mark the message
+  done is doing its job; the second delivery writes nothing. The test hands the same event to the handler
+  twice and checks the notice's own timestamp did not move.
+- **Reading and acknowledging.** `GET /api/v1/notices` and `POST /api/v1/notices/{id}/acknowledge`, both
+  scoped to the caller's tenant and in the BOLA suite. Whether an acknowledgement is the first is the
+  database's to decide, in the write itself; only the one that wins writes the audit record, in the
+  recipient's own chain.
+- **Mutation checks.** 18, all killed. Two of the tests they forced are worth naming: the redelivery test
+  was vacuous (a second worker never re-claims a finished message, so it now calls the handler directly),
+  and the compromise window and the key-revocation filter are now pure functions with a table test, since
+  an orderly key retirement is not something the test stack can stage cheaply.
 
 ## Decisions Recorded Up Front
 

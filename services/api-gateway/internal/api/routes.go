@@ -140,6 +140,10 @@ var Routes = map[string]RouteSpec{
 	// The development holder page itself, which is no API operation.
 	HolderPageRoute: {Public: true},
 
+	// §34.2 G: notices are pulled, and acknowledged by their recipient.
+	"GET /api/v1/notices":                          {Action: authz.ActionNoticeRead},
+	"POST /api/v1/notices/{notice_id}/acknowledge": {Action: authz.ActionNoticeAck, Idempotent: true, Object: true},
+
 	"GET /api/v1/audit/checkpoints/latest":                        {Action: authz.ActionCheckpointRead},
 	"POST /api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge": {Action: authz.ActionCheckpointAck, Idempotent: true, Object: true},
 	"GET /api/v1/audit/records":                                   {Action: authz.ActionAuditExport},

@@ -101,9 +101,12 @@ type Stack struct {
 	// Deliveries hands a relier what it was authorized to receive.
 	Deliveries *transfer.Deliveries
 	// Links and Reuse are the reliance graph and what writes to it: a verified
-	// reuse session's effects.
+	// reuse session's effects. Router turns an issuer's events into the
+	// reliers' notices, and Notices is what a relier reads.
 	Links   *reliance.Links
 	Reuse   *reuse.Onboarding
+	Router  *reliance.Router
+	Notices *reliance.Notices
 	Limiter *ratelimit.Memory
 }
 
@@ -239,6 +242,10 @@ func New(t testing.TB) *Stack {
 	must(t, err)
 	s.Reuse, err = reuse.NewOnboarding(pool, s.Deliveries, s.Blocks, s.Links)
 	must(t, err)
+	s.Router, err = reliance.NewRouter(s.App, pool, s.Links, "svc_router")
+	must(t, err)
+	s.Notices, err = reliance.NewNotices(s.App, pool)
+	must(t, err)
 	routes := map[verification.EvidenceType]string{
 		verification.EvidenceDuplicateCheck:  onboarding.DuplicateProviderID,
 		verification.EvidenceCredentialReuse: reuse.IntakeProviderID,
@@ -354,6 +361,28 @@ func (s *Stack) Relying(t testing.TB, tn Tenant, version, relying string) {
 	must(t, s.Policies.Add(pol))
 }
 
+// Route runs the platform's notice router over the outbox, as the service's own
+// worker does: an issuer's events become the reliers' notices. The tenants are
+// whose events to route — the issuer's, and the platform's for the registry's
+// own — which keeps a test to its own rows in a shared database.
+func (s *Stack) Route(t testing.TB, tenants ...uuid.UUID) int {
+	t.Helper()
+	worker, err := outbox.NewWorker(s.Pool, outbox.Config{Name: "testenv-router-" + uuid.NewString()[:8],
+		Tenants: tenants, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}, s.Router.Handlers())
+	must(t, err)
+	handled := 0
+	for range 20 {
+		n, err := worker.RunOnce(context.Background())
+		must(t, err)
+		handled += n
+		if n == 0 {
+			return handled
+		}
+	}
+	t.Fatal("testenv: the outbox did not drain")
+	return handled
+}
+
 // ReusePurposes replaces a tenant's policy with one that onboards by reuse for
 // exactly these purposes, so a test can say what its relier will rely for.
 func (s *Stack) ReusePurposes(t testing.TB, tn Tenant, version string, purposes ...string) {
@@ -431,7 +460,7 @@ func (s *Stack) Server(t testing.TB) *httptest.Server {
 		DB: s.Pool, Orchestrator: s.Orchestrator, Consents: s.Consents, Records: s.Records,
 		Blocks: s.Blocks, Checkpoints: s.Checkpoints, Source: s.Source,
 		Governance: s.Governance, Registry: s.Registry, Issuer: s.Issuer, Statuses: s.Statuses, Transfers: s.Transfers,
-		Deliveries: s.Deliveries,
+		Deliveries: s.Deliveries, Notices: s.Notices,
 	})
 	// Env "dev": the stack's server serves the development holder page, as a
 	// developer's own does.

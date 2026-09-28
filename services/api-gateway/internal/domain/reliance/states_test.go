@@ -118,6 +118,11 @@ func TestOnlyTheRightActorsMoveALink(t *testing.T) {
 			t.Errorf("an issuer may %s a relier's link", trigger)
 		}
 	}
+	// The router may clear only what §8.4 gives it — a suspension it made
+	// because the issuer suspended the credential, since reinstated.
+	if !allowed(TriggerReinstate, fsm.ActorService) {
+		t.Error("the router cannot clear its own upstream suspension")
+	}
 	// Creation, expiry, retention and closure are the platform's alone.
 	for _, trigger := range []fsm.Trigger{TriggerCreate, TriggerExpire, TriggerRetentionOnly, TriggerClose} {
 		if allowed(trigger, fsm.ActorRelier) {

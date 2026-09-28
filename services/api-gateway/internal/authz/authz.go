@@ -49,6 +49,7 @@ const (
 	ActionBlockRevoke     Action = "block.revoke"
 	ActionBlockClaimsRead Action = "block.claims.read"
 	ActionNoticeRead      Action = "notice.read"
+	ActionNoticeAck       Action = "notice.acknowledge"
 	ActionAuditExport     Action = "audit.export"
 	ActionCheckpointRead  Action = "checkpoint.read"
 	ActionCheckpointAck   Action = "checkpoint.acknowledge"
@@ -133,6 +134,7 @@ var rules = map[Action]rule{
 	ActionBlockClaimsRead: {anyRole: []auth.Role{auth.RoleReviewer}, doc: "§34.2 B read own block claims (CDD_REVIEW)"},
 
 	ActionNoticeRead:     {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin, auth.RoleRelier}, doc: "§24.3 read own notices"},
+	ActionNoticeAck:      {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin, auth.RoleRelier}, doc: "§8.4 acknowledge own notice"},
 	ActionAuditExport:    {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§24.3 export own audit"},
 	ActionCheckpointRead: {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§24.3 read own audit checkpoints"},
 	ActionCheckpointAck:  {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§30.20 acknowledge own audit checkpoint"},

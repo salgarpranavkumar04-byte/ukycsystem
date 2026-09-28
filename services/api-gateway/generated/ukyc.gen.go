@@ -1879,6 +1879,17 @@ type ManualReviewResolutionRequest struct {
 // ManualReviewResolutionRequestResolution VERIFIED or REJECTED resolve the review; RECHECK runs a check again as its next attempt; RESCORE scores again once new evidence exists.
 type ManualReviewResolutionRequestResolution string
 
+// NoticeView A notice in the recipient's own vocabulary: its link, its block, its credential. What happened is a type and a reason class, never the issuer's own reason code or records.
+type NoticeView struct {
+	AcknowledgedAt *time.Time         `json:"acknowledged_at,omitempty"`
+	CreatedAt      time.Time          `json:"created_at"`
+	NoticeId       openapi_types.UUID `json:"notice_id"`
+	NoticeType     string             `json:"notice_type"`
+	ReasonClass    *string            `json:"reason_class,omitempty"`
+	SubjectId      openapi_types.UUID `json:"subject_id"`
+	SubjectType    string             `json:"subject_type"`
+}
+
 // OvdClaimsView defines model for OvdClaimsView.
 type OvdClaimsView struct {
 	DocumentNumber *string `json:"document_number,omitempty"`
@@ -2555,6 +2566,18 @@ type SuspendIdentityBlockParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// ListNoticesParams defines parameters for ListNotices.
+type ListNoticesParams struct {
+	// Unacknowledged Only notices not yet acknowledged.
+	Unacknowledged *bool `form:"unacknowledged,omitempty" json:"unacknowledged,omitempty"`
+	Limit          *int  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// AcknowledgeNoticeParams defines parameters for AcknowledgeNotice.
+type AcknowledgeNoticeParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
 // ReadOvdClaimsParams defines parameters for ReadOvdClaims.
 type ReadOvdClaimsParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
@@ -2842,6 +2865,12 @@ type ServerInterface interface {
 	// GetIssuanceJob One of the caller's issuance jobs
 	// (GET /api/v1/issuance-jobs/{job_id})
 	GetIssuanceJob(w http.ResponseWriter, r *http.Request, jobId JobId)
+	// ListNotices Notices this institution has been sent, newest first
+	// (GET /api/v1/notices)
+	ListNotices(w http.ResponseWriter, r *http.Request, params ListNoticesParams)
+	// AcknowledgeNotice Acknowledge a notice
+	// (POST /api/v1/notices/{notice_id}/acknowledge)
+	AcknowledgeNotice(w http.ResponseWriter, r *http.Request, noticeId openapi_types.UUID, params AcknowledgeNoticeParams)
 	// GetOvd Document record metadata; claim names and masked number only
 	// (GET /api/v1/ovds/{ovd_id})
 	GetOvd(w http.ResponseWriter, r *http.Request, ovdId OvdId)
@@ -5023,6 +5052,106 @@ func (siw *ServerInterfaceWrapper) GetIssuanceJob(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// ListNotices operation middleware
+func (siw *ServerInterfaceWrapper) ListNotices(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListNoticesParams
+
+	// ------------- Optional query parameter "unacknowledged" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "unacknowledged", r.URL.Query(), &params.Unacknowledged, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "unacknowledged"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "unacknowledged", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListNotices(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AcknowledgeNotice operation middleware
+func (siw *ServerInterfaceWrapper) AcknowledgeNotice(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "notice_id" -------------
+	var noticeId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "notice_id", r.PathValue("notice_id"), &noticeId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "notice_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AcknowledgeNoticeParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AcknowledgeNotice(w, r, noticeId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetOvd operation middleware
 func (siw *ServerInterfaceWrapper) GetOvd(w http.ResponseWriter, r *http.Request) {
 
@@ -6004,6 +6133,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/admin/trust/keys/{key_id}/reject", wrapper.RejectSigningKey)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/admin/trust/keys/{key_id}/compromise", wrapper.DeclareSigningKeyCompromise)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/trust/registry/entries", wrapper.ListRegistryEntries)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/notices", wrapper.ListNotices)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/notices/{notice_id}/acknowledge", wrapper.AcknowledgeNotice)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/trust/registry/checkpoints/latest", wrapper.GetLatestRegistryCheckpoint)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/issuance-jobs", wrapper.RequestIssuance)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/issuance-jobs/{job_id}", wrapper.GetIssuanceJob)
@@ -7664,6 +7795,87 @@ func (response GetIssuanceJobdefaultJSONResponse) VisitGetIssuanceJobResponse(w 
 	return err
 }
 
+type ListNoticesRequestObject struct {
+	Params ListNoticesParams
+}
+
+type ListNoticesResponseObject interface {
+	VisitListNoticesResponse(w http.ResponseWriter) error
+}
+
+type ListNotices200JSONResponse struct {
+	Notices []NoticeView `json:"notices"`
+}
+
+func (response ListNotices200JSONResponse) VisitListNoticesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNoticesdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListNoticesdefaultJSONResponse) VisitListNoticesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeNoticeRequestObject struct {
+	NoticeId openapi_types.UUID `json:"notice_id"`
+	Params   AcknowledgeNoticeParams
+}
+
+type AcknowledgeNoticeResponseObject interface {
+	VisitAcknowledgeNoticeResponse(w http.ResponseWriter) error
+}
+
+type AcknowledgeNotice200JSONResponse NoticeView
+
+func (response AcknowledgeNotice200JSONResponse) VisitAcknowledgeNoticeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeNoticedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response AcknowledgeNoticedefaultJSONResponse) VisitAcknowledgeNoticeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetOvdRequestObject struct {
 	OvdId OvdId `json:"ovd_id"`
 }
@@ -8579,6 +8791,12 @@ type StrictServerInterface interface {
 	// GetIssuanceJob One of the caller's issuance jobs
 	// (GET /api/v1/issuance-jobs/{job_id})
 	GetIssuanceJob(ctx context.Context, request GetIssuanceJobRequestObject) (GetIssuanceJobResponseObject, error)
+	// ListNotices Notices this institution has been sent, newest first
+	// (GET /api/v1/notices)
+	ListNotices(ctx context.Context, request ListNoticesRequestObject) (ListNoticesResponseObject, error)
+	// AcknowledgeNotice Acknowledge a notice
+	// (POST /api/v1/notices/{notice_id}/acknowledge)
+	AcknowledgeNotice(ctx context.Context, request AcknowledgeNoticeRequestObject) (AcknowledgeNoticeResponseObject, error)
 	// GetOvd Document record metadata; claim names and masked number only
 	// (GET /api/v1/ovds/{ovd_id})
 	GetOvd(ctx context.Context, request GetOvdRequestObject) (GetOvdResponseObject, error)
@@ -9900,6 +10118,59 @@ func (sh *strictHandler) GetIssuanceJob(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetIssuanceJobResponseObject); ok {
 		if err := validResponse.VisitGetIssuanceJobResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListNotices operation middleware
+func (sh *strictHandler) ListNotices(w http.ResponseWriter, r *http.Request, params ListNoticesParams) {
+	var request ListNoticesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListNotices(ctx, request.(ListNoticesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListNotices")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListNoticesResponseObject); ok {
+		if err := validResponse.VisitListNoticesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AcknowledgeNotice operation middleware
+func (sh *strictHandler) AcknowledgeNotice(w http.ResponseWriter, r *http.Request, noticeId openapi_types.UUID, params AcknowledgeNoticeParams) {
+	var request AcknowledgeNoticeRequestObject
+
+	request.NoticeId = noticeId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AcknowledgeNotice(ctx, request.(AcknowledgeNoticeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AcknowledgeNotice")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AcknowledgeNoticeResponseObject); ok {
+		if err := validResponse.VisitAcknowledgeNoticeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
