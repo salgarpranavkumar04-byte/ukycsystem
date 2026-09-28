@@ -16,10 +16,12 @@ import (
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
+	"ukyc/services/api-gateway/internal/domain/reliance"
 	"ukyc/services/api-gateway/internal/domain/transfer"
 	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/idempotency"
+	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/checkpoint"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
 	"ukyc/services/api-gateway/internal/reconcile"
@@ -54,6 +56,10 @@ type sweeps struct {
 	transfers  *transfer.Service
 	validator  *transfer.Validator
 	deliveries *transfer.Deliveries
+	// links expires reliance past its validity and closes it past its
+	// retention; app applies those moves.
+	links *reliance.Links
+	app   *applier.Applier
 }
 
 const (
@@ -114,6 +120,15 @@ func jobs(unit time.Duration, s sweeps) []Job {
 			Job{Name: "transfer-delivery", Every: unit, Run: s.makeDeliveriesAvailable},
 			Job{Name: "delivery-expiry", Every: 6 * unit, Run: s.expireDeliveries},
 			Job{Name: "delivery-invalidation", Every: 2 * unit, Run: s.invalidateDeliveries})
+	}
+	if s.links != nil && s.app != nil {
+		all = append(all,
+			Job{Name: "link-expiry", Every: 6 * unit, Run: func(ctx context.Context) (int, error) {
+				return s.links.ExpireDue(ctx, s.app, s.tenants, batch)
+			}},
+			Job{Name: "link-closure", Every: 60 * unit, Run: func(ctx context.Context) (int, error) {
+				return s.links.CloseDue(ctx, s.app, s.tenants, batch)
+			}})
 	}
 	if s.governance != nil {
 		// RETIRING keys become RETIRED once their grace window has passed

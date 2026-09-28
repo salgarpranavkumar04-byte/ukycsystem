@@ -108,6 +108,9 @@ type Stack struct {
 	Router  *reliance.Router
 	Notices *reliance.Notices
 	Limiter *ratelimit.Memory
+	// startedAt is when this stack was built: what the database held before it
+	// belongs to another test.
+	startedAt time.Time
 }
 
 // New builds a stack, or skips the test when no database is configured.
@@ -125,6 +128,7 @@ func New(t testing.TB) *Stack {
 	}
 
 	s := &Stack{Pool: pool, Script: &Script{answers: map[string]Answer{}}}
+	must(t, pool.QueryRow(context.Background(), `SELECT now()`).Scan(&s.startedAt))
 	k := func(p string) []byte { return []byte("testenv-" + p + "-key-0123456789abcdefghijklmnopqr") }
 	s.Digests, err = digest.NewKeyring(1, map[string][]byte{
 		digest.PurposeEvent: k("event"), digest.PurposeAudit: k("audit"), digest.PurposeIndex: k("index"), digest.PurposeScoring: k("scoring"),
@@ -151,9 +155,13 @@ func New(t testing.TB) *Stack {
 		MaxAge: 365 * 24 * hour, MinQualityPPM: 600_000,
 	})
 	must(t, err)
+	s.Platform, err = trust.PlatformTenant(context.Background(), pool)
+	must(t, err)
+	s.Links, err = reliance.NewLinks(pool, s.Digests, s.Platform, "svc_reuse")
+	must(t, err)
 	s.Blocks, err = identityblock.NewBlocks(s.App, pool, s.Keys, s.Digests, "svc_orchestrator", identityblock.Options{
 		CDDInterval: map[identityblock.RiskCategory]time.Duration{identityblock.RiskLow: hour, identityblock.RiskMedium: hour, identityblock.RiskHigh: hour},
-	}, s.References.BlockDependent(), credential.BlockDependent("svc_issuance"))
+	}, s.References.BlockDependent(), credential.BlockDependent("svc_issuance"), s.Links.BlockDependent())
 	must(t, err)
 	s.Consents, err = consent.NewConsents(s.App, pool, "svc_orchestrator", s.References.ConsentDependent(),
 		credential.ConsentDependent("svc_issuance"))
@@ -179,8 +187,6 @@ func New(t testing.TB) *Stack {
 	s.Root, err = signing.NewLocalSigner("platform/trust_root/v1", signing.PurposeTrustRoot, rootKey)
 	must(t, err)
 	s.Roots = []trust.Root{{KeyID: s.Root.KeyID(), Public: s.Root.PublicKey()}}
-	s.Platform, err = trust.PlatformTenant(context.Background(), pool)
-	must(t, err)
 	registryID := "testenv-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
 	s.Registry, err = trust.NewLog(s.App, pool, s.Signer, s.Roots, registryID, s.Platform, "svc_trust")
 	must(t, err)
@@ -237,8 +243,6 @@ func New(t testing.TB) *Stack {
 	snapshots, err := trust.NewSnapshotProvider(verifierPool, registryID, s.Roots)
 	must(t, err)
 	intake, err := reuse.NewIntake(pool, s.Deliveries, snapshots, s.Policies, "dev", "svc_checks")
-	must(t, err)
-	s.Links, err = reliance.NewLinks(pool, s.Digests, s.Platform, "svc_reuse")
 	must(t, err)
 	s.Reuse, err = reuse.NewOnboarding(pool, s.Deliveries, s.Blocks, s.Links)
 	must(t, err)
@@ -367,6 +371,14 @@ func (s *Stack) Relying(t testing.TB, tn Tenant, version, relying string) {
 // own — which keeps a test to its own rows in a shared database.
 func (s *Stack) Route(t testing.TB, tenants ...uuid.UUID) int {
 	t.Helper()
+	// The platform's tenant is shared by every test in the database, and other
+	// tests leave their own unrouted messages in it. Anything queued before this
+	// stack existed belongs to a test that has finished, and this worker would
+	// otherwise spend its batches on it.
+	_, err := s.Pool.Exec(context.Background(), `
+		UPDATE outbox SET published_at = now()
+		 WHERE published_at IS NULL AND tenant_id = ANY($1) AND created_at < $2`, tenants, s.startedAt)
+	must(t, err)
 	worker, err := outbox.NewWorker(s.Pool, outbox.Config{Name: "testenv-router-" + uuid.NewString()[:8],
 		Tenants: tenants, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}, s.Router.Handlers())
 	must(t, err)

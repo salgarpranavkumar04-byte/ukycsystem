@@ -37,7 +37,7 @@ the end of the sprint:
 | 3 | T-GR-03, T-GR-04 | ✅ **Link creation.** On `VERIFIED`: the block activated (or referenced for `LINK_ONLY`), the link inserted `ACTIVE`, its basis appended, the router mapping written — one transaction, no API. A second reuse for the same pair appends a basis and extends `reliance_valid_until` rather than creating a second link; an `EXPIRED` link is renewed. The relier's policy section for reuse (`reuse_onboarding`) |
 | 4 | T-GR-05, T-GR-06 | ✅ **Notices and routing.** A platform consumer of the issuer's outbox derives notices into the relier's tenant in the same transaction as consuming the event: revoked, suspended, reinstated, superseded, and the key-compromise notice with its SUSPECT window. The default relier action per §8.4. `GET /api/v1/notices` and `POST /api/v1/notices/{id}/acknowledge`. The issuer's own transaction reads no link and receives no count |
 | 5 | T-GR-07, T-GR-08 | ✅ **The relier's own links, and the holder's.** `GET /api/v1/reliance-links?block_id=`, `GET /api/v1/reliance-links/{id}` with its basis, and suspend, reinstate and revoke with reasons. The holder channel's consent history (`GET /api/v1/holder/sessions/current/consents`) and the link challenge (`POST /api/v1/holder/reliance-challenges`), which suspends the link. The visibility matrix (§8.3) as tests |
-| 6 | T-GR-09, EP-retention | **Ends.** A consent withdrawn or a relier block closed moves its links to `RETENTION_ONLY` and the router mapping inactive; the sweeps expire links past `reliance_valid_until` and close them past `retention_until`. Withdrawal's notice to the recipient, carried from Sprint 1.6 |
+| 6 | T-GR-09, EP-retention | ✅ **Ends.** A consent withdrawn or a relier block closed moves its links to `RETENTION_ONLY` and the router mapping inactive; the sweeps expire links past `reliance_valid_until` and close them past `retention_until`. Withdrawal's notice to the recipient, carried from Sprint 1.6 |
 | 7 | Gate 1B items | **Drill, docs, review.** A committed drill with the real binaries: Bank A issues, Bank B transfers and onboards on it, the link exists and Bank A cannot see it; then a revocation at Bank A that reaches Bank B as a notice, a holder challenge, and a withdrawal. Mutation checks. Docs as built. The pass against the design before the sprint is called done |
 
 **Practical note on Batch 1 (foundations).**
@@ -247,6 +247,28 @@ the end of the sprint:
 - **Mutation checks.** 12, all killed. One was not expressible and was dropped rather than left as a
   survivor: the API cannot act on another institution's link because the tenant is part of the lock the
   kernel takes, not a check this code performs.
+
+**Practical note on Batch 6 (ends).**
+
+- **Three ways a link ends, and none of them is a deletion.** The holder takes their consent back; the
+  relier closes or revokes the block the reliance was about; or the reliance simply runs out. The first
+  two leave the link `RETENTION_ONLY` — kept, relied on by nobody — because a relier still has to be able
+  to say what it once relied on and why. The third expires it, and a later sweep closes it when its
+  retention has passed. The provenance survives closure: a closed link still has its basis rows.
+- **Withdrawal** is routed, not cascaded in the holder's own transaction: which institutions relied on a
+  consent is not something the holder's request needs to know, and the consent is withdrawn whether or not
+  the links follow in the same instant. Each relier is told (`CONSENT_WITHDRAWN`, class `HOLDER_DECISION`).
+- **The block cascade** uses the kernel's existing `identityblock.Dependent`, so the links move in the
+  block's own unit, locked with it in the canonical order — no new mechanism. A **suspended** block leaves
+  its links alone: a block suspended while something is looked into is still the relier's customer. The
+  cascade is recorded as the platform's act, not the institution's: the relier closed its block, and the
+  platform, following that, stopped relying.
+- **The sweeps** take the tenants a deployment serves, like every other sweep here, and a move something
+  else made first is left where it now is rather than forced.
+- **One equivalent mutant, recorded.** Widening the closure sweep to `EXPIRED` links changes nothing: an
+  expired link has no retention date (only being kept sets one), and the machine has no `EXPIRED → CLOSED`
+  transition, so the sweep's own refusal is the machine's.
+- **Mutation checks.** 11: 10 killed, 1 equivalent as above.
 
 ## Decisions Recorded Up Front
 

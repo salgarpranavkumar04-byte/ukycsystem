@@ -400,6 +400,12 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         block and its own link), the link's append-only history, retention and de-routing at the ends,
         and the holder's own consent history (G5) with the challenge that suspends a link. §8.3's
         visibility matrix as tests. `verify.sh` 806 + 42; 12 of 12 mutations caught.
+  - [x] Batch 6: ends. A withdrawn consent or a closed (or revoked) relier block moves the links to
+        `RETENTION_ONLY` with a retention date and stops routing to them; a suspended block leaves them
+        alone. Withdrawal is routed like every other notice, so the holder's request learns nothing about
+        who relied. The sweeps expire links past their validity and close them past their retention, per
+        tenant. `verify.sh` 810 + 42; 11 mutations, 10 killed and one equivalent (the machine refuses what
+        it would have allowed).
 
 ## Decisions Log
 

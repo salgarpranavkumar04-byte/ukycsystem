@@ -33,6 +33,8 @@ import (
 const (
 	CredentialTopic = "credential"
 	SigningKeyTopic = "signing_key"
+	// ConsentTopic carries the holder's own decisions about what they allowed.
+	ConsentTopic = "consent"
 )
 
 // Notice types (§8.4).
@@ -85,6 +87,7 @@ func (r *Router) Handlers() map[string]outbox.Handler {
 	return map[string]outbox.Handler{
 		CredentialTopic: r.Credential,
 		SigningKeyTopic: r.SigningKey,
+		ConsentTopic:    r.Consent,
 	}
 }
 
@@ -176,6 +179,19 @@ func (r *Router) revocationClass(ctx context.Context, credentialID uuid.UUID) (s
 		return ClassMaterialChange, nil
 	}
 	return ClassIssuerRevoked, nil
+}
+
+// Consent routes a holder's withdrawal: the reliance that rested on it is kept
+// and no longer relied on, and the relier is told (§24's cascade).
+func (r *Router) Consent(ctx context.Context, m outbox.Message) error {
+	e, err := r.event(ctx, m.EventID)
+	if err != nil {
+		return err
+	}
+	if e.eventType != "ConsentWithdrawn" {
+		return nil
+	}
+	return r.WithdrawnConsent(ctx, e.aggregateID, e.id)
 }
 
 // SigningKey routes a key revocation: the credentials receipted in the

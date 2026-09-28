@@ -224,13 +224,24 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		return nil, err
 	}
 	year := 365 * 24 * time.Hour
+	// The reliance graph is built before the blocks, because a block that is
+	// closed or revoked ends the reliance recorded about it, in the same unit.
+	platformTenant, err := trust.PlatformTenant(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
+	links, err := reliance.NewLinks(pool, digests, platformTenant, actor)
+	if err != nil {
+		return nil, err
+	}
+	links.WithRetention(5 * year)
 	blocks, err := identityblock.NewBlocks(app, pool, keys, digests, actor, identityblock.Options{
 		// Institution policy that requires legal review (Phase 6); development defaults.
 		CDDInterval: map[identityblock.RiskCategory]time.Duration{
 			identityblock.RiskLow: 10 * year, identityblock.RiskMedium: 8 * year, identityblock.RiskHigh: 2 * year,
 		},
 		Retention: 5 * year,
-	}, references.BlockDependent(), credential.BlockDependent(issuanceActor))
+	}, references.BlockDependent(), credential.BlockDependent(issuanceActor), links.BlockDependent())
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +304,6 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		verifierPool *pgxpool.Pool
 		reuseEffects *reuse.Onboarding
 		router       *reliance.Router
-		links        *reliance.Links
 	)
 	if s.RegistryID != "" {
 		if s.TrustAgent.URL == "" {
@@ -365,13 +375,6 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		providers = append(providers, intake)
 		routes[verification.EvidenceCredentialReuse] = reuse.IntakeProviderID
 
-		platform, err := trust.PlatformTenant(ctx, pool)
-		if err != nil {
-			return nil, err
-		}
-		if links, err = reliance.NewLinks(pool, digests, platform, actor); err != nil {
-			return nil, err
-		}
 		if reuseEffects, err = reuse.NewOnboarding(pool, deliveries, blocks, links); err != nil {
 			return nil, err
 		}
@@ -498,6 +501,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		materials: materials, checkpoints: checkpoints, idempotency: idem, leases: sweeper, registry: trustLog,
 		registryCadence: s.RegistryCheckpoint, governance: gov, reconciler: reconciler, issuer: issuer, policies: policies,
 		statuses: statuses, publisher: publisher, transfers: transfers, validator: validator, deliveries: deliveries,
+		links: links, app: app,
 	})
 	return svc, nil
 }
