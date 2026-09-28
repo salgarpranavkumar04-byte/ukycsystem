@@ -221,6 +221,22 @@ The only creation path is Bank B's `ONBOARDING_REUSE` Verification Session trans
 There is **no API to create a link** directly. A DB trigger rejects inserts whose basis does not reference
 a `DELIVERED` transfer and a `VERIFIED` reuse session of the same relying institution (invariant I11).
 
+**As built (Sprint 1.7).** The block is activated first, on its own, as an initial onboarding's is; the
+link, its basis and the router mapping are written **in the same unit as the session's move to
+`VERIFIED`, after that move**, because the I11 trigger refuses a basis whose reuse session has not
+verified. So a link cannot exist without the decision behind it, and a session cannot reach `VERIFIED`
+while the graph refuses its link — the unit rolls back, the session stays `DECISION_MADE`, and the error
+says why. The link's terms (upstream assurance, reliance validity, the holder check's method and class)
+are taken from the intake's own evidence rather than from the issuer's rows, so each traces to the record
+that justified it.
+
+**Open question, raised by the same batch.** A block onboarded by reuse has no document of its own, so its
+`lookup_index` is computed over the identifying claims it does have. It is therefore **not comparable**
+with a directly-onboarded block's index for the same person, and the unique constraint will not catch a
+duplicate across the two origins. `LINK_ONLY` is the path that avoids it. Whether the index's definition
+should change, or a claim-fingerprint duplicate check should run for reuse, needs a decision before
+Phase 5's matching work.
+
 ### 8.6 Traversal
 
 **Phase 1 has no graph traversal.** The complete set of graph queries is:

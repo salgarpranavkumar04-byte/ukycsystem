@@ -6,9 +6,9 @@ and CI are pending.** Plan and review in `docs/phase-1/sprint-1.4-plan.md`. **Sp
 P1.8 verifier) built: all 8 batches committed locally, reviewed against the design; not yet pushed**, plan,
 review and retrospective in `docs/phase-1/sprint-1.5-plan.md`. **Sprint 1.6 (P1.9 holder channel and consent,
 P1.10 transfer) complete (2026-09-26)**, review, design pass and retrospective in
-`docs/phase-1/sprint-1.6-plan.md`. **Sprint 1.7 (P1.11 reuse onboarding and the reliance graph) IN
-PROGRESS**, plan and batch notes in `docs/phase-1/sprint-1.7-plan.md`. Next after it: Sprint 1.8 (P1.12
-liveness adapter, P1.14 KYC change propagation).
+`docs/phase-1/sprint-1.6-plan.md`. **Sprint 1.7 (P1.11 reuse onboarding and the reliance graph) complete
+(2026-09-29)**, review, design pass and retrospective in `docs/phase-1/sprint-1.7-plan.md`. Next: Sprint
+1.8 (P1.12 liveness adapter, P1.14 KYC change propagation).
 Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness adapter), ask the product owner
 for the current liveness engine path._
 
@@ -355,7 +355,7 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
 - [x] **Sprint 1.6 complete (2026-09-26)** — review, design pass and retrospective in
       `docs/phase-1/sprint-1.6-plan.md`. A person verified once at Bank A can be accepted by Bank B,
       with the holder in the middle and neither bank learning what it should not.
-- [ ] Sprint 1.7 — P1.11 (reuse onboarding and the reliance graph), 7 batches. Plan:
+- [x] Sprint 1.7 — P1.11 (reuse onboarding and the reliance graph), 7 batches. Plan:
       `docs/phase-1/sprint-1.7-plan.md`. Branch `feature/phase-1b-sprint-1.7-reliance`, stacked on the
       Sprint 1.6 branch.
   - [x] Batch 1: foundations. The Reliance Link machine (§30.11; the Phase 5 states reserved, not built)
@@ -400,12 +400,27 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         block and its own link), the link's append-only history, retention and de-routing at the ends,
         and the holder's own consent history (G5) with the challenge that suspends a link. §8.3's
         visibility matrix as tests. `verify.sh` 806 + 42; 12 of 12 mutations caught.
+  - [x] Batch 7: drill, docs, review. `scripts/drills/reuse.sh` (55 checks with the real binaries) runs
+        the whole of it: Bank B onboards on a delivery, the link exists and Bank A cannot see it, the
+        holder reads their own consent history and challenges a link, Bank A's revocation arrives as a
+        notice, and the withdrawal ends the reliance. The drill found three faults no unit test could:
+        the service never drove reuse sessions at all (its sweeper knew only the full onboarding's
+        states), the issuance drill's policy edit broke on the new section, and a one-second wait for the
+        signing agent was too short on a cold binary. Docs as built. `verify.sh` 810 + 42; drills 25/25,
+        23/23, 32/32 and 55/55.
   - [x] Batch 6: ends. A withdrawn consent or a closed (or revoked) relier block moves the links to
         `RETENTION_ONLY` with a retention date and stops routing to them; a suspended block leaves them
         alone. Withdrawal is routed like every other notice, so the holder's request learns nothing about
         who relied. The sweeps expire links past their validity and close them past their retention, per
         tenant. `verify.sh` 810 + 42; 11 mutations, 10 killed and one equivalent (the machine refuses what
         it would have allowed).
+
+- [x] **Sprint 1.7 complete (2026-09-29)** — review, design pass and retrospective in
+      `docs/phase-1/sprint-1.7-plan.md`. Bank B can onboard its customer on a delivery it received, and
+      the reliance that results is Bank B's own record: Bank A never learns of it, the holder can see and
+      challenge it, and nothing about it is ever deleted. Open question for the design: a block onboarded
+      by reuse has no document, so its lookup index is not comparable with a directly onboarded block's,
+      and a duplicate can exist between the two origins.
 
 ## Decisions Log
 

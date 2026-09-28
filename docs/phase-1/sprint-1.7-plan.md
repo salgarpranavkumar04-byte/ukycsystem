@@ -38,7 +38,7 @@ the end of the sprint:
 | 4 | T-GR-05, T-GR-06 | ✅ **Notices and routing.** A platform consumer of the issuer's outbox derives notices into the relier's tenant in the same transaction as consuming the event: revoked, suspended, reinstated, superseded, and the key-compromise notice with its SUSPECT window. The default relier action per §8.4. `GET /api/v1/notices` and `POST /api/v1/notices/{id}/acknowledge`. The issuer's own transaction reads no link and receives no count |
 | 5 | T-GR-07, T-GR-08 | ✅ **The relier's own links, and the holder's.** `GET /api/v1/reliance-links?block_id=`, `GET /api/v1/reliance-links/{id}` with its basis, and suspend, reinstate and revoke with reasons. The holder channel's consent history (`GET /api/v1/holder/sessions/current/consents`) and the link challenge (`POST /api/v1/holder/reliance-challenges`), which suspends the link. The visibility matrix (§8.3) as tests |
 | 6 | T-GR-09, EP-retention | ✅ **Ends.** A consent withdrawn or a relier block closed moves its links to `RETENTION_ONLY` and the router mapping inactive; the sweeps expire links past `reliance_valid_until` and close them past `retention_until`. Withdrawal's notice to the recipient, carried from Sprint 1.6 |
-| 7 | Gate 1B items | **Drill, docs, review.** A committed drill with the real binaries: Bank A issues, Bank B transfers and onboards on it, the link exists and Bank A cannot see it; then a revocation at Bank A that reaches Bank B as a notice, a holder challenge, and a withdrawal. Mutation checks. Docs as built. The pass against the design before the sprint is called done |
+| 7 | Gate 1B items | ✅ **Drill, docs, review.** A committed drill with the real binaries: Bank A issues, Bank B transfers and onboards on it, the link exists and Bank A cannot see it; then a revocation at Bank A that reaches Bank B as a notice, a holder challenge, and a withdrawal. Mutation checks. Docs as built. The pass against the design before the sprint is called done |
 
 **Practical note on Batch 1 (foundations).**
 
@@ -270,6 +270,27 @@ the end of the sprint:
   transition, so the sweep's own refusal is the machine's.
 - **Mutation checks.** 11: 10 killed, 1 equivalent as above.
 
+**Practical note on Batch 7 (drill, docs, review).**
+
+- **`scripts/drills/reuse.sh`**, 55 checks with the real binaries: Bank A issues, the holder presents to
+  Bank B, Bank B onboards on what it received, and then everything that changes a reliance afterwards —
+  the holder's own consent history, a challenge, Bank A's revocation arriving as a notice, and the
+  withdrawal that ends it. It reuses the transfer drill's setup and stands on its own database and ports.
+- **What the drill found that the tests did not.**
+  - **Reuse sessions were never driven.** The service's session sweeper selected sessions in the full
+    onboarding's states, and a `CREATED` session only when it had a document. A reuse session has no
+    document, so nothing ever advanced it: the API created it and it sat there. Unit tests drive sessions
+    explicitly, so only a running deployment could show this. The sweeper now drives the reuse states, and
+    expires them.
+  - **The issuance drill's policy edit broke on a new section.** It inserted `cdd_refresh` before a
+    comment line that was no longer the end of the onboarding block. It now anchors on the block's end
+    rather than on a comment, so adding a section to the fixture cannot silently produce an invalid
+    policy.
+  - A one-second sleep for the signing agent was enough on a warm binary and not on a cold one; the drill
+    waits for the port.
+- **Docs as built**: the README's reuse section, 12 §34.2 groups E and G, 02 §8.5's ordering note and the
+  open question about the lookup index across origins, and 10 §30.11's reinstate row.
+
 ## Decisions Recorded Up Front
 
 | Topic | Decision |
@@ -282,14 +303,90 @@ the end of the sprint:
 | Reserved Phase 5 states | `PROPOSED`, `MATCH_EVIDENCE_PENDING` and `REJECTED` are in neither the machine nor the DB CHECK. `MATCH_DERIVED` links need their own ADR |
 | Liveness | Still stand-in. Before P1.12, ask the product owner for the engine path |
 
+## Sprint Review
+
+**Delivered (2026-09-29):** all seven batches, in seven commits — `e97921a`, `47e88dc`, `8759af0`,
+`5b2b243`, `f286199`, `ac3fd7f`, and this one.
+
+- **The sprint goal is met.** Bank B can finish onboarding its customer on a delivery it received, and
+  the connection that results is a record Bank B owns, Bank A cannot see, and the holder can see and
+  challenge:
+  - The platform's intake verifies the delivery as a relier must, and Bank B's own policy decides.
+  - On VERIFIED, Bank B's block holds the disclosed claims and its graph holds one link — written in the
+    same transaction as the decision, after it, because the database refuses a basis before then.
+  - A second presentation of the same lineage extends that link rather than making another; a link the
+    relier has suspended is not revived by one.
+  - Bank A's revocations, suspensions, reinstatements and key compromises reach Bank B as coarse notices
+    about Bank B's own link, with the platform's default action already applied — and Bank A is told
+    nothing in return, which the drill checks by looking in its tenant and finding nothing.
+  - The holder sees every institution that received their credential, and can say of any link that it was
+    not them.
+  - A withdrawn consent or a closed block leaves the link kept and relied on by nobody; the sweeps expire
+    and close links as their dates pass. Nothing is deleted.
+- **Scale.** 33 migrations; 69 API routes; 22 machines in the conformance suite; 47 packages (810 tests)
+  and 42 under the dev tag; four process drills — the trust registry (25), issuance (23), the transfer
+  (32) and reuse (55).
+- **Mutation checks this sprint.** 96 across the batches: 94 killed, one recorded as equivalent (the
+  machine refuses what the widened sweep would have allowed) and one not expressible (the API cannot act
+  on another institution's link, because the tenant is part of the lock the kernel takes).
+
+**The pass against the design.** Section by section, every row and field: built, or recorded with a
+reason.
+
+| Section | Result |
+|---|---|
+| 02 §8.1–8.2 What a link is, and is not | Built. The link is the relier's, directional and presentation-derived; no traversal exists, and the only cross-institution reference is the opaque lineage ref |
+| 02 §8.3 Visibility matrix | Built and tested row by row: the relier sees its own, the issuer nothing, the holder every recipient of their own credential |
+| 02 §8.4 Status-notice routing | Built, all five rows. The router is a separate platform consumer; notices carry a class, never the issuer's own reason code. `reliance_notices` in the design's text is `institution_notices` here (batch 1), one table serving every institution's notices |
+| 02 §8.5 Link creation | Built, with the ordering recorded as built: the block first, then the link with the session's move to VERIFIED in one unit. §8.5 asks for all of it in one transaction; the I11 trigger is what makes the weaker ordering sound |
+| 02 §8.6 Traversal (G1–G5) | Built as the five queries and nothing else. G4 is the router's alone and has no API |
+| 02 §9.1–9.2 Link semantics and record | Built. Every recommended field is either a column or a basis row; `holder_verification_assurance` is method/provider class/level, with no numeric confidence |
+| 02 §9.3 Link types | `CREDENTIAL_RELIANCE` and `EXISTING_CUSTOMER_LINK` built; `MATCH_DERIVED` and its three states remain absent from the machine and the CHECK |
+| 02 §9.4 Q13 (a second presentation) | Built: one link, another basis, a longer reliance — never a shorter one |
+| 03 §11.3, §11.5, §13.3 Intake and its evidence | Built. `CREDENTIAL_REUSE_INTAKE` produces `CREDENTIAL_REUSE` in the `ONBOARDING_REUSE` context; the VERIFIED effects are the block and the link |
+| 09 §28.2 HG-REUSE-INTAKE | Built, with the four conditions the design names, each with a test that reaches it |
+| 09 §28.3 Policy configuration | Built as `reuse_onboarding` (purposes + `claims` + `link_only`), recorded in the design as accepted since this sprint |
+| 09 §27.3 Scoring input | Amended as built: the required feature set is per session type, because a reuse session has no document, capture or match of its own |
+| 10 §30.4 REUSE rows | Built: `CREATED → REUSE_EVIDENCE_PENDING → REUSE_EVIDENCE_VERIFIED → SCORING → DECISION_MADE → VERIFIED`, with the hard-gate failure path and expiry |
+| 10 §30.11 Reliance Link | Built row by row, restated as a test both ways round. One amendment: the reinstate row admits `SYS:router`, for the one case §8.4 gives it |
+| 11 §31 Event model | Built: routing is a separate consumer of the issuer's outbox, and a redelivery writes nothing new |
+| 11 §33 Data model | Built. `reliance_router_map` is `reliance_routes` here, with `tenant_id` holding the relier's tenant as the design's `relier_tenant_id` means it; `reliance_link_events` carries `from_state`/`to_state` rather than one `event_type`, which is strictly more |
+| 12 §34.2 E and G | Built, with the as-built notes written into the contract |
+
+**Deferred, with reasons.**
+
+- **The lookup index across origins** (02 §8.5's new open question): a reuse block and a directly
+  onboarded block for one person do not collide, so a duplicate can exist between them. `LINK_ONLY` is
+  the path that avoids it; the definition needs a decision before Phase 5's matching work.
+- **Webhooks for notices** stay Phase 2, as the design says. Notices are pulled.
+- **`MATCH_DERIVED` links, blind indexes and traversal** stay Phase 5, untouched.
+
+## Retrospective
+
+- **The drill earned its place again.** Every unit test drove sessions by hand, so nothing showed that a
+  running deployment never advanced a reuse session at all. One drill run found it, and two other
+  latent faults beside it. The lesson from Sprint 1.6 holds: a batch is not finished by its tests.
+- **Mutation testing keeps finding the tests' blind spots rather than the code's.** Of 96 mutants, the
+  ones that survived first time were nearly all cases where two checks covered each other — a refusal
+  reached for the wrong reason, a redelivery test that never redelivered, an assertion that compared a
+  class with an identical reason code. Separating them cost a few lines each and made the tests say what
+  they meant.
+- **The design's own tension is worth recording.** §8.4 gives the platform a default action on a
+  reinstatement; §30.11 gave reinstatement to the relier and governance alone. Building both showed the
+  gap, and the narrower rule — the router clears only what it suspended — is now in the machine, the
+  code and the design.
+- **What to carry into Sprint 1.8.** The liveness adapter (P1.12) needs the engine's current path from
+  the product owner before anything is integrated, and the KYC change propagation (P1.14) will touch the
+  same notice routing this sprint built.
+
 ## Definition of Done (Sprint 1.7)
 
-- [ ] Every batch committed with `verify.sh` green
-- [ ] The Reliance Link machine in the conformance suite
-- [ ] T-GR-01…09 green, and E2E-02 as a drill
-- [ ] A reviewed pass against the design before the sprint is called done: 02 §8–9, 03 §13 (reuse intake),
+- [x] Every batch committed with `verify.sh` green
+- [x] The Reliance Link machine in the conformance suite
+- [x] T-GR-01…09 green, and E2E-02 as a drill (`scripts/drills/reuse.sh`, 55 checks)
+- [x] A reviewed pass against the design before the sprint is called done: 02 §8–9, 03 §13 (reuse intake),
       09 §28 (reuse), 10 §30.4 (reuse rows) and §30.11, 11 §31 (routing) and §33, 12 §34.2 E and G
-- [ ] `docs/phase-status.md` and this plan updated as built
+- [x] `docs/phase-status.md` and this plan updated as built
 
 ## Out of Scope
 
