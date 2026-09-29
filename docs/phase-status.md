@@ -1,14 +1,15 @@
 # uKYC — Project Phase Status
 
-_Last updated: 2026-09-19 — **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** by product-owner acceptance.
+_Last updated: 2026-09-30 — **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** by product-owner acceptance.
 **Phase 1B IN PROGRESS: Sprint 1.4 (P1.6, trust registry and signing agents) complete and pushed; its PR
 and CI are pending.** Plan and review in `docs/phase-1/sprint-1.4-plan.md`. **Sprint 1.5 (P1.7 issuance,
 P1.8 verifier) built: all 8 batches committed locally, reviewed against the design; not yet pushed**, plan,
 review and retrospective in `docs/phase-1/sprint-1.5-plan.md`. **Sprint 1.6 (P1.9 holder channel and consent,
 P1.10 transfer) complete (2026-09-26)**, review, design pass and retrospective in
 `docs/phase-1/sprint-1.6-plan.md`. **Sprint 1.7 (P1.11 reuse onboarding and the reliance graph) complete
-(2026-09-29)**, review, design pass and retrospective in `docs/phase-1/sprint-1.7-plan.md`. Next: Sprint
-1.8 (P1.14 KYC change propagation), planned in `docs/phase-1/sprint-1.8-plan.md`. **P1.12 (liveness
+(2026-09-29)**, review, design pass and retrospective in `docs/phase-1/sprint-1.7-plan.md`. **Sprint 1.8
+(P1.14 KYC change propagation) under way: batch 1 of 7 (foundations — the three machines and migration
+000034) committed**, plan and batch notes in `docs/phase-1/sprint-1.8-plan.md`. **P1.12 (liveness
 adapter) is held at the product owner's request until they give the current engine's path** (asked and
 answered 2026-09-29: start with P1.14).
 Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness adapter), ask the product owner
@@ -28,7 +29,9 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 ```
 Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-16)
 Phase 1A — Core Onboarding Skeleton            COMPLETE (gate passed 2026-09-18)
-Phase 1B — Reusable Credential Core            IN PROGRESS — Sprints 1.4–1.6 done; next 1.7 (P1.11, P1.14)
+Phase 1B — Reusable Credential Core            IN PROGRESS — Sprints 1.4–1.7 done (P1.6–P1.11);
+                                               Sprint 1.8 (P1.14) batch 1 of 7 done; P1.12 held for the
+                                               engine path; then P1.13 and Gate 1B
 Phase 2 — Core Hardening                       LOCKED
 Phase 3 — AI/ML Platform                       LOCKED
 Phase 4 — Mock Ecosystem                       LOCKED
@@ -428,6 +431,12 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
       Branch `feature/phase-1b-sprint-1.8-change-propagation`, stacked on the Sprint 1.7 branch. P1.12
       (liveness) is deliberately not in it: the product owner holds the current engine elsewhere and asked
       to be consulted first.
+  - [x] Batch 1 — foundations. The change (§D), propagation (§E) and notification (§F) machines in the
+        conformance suite, and migration 000034: `credentials.lineage_seq` with a database-enforced
+        lineage order that rests on no clock, `kyc_changes` with one open change per block,
+        `change_propagations` (one per source event), append-only `propagation_dependents` where a
+        dependent left out must say why, `change_notifications` and `dependent_states`. 29 mutants, all
+        killed; three found real gaps in the tests. `verify.sh` green (817 + 42).
 
 ## Decisions Log
 

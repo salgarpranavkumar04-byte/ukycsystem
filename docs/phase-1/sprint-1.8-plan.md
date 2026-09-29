@@ -37,13 +37,69 @@ before. By the end of the sprint:
 
 | # | Serves | Batch |
 |---|---|---|
-| 1 | T-SM (three machines), T-KC-02 (database half) | **Foundations.** The KYC change machine (§D), the propagation machine (§E) and the notification machine (§F) in the conformance suite. Migration: `kyc_changes`, `change_propagations`, `propagation_dependents`, `change_notifications`, `dependent_states`, and `credentials.lineage_seq` + `supersedes_credential_id` with the constraint that a successor's sequence is exactly its predecessor's + 1 |
+| 1 | T-SM (three machines), T-KC-02 (database half) | ✅ **Foundations.** The KYC change machine (§D), the propagation machine (§E) and the notification machine (§F) in the conformance suite. Migration: `kyc_changes`, `change_propagations`, `propagation_dependents`, `change_notifications`, `dependent_states`, and `credentials.lineage_seq` + `supersedes_credential_id` with the constraint that a successor's sequence is exactly its predecessor's + 1 |
 | 2 | T-KC-16, T-KC-17 | **The issuer's change.** `POST /api/v1/identity-blocks/{block_id}/changes` and its read; validation against the institution's policy; the change-scoped `CDD_REFRESH` session; consuming that session's outcome; the block version; and the three ends — `CHANGE_REJECTED`, `REVERIFICATION_FAILED`, `NO_REISSUANCE_REQUIRED`. One open change per block |
 | 3 | T-KC-01, T-KC-02, T-KC-03 | **Re-issuance and the hand-off.** An issuance job per affected lineage carrying `supersedes` and the next sequence; material changes revoking the predecessor at once; non-material ones superseding it in the same unit as the successor; `KYCIdentityChanged` committed with it. History proved immutable: V1, C1 and the earlier decisions byte-identical before and after |
 | 4 | T-KC-04, T-KC-09, T-KC-14 | **Impact analysis.** The platform's propagation record, started by `KYCIdentityChanged` and by the status events Sprint 1.7 already routes. Every dependent considered and recorded with its eligibility reason (§G.1); notifications created for the eligible; an older unacknowledged notification for the same lineage and link superseded. The issuer's blindness tested by looking in its tenant and finding nothing |
 | 5 | T-KC-05, T-KC-07, T-KC-08, T-KC-10 | **The relier's inbox.** `GET /api/v1/change-notifications` in sequence order, `GET /{id}` (first fetch → `DELIVERED`), and `POST /{id}/acknowledge` with an outcome and a `lineage_seq`. `dependent_states` upserted under the sequence rule, so a stale acknowledgement never lowers what was applied. The notice carries names and never values, intersected with what this relier was disclosed |
 | 6 | T-KC-06, T-KC-11, T-KC-13 | **Retrieval and the ends.** The holder's standing `UPDATE_DELIVERY` consent and its authorization; `POST /{id}/retrieve` with every release re-check and the lineage-continuity check; refusal without it. The acknowledgement window: the sweeper expiring notifications and timing out the propagation, the stale report, and a late acknowledgement still accepted. Revocations propagate with no retrieval and cannot be opted out of |
 | 7 | T-KC-12, T-KC-15, Gate 1B | **Drill, docs, review.** A committed drill with the real binaries: Bank A changes an address, Bank B is notified, retrieves, verifies and applies; a material change; a relier that never answers. A transfer of C1 in flight when C1 is superseded fails closed. Mutation checks. Docs as built. The pass against the design before the sprint is called done |
+
+**Practical note on Batch 1 (foundations).**
+
+- **Three machines, because the flow has three owners.** `internal/domain/kycchange` holds §D as
+  `Machine` (11 states), §E as `PropagationMachine` (9) and §F as `NotificationMachine` (8), registered
+  as the conformance suite's 23rd, 24th and 25th. The issuer's change ends at `NEW_CREDENTIAL_ISSUED`;
+  the platform's propagation begins from that event, and the issuer has no window on it.
+  - Each design table is restated in a test both ways round — every row present, nothing present that is
+    not a row — and the ends that are not the happy one are named: a change that is not allowed, a
+    re-verification that does not verify, and a change that touches no credential each stop somewhere of
+    their own, and none of them alters the block.
+  - **The actor sets are the record's integrity.** Fetching and acknowledging are the relier's *alone*
+    (asserted as exactly one actor kind, not merely "a relier may"): an outcome is the relier's statement
+    about its own customer, and a service that could make it could forge it. The propagation admits no
+    institution, relier or holder at all. An institution records a change to its own customer but does
+    not declare its own hand-off.
+- **A deviation, recorded.** §F draws a self-loop on `RETRY_PENDING`. The kernel reserves re-entry for
+  initial states, and a state that re-entered itself on every attempt would fill the event stream with
+  news of nothing having changed, so a further failed attempt raises `attempts` and pushes `available_at`
+  on a row that is already retrying. The code says so and a test asserts the transition is absent.
+- **Migration 000034.**
+  - `credentials.lineage_seq`, with a recursive-CTE backfill down the existing `supersedes` chains — the
+    chain is the source, never the issuance time — and `UNIQUE (lineage_id, lineage_seq)`.
+  - A `BEFORE INSERT` trigger: a credential that supersedes nothing is the first of its lineage, and a
+    successor sits exactly one place after the credential it names, in that credential's own lineage
+    (§A.2 rule 3). **Ordering never rests on a clock**, so a drifting one cannot reorder what succeeded
+    what. The issuance pipeline reads the number from the predecessor rather than counting, and the
+    database refuses any other.
+  - `kyc_changes` with one open change per block as a partial unique index (§C.1): two changes to one
+    customer at once would race to append a version, and the second would be deciding on what the first
+    had not yet recorded. `change_seq` orders a block's changes, once each and for good.
+  - `change_propagations`, one per `source_event_id`, so a redelivered message starts nothing new;
+    `propagation_dependents`, **append-only**, where a dependent left out must carry a reason, because
+    "who was not told, and why" is a question a system that records only the eligible cannot answer;
+    `change_notifications`, one per dependent per propagation, where an acknowledgement is whole or
+    absent; and `dependent_states`, keyed by `applied_lineage_seq`. Exercised up, down and up again.
+- **Tests.** The three tables row by row, the actor rules, and against the database: a lineage's order
+  enforced case by case (a skipped place, a reused one, a credential that claims to be first, one that
+  leaves its lineage, two successors racing on one predecessor), every one of §D's four ends freeing the
+  block for the next change, and what a propagation considered kept as written. A `testenv.Linked` helper
+  delivers a credential and onboards a relier on it, so everything that needs a row in the reliance graph
+  — impact analysis, notices, the inbox — can ask for one.
+- **Mutation checks.** 29, all killed: 16 against the machines and 13 against the migration, the latter
+  run by weakening one rule in the live schema and putting it back. Three found real gaps:
+  - The relier's actor set could be widened to admit the service, and nothing objected — so a service
+    could have acknowledged on a relier's behalf. The test now requires those two triggers to name the
+    relier and nobody else.
+  - `propagation_dependents`' "ineligible must say why" rule and `change_notifications`' acknowledgement
+    pairing had no case at all: the test that claimed to cover them only checked the source-event
+    uniqueness above them. Both now have one, as do the append-only rule and one-notice-per-dependent.
+  - The one-open-change index was *masking* `kyc_changes_seq_unique`: the only same-number case had a
+    change open, so either rule could have refused it and dropping the constraint survived. The test now
+    ends every change first, then reuses a number, which only the constraint can refuse.
+- **Also in this batch.** `testenv.Route` drained the outbox for a fixed 20 rounds, which the full suite
+  under `-race` could exhaust while other tests fed the shared platform tenant; it now stops when nothing
+  this stack had queued by the call is left, rather than when the shared table falls quiet.
 
 ## Decisions Recorded Up Front
 

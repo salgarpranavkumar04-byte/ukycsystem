@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/transfer"
 )
 
@@ -127,4 +128,35 @@ func randomNonce() string {
 		panic("testenv: " + err.Error())
 	}
 	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// Relied is a relier that has onboarded a customer on a delivered credential:
+// a block of its own, and one reliance link on the issuer's lineage.
+type Relied struct {
+	Transferred
+	// SessionID is the relier's ONBOARDING_REUSE session.
+	SessionID uuid.UUID
+	// RelierBlockID is the block that session provisioned, and LinkID the link
+	// its verification created.
+	RelierBlockID uuid.UUID
+	LinkID        uuid.UUID
+}
+
+// Linked delivers a credential to a relier and onboards on it, which is what
+// puts a row in the reliance graph. Everything that asks who relied on a
+// lineage — change propagation, notices, the relier's inbox — needs one.
+func (s *Stack) Linked(t testing.TB, issuer IssuingTenant, relier Tenant, person string) Relied {
+	t.Helper()
+	ctx := context.Background()
+	delivered := s.Delivered(t, issuer, relier, person)
+	s.Retrieve(t, relier, delivered.TransferID)
+	created, err := s.Orchestrator.CreateReuseSession(ctx, onboarding.ReuseRequest{TenantID: relier.ID,
+		InstitutionID: relier.InstitutionID, TransferID: delivered.TransferID, Subtype: onboarding.SubtypeClaims,
+		Principal: "prin_relier", CommandID: uuid.NewString()})
+	must(t, err)
+	s.Drive(t, relier, created.SessionID)
+	r := Relied{Transferred: delivered, SessionID: created.SessionID, RelierBlockID: created.BlockID}
+	must(t, s.Pool.QueryRow(ctx, `SELECT link_id FROM reliance_links WHERE relier_block_id = $1`,
+		created.BlockID).Scan(&r.LinkID))
+	return r
 }

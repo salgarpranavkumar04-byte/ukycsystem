@@ -379,20 +379,36 @@ func (s *Stack) Route(t testing.TB, tenants ...uuid.UUID) int {
 		UPDATE outbox SET published_at = now()
 		 WHERE published_at IS NULL AND tenant_id = ANY($1) AND created_at < $2`, tenants, s.startedAt)
 	must(t, err)
+	// Other tests are writing to that shared tenant while this one runs, so the
+	// work to do is what was queued by now; a message this worker's own handlers
+	// go on to write is not an event of the issuer's to route.
+	boundary := time.Now()
 	worker, err := outbox.NewWorker(s.Pool, outbox.Config{Name: "testenv-router-" + uuid.NewString()[:8],
 		Tenants: tenants, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}, s.Router.Handlers())
 	must(t, err)
 	handled := 0
-	for range 20 {
+	for range 50 {
 		n, err := worker.RunOnce(context.Background())
 		must(t, err)
 		handled += n
-		if n == 0 {
+		if n == 0 || !s.queued(t, tenants, boundary) {
 			return handled
 		}
 	}
 	t.Fatal("testenv: the outbox did not drain")
 	return handled
+}
+
+// queued reports whether any message these tenants had queued by the boundary
+// is still unpublished.
+func (s *Stack) queued(t testing.TB, tenants []uuid.UUID, boundary time.Time) bool {
+	t.Helper()
+	var left int
+	must(t, s.Pool.QueryRow(context.Background(), `
+		SELECT count(*) FROM outbox
+		 WHERE published_at IS NULL AND tenant_id = ANY($1) AND created_at <= $2`,
+		tenants, boundary).Scan(&left))
+	return left > 0
 }
 
 // ReusePurposes replaces a tenant's policy with one that onboards by reuse for
