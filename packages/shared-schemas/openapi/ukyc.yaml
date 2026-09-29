@@ -270,6 +270,46 @@ paths:
         '200': { $ref: '#/components/responses/IdentityBlock' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/identity-blocks/{block_id}/changes:
+    post:
+      summary: Record a change to this institution's own customer, and re-verify it
+      description: >-
+        18 §D. The change names its type and the claim names it changes — never a value. The block must be
+        ACTIVE and have no open change. What the platform then tells the institutions that relied on the
+        old answer is not on this record and has no route: an issuer never learns who relied on it.
+      operationId: CreateKycChange
+      parameters: [{ $ref: '#/components/parameters/BlockId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KycChangeRequest' }
+      responses:
+        '201':
+          description: The change as it now stands
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycChangeView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/identity-blocks/{block_id}/changes/{change_id}:
+    get:
+      summary: One change of this institution's own customer
+      operationId: GetKycChange
+      parameters:
+        - { $ref: '#/components/parameters/BlockId' }
+        - name: change_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The change
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycChangeView' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/audit/checkpoints/latest:
     get:
       summary: The tenant's latest signed audit checkpoint
@@ -1626,6 +1666,46 @@ components:
         basis: { type: string, enum: [AUTOMATED, MANUAL_REVIEW] }
         policy_version: { type: string }
         decided_at: { type: string, format: date-time }
+
+    KycChangeRequest:
+      description: >-
+        What changed about a customer, in names only. The claims a type may change are the institution's
+        own policy (kyc_change.types); a claim outside its type's list is refused.
+      type: object
+      required: [source, change_type, claims]
+      properties:
+        source:
+          type: string
+          enum: [CUSTOMER_REQUEST, CDD_REFRESH_DIFFERENCE, SOURCE_REVOKED, DUPLICATE_ROUTED_BY_REVIEWER, UPSTREAM_CREDENTIAL_UPDATE]
+        change_type: { type: string, pattern: '^[A-Z][A-Z0-9_]*$' }
+        claims:
+          description: Claim names this change touches. Never a claim value.
+          type: array
+          minItems: 1
+          items: { type: string, pattern: '^[a-z][a-z0-9_]*$' }
+
+    KycChangeView:
+      description: >-
+        A change as its own institution sees it: the issuer's states only, ending at the hand-off to the
+        platform. Nothing here names or counts an institution that relied on the credential.
+      type: object
+      required: [change_id, block_id, change_seq, source, change_type, claims, state]
+      properties:
+        change_id: { type: string, format: uuid }
+        block_id: { type: string, format: uuid }
+        change_seq: { type: integer }
+        source: { type: string }
+        change_type: { type: string }
+        claims: { type: array, items: { type: string } }
+        state: { type: string }
+        reason_code: { type: string }
+        session_id:
+          description: The change-scoped CDD refresh, once it has been opened.
+          type: string
+          format: uuid
+        block_version_no: { type: integer }
+        changed_claims: { type: array, items: { type: string } }
+        material_change: { type: boolean }
 
     RelianceLinkView:
       description: >-

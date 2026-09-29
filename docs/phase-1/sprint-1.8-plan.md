@@ -38,7 +38,7 @@ before. By the end of the sprint:
 | # | Serves | Batch |
 |---|---|---|
 | 1 | T-SM (three machines), T-KC-02 (database half) | ✅ **Foundations.** The KYC change machine (§D), the propagation machine (§E) and the notification machine (§F) in the conformance suite. Migration: `kyc_changes`, `change_propagations`, `propagation_dependents`, `change_notifications`, `dependent_states`, and `credentials.lineage_seq` + `supersedes_credential_id` with the constraint that a successor's sequence is exactly its predecessor's + 1 |
-| 2 | T-KC-16, T-KC-17 | **The issuer's change.** `POST /api/v1/identity-blocks/{block_id}/changes` and its read; validation against the institution's policy; the change-scoped `CDD_REFRESH` session; consuming that session's outcome; the block version; and the three ends — `CHANGE_REJECTED`, `REVERIFICATION_FAILED`, `NO_REISSUANCE_REQUIRED`. One open change per block |
+| 2 | T-KC-16, T-KC-17 | ✅ **The issuer's change.** `POST /api/v1/identity-blocks/{block_id}/changes` and its read; validation against the institution's policy; the change-scoped `CDD_REFRESH` session; consuming that session's outcome; the block version; and the three ends — `CHANGE_REJECTED`, `REVERIFICATION_FAILED`, `NO_REISSUANCE_REQUIRED`. One open change per block |
 | 3 | T-KC-01, T-KC-02, T-KC-03 | **Re-issuance and the hand-off.** An issuance job per affected lineage carrying `supersedes` and the next sequence; material changes revoking the predecessor at once; non-material ones superseding it in the same unit as the successor; `KYCIdentityChanged` committed with it. History proved immutable: V1, C1 and the earlier decisions byte-identical before and after |
 | 4 | T-KC-04, T-KC-09, T-KC-14 | **Impact analysis.** The platform's propagation record, started by `KYCIdentityChanged` and by the status events Sprint 1.7 already routes. Every dependent considered and recorded with its eligibility reason (§G.1); notifications created for the eligible; an older unacknowledged notification for the same lineage and link superseded. The issuer's blindness tested by looking in its tenant and finding nothing |
 | 5 | T-KC-05, T-KC-07, T-KC-08, T-KC-10 | **The relier's inbox.** `GET /api/v1/change-notifications` in sequence order, `GET /{id}` (first fetch → `DELIVERED`), and `POST /{id}/acknowledge` with an outcome and a `lineage_seq`. `dependent_states` upserted under the sequence rule, so a stale acknowledgement never lowers what was applied. The notice carries names and never values, intersected with what this relier was disclosed |
@@ -100,6 +100,55 @@ before. By the end of the sprint:
 - **Also in this batch.** `testenv.Route` drained the outbox for a fixed 20 rounds, which the full suite
   under `-race` could exhaust while other tests fed the shared platform tenant; it now stops when nothing
   this stack had queued by the call is left, rather than when the shared table falls quiet.
+
+**Practical note on Batch 2 (the issuer's change).**
+
+- **A change is not an edit.** `Changes.Detect` records what an institution says changed about its own
+  customer — the type and the claim *names*, never a value — on an ACTIVE block with no open change. The
+  block's own lock orders it, so `change_seq` is read and written under the lock that the version append
+  also takes.
+- **The institution's policy says what it will change.** A new `kyc_change` policy section lists the
+  change types and, for each, the claims it may touch, with a rate limit per block. An institution with
+  no such section records no changes at all: re-verifying a customer and re-issuing what was signed is a
+  deliberate capability, not a default. A type that is not listed, a claim outside its type's list, a
+  block that has changed too often, and a policy with no `cdd_refresh` to re-verify through are each a
+  `CHANGE_REJECTED` with its reason on the record — an end, not an error, because nothing about the
+  customer changed.
+- **The re-verification is an ordinary CDD refresh**, in the institution's own tenant, under its own
+  policy, opened by the service and saying so (`created_by = SYS:svc_change`). The session knows nothing
+  of the change — a refresh is a refresh however it came to be asked for — and the change holds the
+  session, one to one. *(Deviation from §D.2, recorded: the design puts `change_id` on the session; the
+  pointer is on the change instead, under `UNIQUE (session_id)`, which is the same relation without a
+  column on the busiest table in the system.)*
+- **The change follows its session; it does not poll it.** A consumer of the institution's own outbox
+  reads the session's end and the block's new version. The two arrive **in either order** — the version is
+  appended inside the session's own verification — so whichever is second takes the change on, and the
+  version is read from the block's record rather than from either message. A session that was rejected,
+  expired or cancelled all mean one thing here: not verified, so nothing about the customer moves, and the
+  block is exactly as it was.
+- **What the new version means for what was signed.** A change ends at `NO_REISSUANCE_REQUIRED` when no
+  live credential of the block states a claim that changed. A **material** change touches every one of
+  them, whatever they state, because what changed is who the customer is rather than one field of them
+  (§D.3) — and the block's existing cascade has already revoked them by the time the change reads them,
+  so the query that finds "the credential a successor continues" admits a head this change itself revoked,
+  and no other. Re-issuance is batch 3; the change waits at `IDENTITY_BLOCK_VERSION_CREATED`.
+- **API.** `POST /api/v1/identity-blocks/{block_id}/changes` (onboarding role — the same principal that
+  onboarded the customer) and its read, both in the route table, the authorization matrix and the BOLA
+  suite. There is no route that lists an issuer's dependents, and nothing on this record names or counts
+  one.
+- **Mutation checks.** 20, 17 killed. Five found real gaps — a change with no claims named, an empty
+  claim list in the policy rule, who opened the refresh session, a policy with no refresh at all, and a
+  material change whose credential states none of the claims that changed (proved with a customer whose
+  identity document is replaced while their subject stays the same). Three survive, each because a second
+  mechanism already covers it, and each recorded rather than papered over:
+  - Removing the **block lock** leaves the partial unique index to refuse the second change, which maps to
+    the same `CHANGE_IN_PROGRESS`. The lock is what makes the refusal orderly rather than a race between
+    two constraints, and the concurrency test passes either way.
+  - `Allows` on a policy with **no change section** already refuses everything, because the zero value
+    lists no type.
+  - A **redelivered event** finds the same command id (`change:trigger:seq`) and replays as a no-op, so
+    the state guard in front of it is the second of two defences. The test proves the outcome — a
+    redelivery moves nothing — rather than which defence caught it.
 
 ## Decisions Recorded Up Front
 

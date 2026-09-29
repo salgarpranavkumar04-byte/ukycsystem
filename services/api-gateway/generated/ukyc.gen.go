@@ -711,6 +711,33 @@ func (e KeyRevocationRequestRevocationReason) Valid() bool {
 	}
 }
 
+// Defines values for KycChangeRequestSource.
+const (
+	CDDREFRESHDIFFERENCE      KycChangeRequestSource = "CDD_REFRESH_DIFFERENCE"
+	CUSTOMERREQUEST           KycChangeRequestSource = "CUSTOMER_REQUEST"
+	DUPLICATEROUTEDBYREVIEWER KycChangeRequestSource = "DUPLICATE_ROUTED_BY_REVIEWER"
+	SOURCEREVOKED             KycChangeRequestSource = "SOURCE_REVOKED"
+	UPSTREAMCREDENTIALUPDATE  KycChangeRequestSource = "UPSTREAM_CREDENTIAL_UPDATE"
+)
+
+// Valid indicates whether the value is a known member of the KycChangeRequestSource enum.
+func (e KycChangeRequestSource) Valid() bool {
+	switch e {
+	case CDDREFRESHDIFFERENCE:
+		return true
+	case CUSTOMERREQUEST:
+		return true
+	case DUPLICATEROUTEDBYREVIEWER:
+		return true
+	case SOURCEREVOKED:
+		return true
+	case UPSTREAMCREDENTIALUPDATE:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ManualReviewResolutionRequestResolution.
 const (
 	ManualReviewResolutionRequestResolutionRECHECK  ManualReviewResolutionRequestResolution = "RECHECK"
@@ -1892,6 +1919,36 @@ type KeyRevocationRequest struct {
 // KeyRevocationRequestRevocationReason defines model for KeyRevocationRequest.RevocationReason.
 type KeyRevocationRequestRevocationReason string
 
+// KycChangeRequest What changed about a customer, in names only. The claims a type may change are the institution's own policy (kyc_change.types); a claim outside its type's list is refused.
+type KycChangeRequest struct {
+	ChangeType string `json:"change_type"`
+
+	// Claims Claim names this change touches. Never a claim value.
+	Claims []string               `json:"claims"`
+	Source KycChangeRequestSource `json:"source"`
+}
+
+// KycChangeRequestSource defines model for KycChangeRequest.Source.
+type KycChangeRequestSource string
+
+// KycChangeView A change as its own institution sees it: the issuer's states only, ending at the hand-off to the platform. Nothing here names or counts an institution that relied on the credential.
+type KycChangeView struct {
+	BlockId        openapi_types.UUID `json:"block_id"`
+	BlockVersionNo *int               `json:"block_version_no,omitempty"`
+	ChangeId       openapi_types.UUID `json:"change_id"`
+	ChangeSeq      int                `json:"change_seq"`
+	ChangeType     string             `json:"change_type"`
+	ChangedClaims  *[]string          `json:"changed_claims,omitempty"`
+	Claims         []string           `json:"claims"`
+	MaterialChange *bool              `json:"material_change,omitempty"`
+	ReasonCode     *string            `json:"reason_code,omitempty"`
+
+	// SessionId The change-scoped CDD refresh, once it has been opened.
+	SessionId *openapi_types.UUID `json:"session_id,omitempty"`
+	Source    string              `json:"source"`
+	State     string              `json:"state"`
+}
+
 // LifecycleRequest defines model for LifecycleRequest.
 type LifecycleRequest struct {
 	ReasonCode string `json:"reason_code"`
@@ -2641,6 +2698,11 @@ type SelectCredentialParams struct {
 	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
 }
 
+// CreateKycChangeParams defines parameters for CreateKycChange.
+type CreateKycChangeParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
 // ReadIdentityBlockClaimsParams defines parameters for ReadIdentityBlockClaims.
 type ReadIdentityBlockClaimsParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
@@ -2825,6 +2887,9 @@ type DecideConsentJSONRequestBody = ConsentDecision
 // SelectCredentialJSONRequestBody defines body for SelectCredential for application/json ContentType.
 type SelectCredentialJSONRequestBody = ShareCodeRedemption
 
+// CreateKycChangeJSONRequestBody defines body for CreateKycChange for application/json ContentType.
+type CreateKycChangeJSONRequestBody = KycChangeRequest
+
 // ReadIdentityBlockClaimsJSONRequestBody defines body for ReadIdentityBlockClaims for application/json ContentType.
 type ReadIdentityBlockClaimsJSONRequestBody = ClaimsReadRequest
 
@@ -2986,6 +3051,12 @@ type ServerInterface interface {
 	// GetIdentityBlock Block state, current version and claim names; never claim values
 	// (GET /api/v1/identity-blocks/{block_id})
 	GetIdentityBlock(w http.ResponseWriter, r *http.Request, blockId BlockId)
+	// CreateKycChange Record a change to this institution's own customer, and re-verify it
+	// (POST /api/v1/identity-blocks/{block_id}/changes)
+	CreateKycChange(w http.ResponseWriter, r *http.Request, blockId BlockId, params CreateKycChangeParams)
+	// GetKycChange One change of this institution's own customer
+	// (GET /api/v1/identity-blocks/{block_id}/changes/{change_id})
+	GetKycChange(w http.ResponseWriter, r *http.Request, blockId BlockId, changeId openapi_types.UUID)
 	// ReadIdentityBlockClaims Decrypted block claims for a reviewer, under CDD_REVIEW; audited
 	// (POST /api/v1/identity-blocks/{block_id}/claims:read)
 	ReadIdentityBlockClaims(w http.ResponseWriter, r *http.Request, blockId BlockId, params ReadIdentityBlockClaimsParams)
@@ -4969,6 +5040,95 @@ func (siw *ServerInterfaceWrapper) GetIdentityBlock(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// CreateKycChange operation middleware
+func (siw *ServerInterfaceWrapper) CreateKycChange(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "block_id" -------------
+	var blockId BlockId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "block_id", r.PathValue("block_id"), &blockId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "block_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateKycChangeParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateKycChange(w, r, blockId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetKycChange operation middleware
+func (siw *ServerInterfaceWrapper) GetKycChange(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "block_id" -------------
+	var blockId BlockId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "block_id", r.PathValue("block_id"), &blockId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "block_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "change_id" -------------
+	var changeId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "change_id", r.PathValue("change_id"), &changeId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "change_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetKycChange(w, r, blockId, changeId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ReadIdentityBlockClaims operation middleware
 func (siw *ServerInterfaceWrapper) ReadIdentityBlockClaims(w http.ResponseWriter, r *http.Request) {
 
@@ -6548,6 +6708,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/identity-blocks/{block_id}/reinstate", wrapper.ReinstateIdentityBlock)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/identity-blocks/{block_id}/close", wrapper.CloseIdentityBlock)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/identity-blocks/{block_id}/revoke", wrapper.RevokeIdentityBlock)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/identity-blocks/{block_id}/changes", wrapper.CreateKycChange)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/identity-blocks/{block_id}/changes/{change_id}", wrapper.GetKycChange)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/audit/checkpoints/latest", wrapper.GetLatestAuditCheckpoint)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge", wrapper.AcknowledgeAuditCheckpoint)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/audit/records", wrapper.ListAuditRecords)
@@ -8066,6 +8228,87 @@ func (response GetIdentityBlockdefaultJSONResponse) VisitGetIdentityBlockRespons
 	return err
 }
 
+type CreateKycChangeRequestObject struct {
+	BlockId BlockId `json:"block_id"`
+	Params  CreateKycChangeParams
+	Body    *CreateKycChangeJSONRequestBody
+}
+
+type CreateKycChangeResponseObject interface {
+	VisitCreateKycChangeResponse(w http.ResponseWriter) error
+}
+
+type CreateKycChange201JSONResponse KycChangeView
+
+func (response CreateKycChange201JSONResponse) VisitCreateKycChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateKycChangedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response CreateKycChangedefaultJSONResponse) VisitCreateKycChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetKycChangeRequestObject struct {
+	BlockId  BlockId            `json:"block_id"`
+	ChangeId openapi_types.UUID `json:"change_id"`
+}
+
+type GetKycChangeResponseObject interface {
+	VisitGetKycChangeResponse(w http.ResponseWriter) error
+}
+
+type GetKycChange200JSONResponse KycChangeView
+
+func (response GetKycChange200JSONResponse) VisitGetKycChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetKycChangedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetKycChangedefaultJSONResponse) VisitGetKycChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ReadIdentityBlockClaimsRequestObject struct {
 	BlockId BlockId `json:"block_id"`
 	Params  ReadIdentityBlockClaimsParams
@@ -9497,6 +9740,12 @@ type StrictServerInterface interface {
 	// GetIdentityBlock Block state, current version and claim names; never claim values
 	// (GET /api/v1/identity-blocks/{block_id})
 	GetIdentityBlock(ctx context.Context, request GetIdentityBlockRequestObject) (GetIdentityBlockResponseObject, error)
+	// CreateKycChange Record a change to this institution's own customer, and re-verify it
+	// (POST /api/v1/identity-blocks/{block_id}/changes)
+	CreateKycChange(ctx context.Context, request CreateKycChangeRequestObject) (CreateKycChangeResponseObject, error)
+	// GetKycChange One change of this institution's own customer
+	// (GET /api/v1/identity-blocks/{block_id}/changes/{change_id})
+	GetKycChange(ctx context.Context, request GetKycChangeRequestObject) (GetKycChangeResponseObject, error)
 	// ReadIdentityBlockClaims Decrypted block claims for a reviewer, under CDD_REVIEW; audited
 	// (POST /api/v1/identity-blocks/{block_id}/claims:read)
 	ReadIdentityBlockClaims(ctx context.Context, request ReadIdentityBlockClaimsRequestObject) (ReadIdentityBlockClaimsResponseObject, error)
@@ -10718,6 +10967,67 @@ func (sh *strictHandler) GetIdentityBlock(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetIdentityBlockResponseObject); ok {
 		if err := validResponse.VisitGetIdentityBlockResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateKycChange operation middleware
+func (sh *strictHandler) CreateKycChange(w http.ResponseWriter, r *http.Request, blockId BlockId, params CreateKycChangeParams) {
+	var request CreateKycChangeRequestObject
+
+	request.BlockId = blockId
+	request.Params = params
+
+	var body CreateKycChangeJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateKycChange(ctx, request.(CreateKycChangeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateKycChange")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateKycChangeResponseObject); ok {
+		if err := validResponse.VisitCreateKycChangeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetKycChange operation middleware
+func (sh *strictHandler) GetKycChange(w http.ResponseWriter, r *http.Request, blockId BlockId, changeId openapi_types.UUID) {
+	var request GetKycChangeRequestObject
+
+	request.BlockId = blockId
+	request.ChangeId = changeId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetKycChange(ctx, request.(GetKycChangeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetKycChange")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetKycChangeResponseObject); ok {
+		if err := validResponse.VisitGetKycChangeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

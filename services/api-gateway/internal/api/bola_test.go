@@ -13,6 +13,7 @@ import (
 
 	"ukyc/services/api-gateway/internal/api"
 	"ukyc/services/api-gateway/internal/auth"
+	"ukyc/services/api-gateway/internal/domain/kycchange"
 )
 
 // bodies are valid request bodies for every mutating object route, so a refusal
@@ -47,6 +48,8 @@ var bodies = map[string]any{
 	"POST /api/v1/reliance-links/{link_id}/suspend":                                 map[string]any{"reason_code": "INTRUDER"},
 	"POST /api/v1/reliance-links/{link_id}/reinstate":                               map[string]any{"reason_code": "INTRUDER"},
 	"POST /api/v1/reliance-links/{link_id}/revoke":                                  map[string]any{"reason_code": "INTRUDER"},
+	"POST /api/v1/identity-blocks/{block_id}/changes": map[string]any{
+		"source": "CUSTOMER_REQUEST", "change_type": "ADDRESS_CHANGE", "claims": []string{"address"}},
 }
 
 var idPattern = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b\d+\b`)
@@ -86,13 +89,15 @@ func TestEveryObjectRouteHidesAnotherTenantsResources(t *testing.T) {
 	// link to the relier that made it.
 	notice := ownedNotice(t, w, block)
 	link := ownedLink(t, w, block)
+	// A change belongs to the institution whose customer changed.
+	change := ownedChange(t, w, block)
 	owned := map[string]string{"session_id": session, "ovd_id": ovd, "block_id": block, "checkpoint_seq": "2", "key_id": key,
 		"job_id": job, "credential_id": credential, "presentation_id": transferID, "notice_id": notice,
-		"link_id": link}
+		"link_id": link, "change_id": change}
 	absent := map[string]string{"session_id": uuid.NewString(), "ovd_id": uuid.NewString(), "block_id": uuid.NewString(),
 		"checkpoint_seq": "999999", "key_id": uuid.NewString() + ".credential_signing.v1", "job_id": uuid.NewString(),
 		"credential_id": uuid.NewString(), "presentation_id": uuid.NewString(), "notice_id": uuid.NewString(),
-		"link_id": uuid.NewString()}
+		"link_id": uuid.NewString(), "change_id": uuid.NewString()}
 
 	// The intruder: another tenant, every role the matrix has, and an
 	// institution that may issue and rely — so the credential and transfer
@@ -212,6 +217,19 @@ func ownedLink(t *testing.T, w *world, block string) string {
 		t.Fatalf("insert link: %v", err)
 	}
 	return id.String()
+}
+
+func ownedChange(t *testing.T, w *world, block string) string {
+	t.Helper()
+	ch, err := w.stack.Changes.Detect(context.Background(), kycchange.DetectRequest{
+		TenantID: w.tenant.ID, InstitutionID: w.tenant.InstitutionID, BlockID: uuid.MustParse(block),
+		Source: kycchange.SourceCustomerRequest, ChangeType: "ADDRESS_CHANGE", Claims: []string{"address"},
+		Principal: "prin_owner", CommandID: uuid.NewString(),
+	})
+	if err != nil {
+		t.Fatalf("record change: %v", err)
+	}
+	return ch.ChangeID.String()
 }
 
 // snapshot is everything an intruder's request could have changed.

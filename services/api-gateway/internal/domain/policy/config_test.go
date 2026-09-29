@@ -214,3 +214,35 @@ func TestMalformedPoliciesAreRefused(t *testing.T) {
 		})
 	}
 }
+
+// The change section says which changes this institution records, and which
+// claims each of them may touch (18 §C).
+func TestTheChangeSectionLoads(t *testing.T) {
+	p := devPolicy(t)
+	rules, ok := p.KYCChange()
+	if !ok {
+		t.Fatal("the dev policy records no changes")
+	}
+	for _, tc := range []struct {
+		name       string
+		changeType string
+		claims     []string
+		allowed    bool
+	}{
+		{"a listed type and its own claim", "ADDRESS_CHANGE", []string{"address"}, true},
+		{"a listed type and both its claims", "NAME_CHANGE", []string{"legal_name", "date_of_birth"}, true},
+		{"a claim of another type", "ADDRESS_CHANGE", []string{"legal_name"}, false},
+		{"one allowed claim and one not", "NAME_CHANGE", []string{"legal_name", "address"}, false},
+		{"a type the policy does not list", "NATIONALITY_CHANGE", []string{"nationality"}, false},
+		// A change that names nothing is not a change of everything: it says
+		// what was re-verified, and "nothing" is not an answer.
+		{"no claim at all", "ADDRESS_CHANGE", nil, false},
+	} {
+		if got := rules.Allows(tc.changeType, tc.claims); got != tc.allowed {
+			t.Errorf("%s: allowed=%v", tc.name, got)
+		}
+	}
+	if rules.RateLimit != 3 || rules.Window != 30*24*time.Hour {
+		t.Errorf("rate limit %d per %s", rules.RateLimit, rules.Window)
+	}
+}

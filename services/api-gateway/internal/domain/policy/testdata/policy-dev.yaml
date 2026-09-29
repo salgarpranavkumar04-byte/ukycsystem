@@ -63,6 +63,17 @@ reuse_onboarding:
       sla_hours: 72
       four_eyes: true
 
+# What this institution will record a change for (18 §C). A change re-verifies
+# a customer and re-issues what was signed, so which changes it makes is a
+# deliberate statement rather than a default.
+kyc_change:
+  types:
+    - { type: ADDRESS_CHANGE, claims: [address] }
+    - { type: NAME_CHANGE, claims: [legal_name, date_of_birth] }
+  rate_limit:
+    changes: 3
+    days: 30
+
 # What a VERIFIED onboarding issues (04 §14). Holder binding needs the block's
 # ACTIVE holder biometric reference; development onboarding enrolls none yet.
 issuance:

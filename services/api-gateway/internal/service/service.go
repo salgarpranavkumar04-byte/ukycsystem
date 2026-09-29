@@ -30,6 +30,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/custody"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
+	"ukyc/services/api-gateway/internal/domain/kycchange"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
@@ -405,6 +406,13 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		return nil, err
 	}
 
+	// A change re-verifies through an ordinary CDD refresh session, so it is
+	// built on the orchestrator it opens one with.
+	changes, err := kycchange.NewChanges(app, pool, policies, orch, actor)
+	if err != nil {
+		return nil, err
+	}
+
 	if len(s.InstitutionAgents) > 0 && trustLog == nil {
 		return nil, errors.New("service: institution agents sign credentials the trust registry receipts; set TRUST_REGISTRY_ID")
 	}
@@ -469,6 +477,11 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			handlers[topic] = h
 		}
 	}
+	// A change follows its own re-verification and the block version it
+	// produced, both of which arrive as the institution's own events.
+	for topic, h := range changes.Handlers() {
+		handlers[topic] = h
+	}
 	worker, err := outbox.NewWorker(pool, outbox.Config{
 		Name: "check-worker", Logger: s.Logger, Tenants: s.Tenants,
 	}, handlers)
@@ -489,7 +502,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			DB: pool, Orchestrator: orch, Consents: consents, Records: records,
 			Blocks: blocks, Checkpoints: checkpoints, Source: s.Source,
 			Governance: gov, Registry: trustLog, Issuer: issuer, Statuses: statuses, Transfers: transfers,
-			Deliveries: deliveries, Notices: notices, Links: links, App: app,
+			Deliveries: deliveries, Notices: notices, Links: links, App: app, Changes: changes,
 		}),
 		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
 		Agents: agents, Receipts: receipts, Issuer: issuer, Statuses: statuses, Publisher: publisher,

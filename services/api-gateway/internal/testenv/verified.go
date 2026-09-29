@@ -65,9 +65,63 @@ func (s *Stack) onboard(t testing.TB, tn Tenant, person string, create map[strin
 
 func (s *Stack) onboarding(t testing.TB, tn Tenant, person string, create map[string]any, enroll bool) (uuid.UUID, error) {
 	t.Helper()
+	call := s.caller(t, tn)
+	created := call(http.MethodPost, "/api/v1/verification-sessions", create, http.StatusCreated)
+	session := fmt.Sprint(created["session_id"])
+	return s.runSession(t, tn, person, uuid.MustParse(session), enroll, call)
+}
+
+// RunSession drives a session someone else opened — a change's own CDD refresh
+// — through the customer's part of it: the consents, the document, the capture
+// and the decision. The options vary the document it is run with, which is how
+// a test makes a refresh find something different from last time.
+func (s *Stack) RunSession(t testing.TB, tn Tenant, person string, sessionID uuid.UUID, with ...Document) error {
+	t.Helper()
+	_, err := s.runSession(t, tn, person, sessionID, false, s.caller(t, tn), with...)
+	return err
+}
+
+// Document varies the document a session is run with.
+type Document func(map[string]any)
+
+// OfType runs the session with a document of this type. A refresh that pulls a
+// different kind of document has changed the customer's primary identity
+// document, which is a material change.
+func OfType(documentType string) Document {
+	return func(body map[string]any) { body["document_type"] = documentType }
+}
+
+func (s *Stack) runSession(t testing.TB, tn Tenant, person string, sessionID uuid.UUID, enroll bool,
+	call func(method, path string, body any, want int) map[string]any, with ...Document) (uuid.UUID, error) {
+	t.Helper()
+	session := sessionID.String()
+	call(http.MethodPost, "/api/v1/verification-sessions/"+session+"/consents", map[string]any{
+		"consent_type": "SOURCE_DOCUMENT_FETCH", "text_version": "fetch-v1", "valid_until": "2099-01-01T00:00:00Z",
+	}, http.StatusCreated)
+	if enroll {
+		call(http.MethodPost, "/api/v1/verification-sessions/"+session+"/consents", map[string]any{
+			"consent_type": "BIOMETRIC_REUSE_ENROLLMENT", "text_version": "enrollment-v1", "valid_until": "2099-01-01T00:00:00Z",
+		}, http.StatusCreated)
+	}
+	document := map[string]any{"subject_ref": person, "document_type": "DRIVING_LICENCE"}
+	for _, opt := range with {
+		opt(document)
+	}
+	call(http.MethodPost, "/api/v1/verification-sessions/"+session+"/ovd-sources", document, http.StatusCreated)
+	s.Drive(t, tn, sessionID)
+	call(http.MethodPost, "/api/v1/verification-sessions/"+session+"/captures", map[string]any{
+		"capture_ref": person + ":capture:" + uuid.NewString(),
+	}, http.StatusAccepted)
+	_, err := s.DriveErr(t, tn, sessionID)
+	return sessionID, err
+}
+
+// caller is the tenant's own onboarding client, as the helpers above use it.
+func (s *Stack) caller(t testing.TB, tn Tenant) func(method, path string, body any, want int) map[string]any {
+	t.Helper()
 	srv := s.Server(t)
 	key := s.Key(t, tn, auth.RoleOnboarding)
-	call := func(method, path string, body any, want int) map[string]any {
+	return func(method, path string, body any, want int) map[string]any {
 		t.Helper()
 		var reader io.Reader
 		if body != nil {
@@ -93,25 +147,6 @@ func (s *Stack) onboarding(t testing.TB, tn Tenant, person string, create map[st
 		_ = json.Unmarshal(raw, &out)
 		return out
 	}
-	created := call(http.MethodPost, "/api/v1/verification-sessions", create, http.StatusCreated)
-	session := fmt.Sprint(created["session_id"])
-	call(http.MethodPost, "/api/v1/verification-sessions/"+session+"/consents", map[string]any{
-		"consent_type": "SOURCE_DOCUMENT_FETCH", "text_version": "fetch-v1", "valid_until": "2099-01-01T00:00:00Z",
-	}, http.StatusCreated)
-	if enroll {
-		call(http.MethodPost, "/api/v1/verification-sessions/"+session+"/consents", map[string]any{
-			"consent_type": "BIOMETRIC_REUSE_ENROLLMENT", "text_version": "enrollment-v1", "valid_until": "2099-01-01T00:00:00Z",
-		}, http.StatusCreated)
-	}
-	call(http.MethodPost, "/api/v1/verification-sessions/"+session+"/ovd-sources", map[string]any{
-		"subject_ref": person, "document_type": "DRIVING_LICENCE",
-	}, http.StatusCreated)
-	s.Drive(t, tn, uuid.MustParse(session))
-	call(http.MethodPost, "/api/v1/verification-sessions/"+session+"/captures", map[string]any{
-		"capture_ref": person + ":capture:" + uuid.NewString(),
-	}, http.StatusAccepted)
-	_, err := s.DriveErr(t, tn, uuid.MustParse(session))
-	return uuid.MustParse(session), err
 }
 
 // Templates is the stack's template extractor: a template that names the

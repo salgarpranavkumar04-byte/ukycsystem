@@ -91,6 +91,9 @@ var Routes = map[string]RouteSpec{
 	"POST /api/v1/identity-blocks/{block_id}/close":       {Action: authz.ActionBlockClose, Idempotent: true, Object: true},
 	"POST /api/v1/identity-blocks/{block_id}/revoke":      {Action: authz.ActionBlockRevoke, Idempotent: true, Object: true},
 
+	"POST /api/v1/identity-blocks/{block_id}/changes":            {Action: authz.ActionChangeRecord, Idempotent: true, Object: true},
+	"GET /api/v1/identity-blocks/{block_id}/changes/{change_id}": {Action: authz.ActionChangeRead, Object: true},
+
 	"POST /api/v1/admin/institutions":                               {Action: authz.ActionInstitutionRegister, Idempotent: true, Platform: true},
 	"POST /api/v1/admin/institutions/{institution_id}/verification": {Action: authz.ActionInstitutionRegister, Idempotent: true, Platform: true},
 	"POST /api/v1/admin/institutions/{institution_id}/activate":     {Action: authz.ActionInstitutionApprove, Idempotent: true, Platform: true},

@@ -38,6 +38,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/custody"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
+	"ukyc/services/api-gateway/internal/domain/kycchange"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
@@ -107,6 +108,8 @@ type Stack struct {
 	Reuse   *reuse.Onboarding
 	Router  *reliance.Router
 	Notices *reliance.Notices
+	// Changes is an institution's own KYC changes.
+	Changes *kycchange.Changes
 	Limiter *ratelimit.Memory
 	// startedAt is when this stack was built: what the database held before it
 	// belongs to another test.
@@ -276,6 +279,8 @@ func New(t testing.TB) *Stack {
 		References: s.References, Templates: Templates{}, Reuse: s.Reuse,
 	}, onboarding.Config{Env: "dev", ActorID: "svc_orchestrator", Routes: routes})
 	must(t, err)
+	s.Changes, err = kycchange.NewChanges(s.App, pool, s.Policies, s.Orchestrator, "svc_change")
+	must(t, err)
 	return s
 }
 
@@ -317,6 +322,13 @@ reuse_onboarding:
     insufficient_evidence: { default: MANUAL_REVIEW }
     scoring: { model_version: score-stub-v0, use_score: false }
     manual_review: { sla_hours: 72, four_eyes: true }
+kyc_change:
+  types:
+    - { type: ADDRESS_CHANGE, claims: [address] }
+    - { type: NAME_CHANGE, claims: [legal_name] }
+    - { type: DOCUMENT_CHANGE, claims: [primary_ovd, ovd_references] }
+    - { type: CONTACT_CHANGE, claims: [address, subject_token] }
+  rate_limit: { changes: 5, days: 30 }
 %s`
 
 // relyingDefault is what a test relier accepts: any registered issuer, for any
@@ -383,8 +395,24 @@ func (s *Stack) Route(t testing.TB, tenants ...uuid.UUID) int {
 	// work to do is what was queued by now; a message this worker's own handlers
 	// go on to write is not an event of the issuer's to route.
 	boundary := time.Now()
-	worker, err := outbox.NewWorker(s.Pool, outbox.Config{Name: "testenv-router-" + uuid.NewString()[:8],
-		Tenants: tenants, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}, s.Router.Handlers())
+	return s.drain(t, "router", s.Router.Handlers(), tenants, boundary)
+}
+
+// Follow runs the change consumer over the institution's own outbox, as the
+// service's worker does: a change waits for its re-verification and for the
+// block version it produced, and both arrive as events.
+func (s *Stack) Follow(t testing.TB, tenants ...uuid.UUID) int {
+	t.Helper()
+	return s.drain(t, "changes", s.Changes.Handlers(), tenants, time.Now())
+}
+
+// drain runs one set of handlers over these tenants' outbox until the work that
+// was queued by the boundary is done.
+func (s *Stack) drain(t testing.TB, name string, handlers map[string]outbox.Handler, tenants []uuid.UUID,
+	boundary time.Time) int {
+	t.Helper()
+	worker, err := outbox.NewWorker(s.Pool, outbox.Config{Name: "testenv-" + name + "-" + uuid.NewString()[:8],
+		Tenants: tenants, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}, handlers)
 	must(t, err)
 	handled := 0
 	for range 50 {
@@ -422,6 +450,18 @@ func (s *Stack) ReusePurposes(t testing.TB, tn Tenant, version string, purposes 
 		t.Fatal("testenv: the policy template no longer lists reuse purposes")
 	}
 	raw = strings.Replace(raw, from, "  purposes: ["+strings.Join(purposes, ", ")+"]", 1)
+	pol, err := policy.Parse([]byte(raw), "dev")
+	must(t, err)
+	must(t, s.Policies.Add(pol))
+}
+
+// NoRefresh replaces a tenant's policy with one that configures no CDD refresh,
+// so nothing can re-verify a customer it has already onboarded.
+func (s *Stack) NoRefresh(t testing.TB, tn Tenant, version string) {
+	t.Helper()
+	raw := fmt.Sprintf(policyTemplate, tn.InstitutionID, "")
+	raw = strings.Replace(raw, "  cdd_refresh: *context\n", "", 1)
+	raw = strings.Replace(raw, "policy_version: policy-v1.0.0", "policy_version: "+version, 1)
 	pol, err := policy.Parse([]byte(raw), "dev")
 	must(t, err)
 	must(t, s.Policies.Add(pol))
@@ -488,7 +528,7 @@ func (s *Stack) Server(t testing.TB) *httptest.Server {
 		DB: s.Pool, Orchestrator: s.Orchestrator, Consents: s.Consents, Records: s.Records,
 		Blocks: s.Blocks, Checkpoints: s.Checkpoints, Source: s.Source,
 		Governance: s.Governance, Registry: s.Registry, Issuer: s.Issuer, Statuses: s.Statuses, Transfers: s.Transfers,
-		Deliveries: s.Deliveries, Notices: s.Notices, Links: s.Links, App: s.App,
+		Deliveries: s.Deliveries, Notices: s.Notices, Links: s.Links, App: s.App, Changes: s.Changes,
 	})
 	// Env "dev": the stack's server serves the development holder page, as a
 	// developer's own does.

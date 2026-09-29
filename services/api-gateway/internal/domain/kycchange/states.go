@@ -58,6 +58,7 @@ const (
 	ReasonNoClaimsNamed      = "NO_CLAIM_NAMES"
 	ReasonSessionNotVerified = "REVERIFICATION_NOT_VERIFIED"
 	ReasonBlockNotActive     = "BLOCK_NOT_ACTIVE"
+	ReasonNotStated          = "CHANGE_REASON_REQUIRED"
 )
 
 var (

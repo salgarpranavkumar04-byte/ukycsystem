@@ -15,6 +15,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/consent"
 	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
+	"ukyc/services/api-gateway/internal/domain/kycchange"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/reliance"
@@ -78,6 +79,8 @@ type Deps struct {
 	Notices *reliance.Notices
 	Links   *reliance.Links
 	App     *applier.Applier
+	// Changes records an institution's KYC changes to its own customers.
+	Changes *kycchange.Changes
 }
 
 // Handlers implements the generated server interface, except the health check.

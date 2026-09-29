@@ -48,6 +48,8 @@ const (
 	ActionBlockClose      Action = "block.close"
 	ActionBlockRevoke     Action = "block.revoke"
 	ActionBlockClaimsRead Action = "block.claims.read"
+	ActionChangeRecord    Action = "kyc_change.record"
+	ActionChangeRead      Action = "kyc_change.read"
 	ActionNoticeRead      Action = "notice.read"
 	ActionNoticeAck       Action = "notice.acknowledge"
 	ActionLinkRead        Action = "reliance_link.read"
@@ -134,6 +136,10 @@ var rules = map[Action]rule{
 	ActionBlockClose:      {anyRole: []auth.Role{auth.RoleIssuerAdmin}, doc: "§24.3 close own Identity Block"},
 	ActionBlockRevoke:     {anyRole: []auth.Role{auth.RoleIssuerAdmin}, doc: "§34.2 B revoke own Identity Block"},
 	ActionBlockClaimsRead: {anyRole: []auth.Role{auth.RoleReviewer}, doc: "§34.2 B read own block claims (CDD_REVIEW)"},
+	// A change re-verifies a customer and re-issues what was signed, so it is
+	// the onboarding principal's to record — the same one that onboarded them.
+	ActionChangeRecord: {anyRole: []auth.Role{auth.RoleOnboarding}, doc: "18 §J record a KYC change on own block"},
+	ActionChangeRead:   {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin}, doc: "18 §J read own KYC change"},
 
 	ActionNoticeRead: {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin, auth.RoleRelier}, doc: "§24.3 read own notices"},
 	ActionNoticeAck:  {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin, auth.RoleRelier}, doc: "§8.4 acknowledge own notice"},

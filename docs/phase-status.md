@@ -8,8 +8,8 @@ review and retrospective in `docs/phase-1/sprint-1.5-plan.md`. **Sprint 1.6 (P1.
 P1.10 transfer) complete (2026-09-26)**, review, design pass and retrospective in
 `docs/phase-1/sprint-1.6-plan.md`. **Sprint 1.7 (P1.11 reuse onboarding and the reliance graph) complete
 (2026-09-29)**, review, design pass and retrospective in `docs/phase-1/sprint-1.7-plan.md`. **Sprint 1.8
-(P1.14 KYC change propagation) under way: batch 1 of 7 (foundations — the three machines and migration
-000034) committed**, plan and batch notes in `docs/phase-1/sprint-1.8-plan.md`. **P1.12 (liveness
+(P1.14 KYC change propagation) under way: batches 1–2 of 7 (the three machines and migration 000034; the
+issuer's change and its re-verification) committed**, plan and batch notes in `docs/phase-1/sprint-1.8-plan.md`. **P1.12 (liveness
 adapter) is held at the product owner's request until they give the current engine's path** (asked and
 answered 2026-09-29: start with P1.14).
 Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness adapter), ask the product owner
@@ -30,7 +30,7 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-16)
 Phase 1A — Core Onboarding Skeleton            COMPLETE (gate passed 2026-09-18)
 Phase 1B — Reusable Credential Core            IN PROGRESS — Sprints 1.4–1.7 done (P1.6–P1.11);
-                                               Sprint 1.8 (P1.14) batch 1 of 7 done; P1.12 held for the
+                                               Sprint 1.8 (P1.14) batches 1–2 of 7 done; P1.12 held for the
                                                engine path; then P1.13 and Gate 1B
 Phase 2 — Core Hardening                       LOCKED
 Phase 3 — AI/ML Platform                       LOCKED
@@ -437,6 +437,12 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         `change_propagations` (one per source event), append-only `propagation_dependents` where a
         dependent left out must say why, `change_notifications` and `dependent_states`. 29 mutants, all
         killed; three found real gaps in the tests. `verify.sh` green (817 + 42).
+  - [x] Batch 2 — the issuer's change. `POST /api/v1/identity-blocks/{block_id}/changes` and its read; a
+        new `kyc_change` policy section (the types an institution records, the claims each may touch, a
+        rate limit); the change-scoped CDD refresh; a consumer of the institution's own outbox that
+        follows the session's end and the block's new version in either order; and the three ends —
+        rejected, not re-verified, and no credential to re-issue. 20 mutants, 17 killed and 3 recorded as
+        covered by a second mechanism. `verify.sh` green (835 + 42).
 
 ## Decisions Log
 
