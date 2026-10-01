@@ -39,7 +39,7 @@ before. By the end of the sprint:
 |---|---|---|
 | 1 | T-SM (three machines), T-KC-02 (database half) | ✅ **Foundations.** The KYC change machine (§D), the propagation machine (§E) and the notification machine (§F) in the conformance suite. Migration: `kyc_changes`, `change_propagations`, `propagation_dependents`, `change_notifications`, `dependent_states`, and `credentials.lineage_seq` + `supersedes_credential_id` with the constraint that a successor's sequence is exactly its predecessor's + 1 |
 | 2 | T-KC-16, T-KC-17 | ✅ **The issuer's change.** `POST /api/v1/identity-blocks/{block_id}/changes` and its read; validation against the institution's policy; the change-scoped `CDD_REFRESH` session; consuming that session's outcome; the block version; and the three ends — `CHANGE_REJECTED`, `REVERIFICATION_FAILED`, `NO_REISSUANCE_REQUIRED`. One open change per block |
-| 3 | T-KC-01, T-KC-02, T-KC-03 | **Re-issuance and the hand-off.** An issuance job per affected lineage carrying `supersedes` and the next sequence; material changes revoking the predecessor at once; non-material ones superseding it in the same unit as the successor; `KYCIdentityChanged` committed with it. History proved immutable: V1, C1 and the earlier decisions byte-identical before and after |
+| 3 | T-KC-01, T-KC-02, T-KC-03 | ✅ **Re-issuance and the hand-off.** An issuance job per affected lineage carrying `supersedes` and the next sequence; material changes revoking the predecessor at once; non-material ones superseding it in the same unit as the successor; `KYCIdentityChanged` committed with it. History proved immutable: V1, C1 and the earlier decisions byte-identical before and after |
 | 4 | T-KC-04, T-KC-09, T-KC-14 | **Impact analysis.** The platform's propagation record, started by `KYCIdentityChanged` and by the status events Sprint 1.7 already routes. Every dependent considered and recorded with its eligibility reason (§G.1); notifications created for the eligible; an older unacknowledged notification for the same lineage and link superseded. The issuer's blindness tested by looking in its tenant and finding nothing |
 | 5 | T-KC-05, T-KC-07, T-KC-08, T-KC-10 | **The relier's inbox.** `GET /api/v1/change-notifications` in sequence order, `GET /{id}` (first fetch → `DELIVERED`), and `POST /{id}/acknowledge` with an outcome and a `lineage_seq`. `dependent_states` upserted under the sequence rule, so a stale acknowledgement never lowers what was applied. The notice carries names and never values, intersected with what this relier was disclosed |
 | 6 | T-KC-06, T-KC-11, T-KC-13 | **Retrieval and the ends.** The holder's standing `UPDATE_DELIVERY` consent and its authorization; `POST /{id}/retrieve` with every release re-check and the lineage-continuity check; refusal without it. The acknowledgement window: the sweeper expiring notifications and timing out the propagation, the stale report, and a late acknowledgement still accepted. Revocations propagate with no retrieval and cannot be opted out of |
@@ -149,6 +149,54 @@ before. By the end of the sprint:
   - A **redelivered event** finds the same command id (`change:trigger:seq`) and replays as a no-op, so
     the state guard in front of it is the second of two defences. The test proves the outcome — a
     redelivery moves nothing — rather than which defence caught it.
+
+**Practical note on Batch 3 (re-issuance and the hand-off).**
+
+- **The pipeline already knew how.** Issuance continues the block's latest lineage, names its predecessor,
+  takes the next `lineage_seq` and supersedes the predecessor in the same unit — so re-issuance is the
+  change *asking* for a job, not a second issuance path. The change requests one for the session it
+  re-verified through, records what it is about to replace in `kyc_change_credentials` **before** the job
+  exists (so a successor can always be matched to what it succeeded, even if the process stops there), and
+  then waits.
+- **The hand-off.** `KYCIdentityChanged` carries the lineage, from and to credential ids, from and to
+  sequence numbers, the class, the material flag, the changed claim *names* and the predecessor's status —
+  and no value, no customer and no institution that relied on it. A test reads the payload and asserts the
+  customer's own reference is not in it.
+  *Deviation from §D.2, recorded:* the design commits the hand-off inside the credential's transaction. It
+  is committed in the change's own transaction instead, driven by the credential's committed event, because
+  the alternative is the credential pipeline knowing about KYC changes. Nothing is lost: the credential's
+  event is in the same transactional outbox, so the hand-off follows it at least once (T-KC-15).
+- **Material and non-material, as §D.3 asks.** A material change's predecessor is already `REVOKED` by the
+  block's own cascade when the version is appended, and stays revoked when the successor arrives — it was
+  contradicted, not replaced. A non-material one stays `ACTIVE` until the successor exists and then
+  `SUPERSEDED`. Both are status events on an append-only log; neither edits a credential.
+- **History is not rewritten, and a test says so in full.** `TestAChangeIssuesASuccessorAndRewritesNothing`
+  snapshots version 1 (claim names, the sealed claims, its session and decision), the predecessor's own
+  immutable bytes, digest, signature, lineage place and issue time, and the decision and evidence behind
+  that version — and compares it after the whole change. A credential's *status* is deliberately not in the
+  snapshot, because status is a projection of an append-only event log rather than part of what the
+  credential states.
+- **A failed re-issuance is the issuer's to clear**, and the change says exactly what to clear: the reason
+  is the job's own (`SIGNING_AGENT_REFUSED`, not a generic one). Retry is the institution's or governance's;
+  the issuance request it causes is still the platform's, because the job machine admits only a service or
+  an issuer. A bank whose policy has stopped issuing, and a deployment with no issuer at all, each end the
+  same way with their own reason rather than waiting for a successor nobody can make.
+- **Migration 000035, a dependency this batch found.** One job per block version and policy made a *failed*
+  attempt permanent: that block version could never be issued again, whatever the issuer fixed, so §D.2's
+  retry row was unimplementable. The rule now applies to live jobs only (a partial unique index), which
+  keeps what the rule is for — two live attempts must not race for one status index, and a repeated request
+  returns the job already made — and makes a retry what the design says it is: a new attempt. The down
+  migration refuses with a clear message where retries already exist, because restoring the stricter rule
+  would mean discarding the record of what was tried.
+- **A real bug the tests caught.** A change's command id was derived from `(change, trigger, change_seq)`,
+  so a step that legitimately recurs — a re-issuance asked for a second time — was deduped away as a
+  replay and the change silently stayed where it was. It is now derived from the version the caller read,
+  which still dedupes a redelivered event from the same state and admits a genuine later occurrence.
+- **Mutation checks.** 16, 14 killed. Two survive, both equivalent and recorded: without the "a successor
+  names a predecessor" guard the lookup matches nothing anyway (the column is `NOT NULL`), and the
+  "every lineage has its successor" guard cannot differ while a block has one credential lineage, which is
+  all one-job-per-block-version allows. Five found real gaps, including the command-id bug above and the
+  fact that nothing asserted the one-live-attempt rule at all.
 
 ## Decisions Recorded Up Front
 

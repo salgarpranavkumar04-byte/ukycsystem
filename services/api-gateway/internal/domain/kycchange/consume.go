@@ -31,8 +31,10 @@ const (
 // Handlers are the outbox handlers a change registers.
 func (c *Changes) Handlers() map[string]outbox.Handler {
 	return map[string]outbox.Handler{
-		SessionTopic: c.Session,
-		BlockTopic:   c.Block,
+		SessionTopic:    c.Session,
+		BlockTopic:      c.Block,
+		JobTopic:        c.Job,
+		CredentialTopic: c.Credential,
 	}
 }
 
@@ -134,17 +136,15 @@ func (c *Changes) record(ctx context.Context, ch Change, version appended) error
 	return c.settle(ctx, ch)
 }
 
-// settle decides what the new version means for what the institution signed.
-// Re-issuance itself is batch 3; a change that touches no credential ends here.
+// settle decides what the new version means for what the institution signed: a
+// successor for every lineage it touched, or an end where it touched none.
 func (c *Changes) settle(ctx context.Context, ch Change) error {
 	affected, err := c.affected(ctx, ch)
 	if err != nil {
 		return err
 	}
 	if len(affected) > 0 {
-		// Left where it is: the successors are requested by the re-issuance
-		// step, which this sprint adds next.
-		return nil
+		return c.requestReissuance(ctx, ch, affected)
 	}
 	return c.move(ctx, ch, TriggerNoReissue, c.service(), "", map[string]any{"affected_lineages": 0})
 }

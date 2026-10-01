@@ -47,10 +47,13 @@ const (
 var Sources = []string{SourceCustomerRequest, SourceRefreshDiff, SourceSourceRevoked,
 	SourceReviewerRouted, SourceUpstreamUpdate}
 
-// DB is what the change reads with outside its own transactions.
+// DB is what the change reads and writes with outside its own transactions.
+// The only rows it writes here are the ones that say what it is replacing,
+// which are not a transition of anything.
 type DB interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
 // Policies is the institution's current policy, which says what it will change.
@@ -71,6 +74,9 @@ type Changes struct {
 	db       DB
 	policies Policies
 	sessions Sessions
+	// reissuer requests a successor credential. A gateway that issues none has
+	// none, and a change that needs one there ends as a failed re-issuance.
+	reissuer Reissuer
 	actorID  string
 }
 

@@ -452,6 +452,9 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		}); err != nil {
 			return nil, err
 		}
+		// A change re-issues what this institution signed, through the same
+		// issuer that signed it.
+		changes = changes.WithReissuer(issuer)
 	}
 	authn, err := auth.NewStore(pool)
 	if err != nil {

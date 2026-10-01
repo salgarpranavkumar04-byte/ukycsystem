@@ -8,8 +8,8 @@ review and retrospective in `docs/phase-1/sprint-1.5-plan.md`. **Sprint 1.6 (P1.
 P1.10 transfer) complete (2026-09-26)**, review, design pass and retrospective in
 `docs/phase-1/sprint-1.6-plan.md`. **Sprint 1.7 (P1.11 reuse onboarding and the reliance graph) complete
 (2026-09-29)**, review, design pass and retrospective in `docs/phase-1/sprint-1.7-plan.md`. **Sprint 1.8
-(P1.14 KYC change propagation) under way: batches 1–2 of 7 (the three machines and migration 000034; the
-issuer's change and its re-verification) committed**, plan and batch notes in `docs/phase-1/sprint-1.8-plan.md`. **P1.12 (liveness
+(P1.14 KYC change propagation) under way: batches 1–3 of 7 (the three machines and migration 000034; the
+issuer's change and its re-verification; re-issuance and the hand-off) committed**, plan and batch notes in `docs/phase-1/sprint-1.8-plan.md`. **P1.12 (liveness
 adapter) is held at the product owner's request until they give the current engine's path** (asked and
 answered 2026-09-29: start with P1.14).
 Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness adapter), ask the product owner
@@ -30,7 +30,7 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-16)
 Phase 1A — Core Onboarding Skeleton            COMPLETE (gate passed 2026-09-18)
 Phase 1B — Reusable Credential Core            IN PROGRESS — Sprints 1.4–1.7 done (P1.6–P1.11);
-                                               Sprint 1.8 (P1.14) batches 1–2 of 7 done; P1.12 held for the
+                                               Sprint 1.8 (P1.14) batches 1–3 of 7 done; P1.12 held for the
                                                engine path; then P1.13 and Gate 1B
 Phase 2 — Core Hardening                       LOCKED
 Phase 3 — AI/ML Platform                       LOCKED
@@ -443,6 +443,13 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         follows the session's end and the block's new version in either order; and the three ends —
         rejected, not re-verified, and no credential to re-issue. 20 mutants, 17 killed and 3 recorded as
         covered by a second mechanism. `verify.sh` green (835 + 42).
+  - [x] Batch 3 — re-issuance and the hand-off. The change requests a successor for every lineage it
+        touched, records what it replaces before the job exists, and ends at `NEW_CREDENTIAL_ISSUED` with
+        `KYCIdentityChanged` — lineage, sequence numbers, class and claim names, never a value. Material
+        changes revoke the predecessor as the version is appended; non-material ones supersede it when the
+        successor exists. A failed re-issuance carries the job's own reason and is the issuer's to retry.
+        Migration 000035 makes one-job-per-block-version apply to *live* jobs, without which §D.2's retry
+        row could not exist. 16 mutants, 14 killed, 2 recorded as equivalent. `verify.sh` green (844 + 42).
 
 ## Decisions Log
 

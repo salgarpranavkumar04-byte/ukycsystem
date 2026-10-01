@@ -12,6 +12,11 @@ import (
 	"ukyc/services/api-gateway/internal/testenv"
 )
 
+// changeTopics are the topics the change consumer handles, and so the ones a
+// redelivery must leave settled.
+var changeTopics = []string{kycchange.SessionTopic, kycchange.BlockTopic, kycchange.JobTopic,
+	kycchange.CredentialTopic}
+
 // changing is an institution with a verified customer of its own, ready to
 // record that something about them has changed.
 type changing struct {
@@ -359,6 +364,25 @@ func TestARedeliveredSessionEventChangesNothing(t *testing.T) {
 		t.Fatalf("the redelivery moved the change from %s (v%d) to %s (v%d)",
 			after.State, after.Version, again.State, again.Version)
 	}
+	// And it was handled rather than merely refused. A redelivery the consumer
+	// cannot handle is an error: the message is left unpublished, retried with
+	// a backoff and eventually dead-lettered, which is an operator's problem
+	// rather than the ordinary cost of at-least-once delivery.
+	var unsettled int
+	must(t, c.s.Pool.QueryRow(ctx, `
+		SELECT count(*) FROM outbox
+		 WHERE tenant_id = $1 AND topic = ANY($2) AND created_at >= $3 AND published_at IS NULL`,
+		c.tenant.ID, changeTopics, c.s.StartedAt()).Scan(&unsettled))
+	if unsettled != 0 {
+		t.Errorf("%d of the change's own messages were left unhandled by the redelivery", unsettled)
+	}
+	var dead int
+	must(t, c.s.Pool.QueryRow(ctx, `
+		SELECT count(*) FROM outbox_dead_letters WHERE tenant_id = $1 AND topic = ANY($2)`,
+		c.tenant.ID, changeTopics).Scan(&dead))
+	if dead != 0 {
+		t.Errorf("%d of the change's own messages were dead-lettered", dead)
+	}
 }
 
 // What a change means for what the institution signed. A refresh that found
@@ -383,7 +407,7 @@ func TestWhetherACredentialIsTouchedDecidesTheEnd(t *testing.T) {
 		{"nothing about the customer differs", func(p string) string { return p },
 			"ADDRESS_CHANGE", "address", kycchange.StateNoReissuance, false, "ACTIVE"},
 		{"the identity itself is different", func(string) string { return "renamed-" + uuid.NewString()[:8] },
-			"NAME_CHANGE", "legal_name", kycchange.StateVersionCreated, true, "REVOKED"},
+			"NAME_CHANGE", "legal_name", kycchange.StateReissuancePending, true, "REVOKED"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := testenv.New(t)
@@ -467,7 +491,7 @@ func TestAMaterialChangeTouchesEveryCredential(t *testing.T) {
 			t.Fatalf("the credential states %s, so this proves nothing", claim)
 		}
 	}
-	if ch.State != kycchange.StateVersionCreated {
+	if ch.State != kycchange.StateReissuancePending {
 		t.Fatalf("the change is %s (%s)", ch.State, ch.Reason)
 	}
 }

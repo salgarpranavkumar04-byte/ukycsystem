@@ -110,6 +110,8 @@ type Stack struct {
 	Notices *reliance.Notices
 	// Changes is an institution's own KYC changes.
 	Changes *kycchange.Changes
+
+	agents  *Agents
 	Limiter *ratelimit.Memory
 	// startedAt is when this stack was built: what the database held before it
 	// belongs to another test.
@@ -344,6 +346,10 @@ const relyingDefault = `relying:
   accept_reliance_basis: false
   max_status_age_minutes: 15
 `
+
+// StartedAt is when this stack was built, which is what tells its own rows
+// from those of other tests in a shared database.
+func (s *Stack) StartedAt() time.Time { return s.startedAt }
 
 // Tenant creates an institution tenant: rows, key-encryption keys and policy.
 func (s *Stack) Tenant(t testing.TB) Tenant {

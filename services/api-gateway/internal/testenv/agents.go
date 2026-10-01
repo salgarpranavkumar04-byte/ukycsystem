@@ -41,6 +41,14 @@ func (a *Agents) Add(t testing.TB, institutionID uuid.UUID, env string, keys ...
 	a.mu.Unlock()
 }
 
+// Remove takes one institution's agent away, so nothing of that institution's
+// can be signed — an agent that is down, or a deployment that never had one.
+func (a *Agents) Remove(institutionID uuid.UUID) {
+	a.mu.Lock()
+	delete(a.by, institutionID)
+	a.mu.Unlock()
+}
+
 // SetDown makes every agent unreachable, or reachable again.
 func (a *Agents) SetDown(down bool) { a.mu.Lock(); a.down = down; a.mu.Unlock() }
 
@@ -84,5 +92,9 @@ func (s *Stack) Issuing(t testing.TB) *Agents {
 	must(t, err)
 	s.Publisher, err = credential.NewPublisher(s.App, s.Pool, agents, s.Registry, credential.PublisherOptions{RegistryID: s.Registry.RegistryID()})
 	must(t, err)
+	// A change re-issues through the same issuer that signed in the first place,
+	// which exists only once this stack issues at all.
+	s.Changes = s.Changes.WithReissuer(s.Issuer)
+	s.agents = agents
 	return agents
 }

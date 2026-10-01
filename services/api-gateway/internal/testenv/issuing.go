@@ -206,6 +206,52 @@ func (s *Stack) IssuedBound(t testing.TB, tn IssuingTenant, person string) (cred
 	return s.issue(t, tn, session, block, person)
 }
 
+// Sign runs every issuance job of this stack that is not finished, as the
+// issuance worker does. A change asks for its successor and then waits for the
+// job; this is what makes the job run.
+func (s *Stack) Sign(t testing.TB) int {
+	t.Helper()
+	ctx := context.Background()
+	rows, err := s.Pool.Query(ctx, `
+		SELECT issuance_job_id FROM issuance_jobs
+		 WHERE state NOT IN ('COMPLETED', 'FAILED', 'CANCELLED') AND created_at >= $1
+		 ORDER BY created_at`, s.startedAt)
+	must(t, err)
+	var jobs []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		must(t, rows.Scan(&id))
+		jobs = append(jobs, id)
+	}
+	rows.Close()
+	must(t, rows.Err())
+	for _, id := range jobs {
+		// A job whose agent cannot be reached reports an error and retries
+		// until its budget is spent; running it to the end here is what makes
+		// FAILED an outcome the caller can assert on rather than an error.
+		for range 5 {
+			_ = s.Issuer.Advance(ctx, id)
+			v, err := credential.LoadJob(ctx, s.Pool, tenantOf(t, s, id), id)
+			must(t, err)
+			if v.State == credential.JobCompleted || v.State == credential.JobFailed || v.State == credential.JobCancelled {
+				break
+			}
+		}
+	}
+	return len(jobs)
+}
+
+func tenantOf(t testing.TB, s *Stack, jobID uuid.UUID) uuid.UUID {
+	t.Helper()
+	var tenant uuid.UUID
+	must(t, s.Pool.QueryRow(context.Background(), `SELECT tenant_id FROM issuance_jobs WHERE issuance_job_id = $1`,
+		jobID).Scan(&tenant))
+	return tenant
+}
+
+// Agents is the set of institution agents this stack signs through.
+func (s *Stack) Agents() *Agents { return s.agents }
+
 func (s *Stack) issue(t testing.TB, tn IssuingTenant, session, block uuid.UUID, person string) (uuid.UUID, uuid.UUID) {
 	t.Helper()
 	if s.Issuer == nil {

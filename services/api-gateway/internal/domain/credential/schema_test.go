@@ -102,3 +102,50 @@ func TestACredentialExistsOnlyAsAReceiptedJob(t *testing.T) {
 		t.Error("a status event was rewritten")
 	}
 }
+
+// One live attempt per block version and policy, and only one: two jobs racing
+// for the same version would race for the same status index. A failed attempt
+// is history rather than a bar — the issuer clears what stopped it and asks
+// again (18 §D.2's retry row, migration 000035).
+func TestOneLiveIssuanceAttemptPerBlockVersion(t *testing.T) {
+	ctx := context.Background()
+	s := testenv.New(t)
+	tn := s.Tenant(t)
+	session, block := s.Verified(t, tn, "one-live-"+uuid.NewString()[:8])
+
+	attempt := func(state, reason string) error {
+		var failure any
+		if reason != "" {
+			failure = reason
+		}
+		_, err := s.Pool.Exec(ctx, `
+			INSERT INTO issuance_jobs (issuance_job_id, tenant_id, institution_id, block_id, block_version, session_id,
+				decision_id, policy_version, state, failure_reason)
+			VALUES ($1,$2,$3,$4,1,$5,$6,'policy-v1.0.0',$7,$8)`,
+			uuid.Must(uuid.NewV7()), tn.ID, tn.InstitutionID, block, session, uuid.New(), state, failure)
+		return err
+	}
+	if err := attempt("REQUESTED", ""); err != nil {
+		t.Fatalf("the first attempt: %v", err)
+	}
+	if err := attempt("REQUESTED", ""); constraintOf(err) != "issuance_jobs_one_per_block_version" {
+		t.Fatalf("a second live attempt for one block version: %v", err)
+	}
+	// The attempt fails; the next one is allowed, and the failed one is still
+	// there to say what was tried.
+	if _, err := s.Pool.Exec(ctx, `
+		UPDATE issuance_jobs SET state = 'FAILED', failure_reason = 'SIGNING_AGENT_REFUSED', version = version + 1
+		 WHERE block_id = $1 AND state = 'REQUESTED'`, block); err != nil {
+		t.Fatal(err)
+	}
+	if err := attempt("REQUESTED", ""); err != nil {
+		t.Fatalf("a retry after a failed attempt: %v", err)
+	}
+	var attempts int
+	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM issuance_jobs WHERE block_id = $1`, block).Scan(&attempts); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 2 {
+		t.Errorf("the block version has %d attempts on record", attempts)
+	}
+}

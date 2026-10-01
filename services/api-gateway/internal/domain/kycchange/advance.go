@@ -126,12 +126,15 @@ func (c *Changes) reject(ctx context.Context, ch Change, reason, format string, 
 }
 
 // move applies one transition of a change, with the command derived from the
-// change and the trigger: a step the service takes twice — because a worker
-// retried, or because two events raced — is the same command, and lands once.
+// change as the caller read it: the same step attempted twice from the same
+// state — a worker that retried, two events that raced — is one command and
+// lands once, while a step that legitimately recurs later (a re-issuance asked
+// for again after a failure) is reading a change that has moved on since, and
+// is a command of its own.
 func (c *Changes) move(ctx context.Context, ch Change, trigger fsm.Trigger, actor applier.Actor,
 	reason string, payload map[string]any) error {
 	return c.moveWith(ctx, ch, trigger, actor, reason, payload,
-		fmt.Sprintf("%s:%s:%d", ch.ChangeID, trigger, ch.Seq))
+		fmt.Sprintf("%s:%s:%d", ch.ChangeID, trigger, ch.Version))
 }
 
 func (c *Changes) moveWith(ctx context.Context, ch Change, trigger fsm.Trigger, actor applier.Actor,
