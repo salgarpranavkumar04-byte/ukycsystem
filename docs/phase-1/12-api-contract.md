@@ -301,6 +301,36 @@ The baseline's `POST /api/v1/consents` and `POST /api/v1/consents/{id}/revoke` f
 
 `GET /healthz` (Phase 0) is unchanged.
 
+#### H. KYC Change Propagation (Phase 1B, Sprint 1.8)
+
+| Method | Path | Actor | Purpose / guard | Idem. |
+|---|---|---|---|---|
+| POST | `/api/v1/identity-blocks/{block_id}/changes` | INST (`onboarding`) | Record a change on own customer: type and claim *names*. Block ACTIVE, no open change (409 `CHANGE_IN_PROGRESS`) | IK |
+| GET | `/api/v1/identity-blocks/{block_id}/changes/{change_id}` | INST | Own change; issuer-side states only, ending at the hand-off | — |
+| GET | `/api/v1/change-notifications` | RP | Own inbox, in propagation-sequence order; `?unanswered=true` for what is still to act on | — |
+| GET | `/api/v1/change-notifications/{notification_id}` | RP | One notice; the first read records `DELIVERED` | — |
+| POST | `/api/v1/change-notifications/{notification_id}/retrieve` | RP | The successor under the holder's standing `UPDATE_DELIVERY` permission; 403 `UPDATE_CONSENT_REQUIRED` without it | IK |
+| POST | `/api/v1/change-notifications/{notification_id}/acknowledge` | RP | Outcome and the lineage position now stood on | IK |
+
+There is **no** endpoint that lists an issuer's dependents, and none that tells an issuer anything about
+the propagation of its own change: the issuer's record ends at the hand-off.
+
+**Phase 1B implementation notes (group H, Sprint 1.8).**
+
+- **Built, all of it,** against the machines in [18 §D–§F](18-kyc-change-propagation.md#d-kyc-change-state-machine).
+  The holder's standing permission is offered on the holder channel's own consent page
+  (`GET /api/v1/holder/sessions/current/consent` carries `standing`, and the decision takes
+  `allow_updates` with that page's own digest), so a holder may send one disclosure without standing for
+  the next.
+- **The update's own view.** `retrieve` answers a `ChangeDeliveryView`, which carries the issuer's signed
+  credential and receipt, the claims, and the lineage position — and **no presentation receipt or holder
+  verification**, because there was no presentation. `trustctl update verify` is what a relier runs on it
+  from outside: signature, receipt, claims against their commitments, and lineage continuity against what
+  it holds.
+- **Reason codes a client acts on.** A second open change answers 409 with `reason_code`
+  `CHANGE_IN_PROGRESS`, and retrieval through a retired notice 409 `NOTIFICATION_SUPERSEDED` — conflicts
+  carry their own reason rather than the generic `VERSION_MISMATCH` (`fsm.ConflictBecause`).
+
 ### 34.3 Forbidden Endpoints
 
 These must never exist. A CI check greps the OpenAPI spec for these patterns.

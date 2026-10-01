@@ -1,6 +1,6 @@
 # Sprint 1.8 Plan — KYC Change Propagation (P1.14)
 
-_Status: PLANNED (2026-09-29). Phase 1B, fifth sprint. Builds on Sprint 1.7 (reuse onboarding, the
+_Status: COMPLETE (2026-10-02). Phase 1B, fifth sprint. Builds on Sprint 1.7 (reuse onboarding, the
 reliance graph and its notice routing), branch `feature/phase-1b-sprint-1.8-change-propagation`, stacked on
 the Sprint 1.7 branch until that merges._
 
@@ -43,7 +43,7 @@ before. By the end of the sprint:
 | 4 | T-KC-04, T-KC-09, T-KC-14 | ✅ **Impact analysis.** The platform's propagation record, started by `KYCIdentityChanged` and by the status events Sprint 1.7 already routes. Every dependent considered and recorded with its eligibility reason (§G.1); notifications created for the eligible; an older unacknowledged notification for the same lineage and link superseded. The issuer's blindness tested by looking in its tenant and finding nothing |
 | 5 | T-KC-05, T-KC-07, T-KC-08, T-KC-10 | ✅ **The relier's inbox.** `GET /api/v1/change-notifications` in sequence order, `GET /{id}` (first fetch → `DELIVERED`), and `POST /{id}/acknowledge` with an outcome and a `lineage_seq`. `dependent_states` upserted under the sequence rule, so a stale acknowledgement never lowers what was applied. The notice carries names and never values, intersected with what this relier was disclosed |
 | 6 | T-KC-06, T-KC-11, T-KC-13 | ✅ **Retrieval and the ends.** The holder's standing `UPDATE_DELIVERY` consent and its authorization; `POST /{id}/retrieve` with every release re-check and the lineage-continuity check; refusal without it. The acknowledgement window: the sweeper expiring notifications and timing out the propagation, the stale report, and a late acknowledgement still accepted. Revocations propagate with no retrieval and cannot be opted out of |
-| 7 | T-KC-12, T-KC-15, Gate 1B | **Drill, docs, review.** A committed drill with the real binaries: Bank A changes an address, Bank B is notified, retrieves, verifies and applies; a material change; a relier that never answers. A transfer of C1 in flight when C1 is superseded fails closed. Mutation checks. Docs as built. The pass against the design before the sprint is called done |
+| 7 | T-KC-12, T-KC-15, Gate 1B | ✅ **Drill, docs, review.** A committed drill with the real binaries: Bank A changes an address, Bank B is notified, retrieves, verifies and applies; a material change; a relier that never answers. A transfer of C1 in flight when C1 is superseded fails closed. Mutation checks. Docs as built. The pass against the design before the sprint is called done |
 
 **Practical note on Batch 1 (foundations).**
 
@@ -366,14 +366,135 @@ before. By the end of the sprint:
 | What a notice may say | Class, sequence numbers, predecessor status, the changed claim *names* intersected with the relier's own disclosed scope, and whether the successor is retrievable. Never a value, never another institution |
 | Liveness | Untouched. P1.12 waits for the product owner's engine path |
 
+**Practical note on Batch 7 (drill, docs, review).**
+
+- **The drill: 92 checks with the real binaries,** `scripts/drills/change.sh`, picking up where the reuse
+  drill ends. The holder grants the standing permission on its own page; Bank A records a change, is
+  refused a second one while it is open, re-verifies through an ordinary refresh, appends a version,
+  revokes the predecessor and issues a successor at the lineage's next place; the platform alone resolves
+  the dependents and writes the notice; Bank B reads it, collects the successor, verifies it with
+  `trustctl update verify`, acknowledges `APPLIED` and its dependent state follows. Then the ends: a
+  relier that never answers (window closed, propagation timed out, late answer still accepted, a stale
+  answer lowering nothing) and a withdrawn permission turning the next collection into
+  `CONSENT_WITHDRAWN`. Bank A's tenant is searched for any of it and holds nothing.
+- **What the drill found that the tests could not.** Five things, and this is why the drill exists:
+  1. **The example policy cannot record a change at all** — it configures no `cdd_refresh`, which a
+     change re-verifies through. The drill writes that in for its own Bank A rather than changing the
+     fixture, because the fixture is the example of a policy and this is the example of a bank that
+     records changes.
+  2. **A 409 carried the wrong reason.** "Another change is already open" answered with the generic
+     `VERSION_MISMATCH`; the design says `CHANGE_IN_PROGRESS`. `fsm.ConflictBecause` now lets a conflict
+     carry its own reason, and the superseded-notice conflict uses it too.
+  3. **The update's lineage position was read from the signed payload,** which has no such field, so it
+     was always zero — and the relier's own continuity check (`--at`) could never pass. The platform now
+     states the position on the delivery, while the relier still verifies `supersedes` from the signed
+     bytes itself.
+  4. **The platform would not release a successor whose status list its own timer had not yet published**
+     — correct, and the drill now retries as a relier would.
+  5. **Two drill bugs of my own:** a bare `wait_for` exits under `set -e` saying nothing, and a check
+     written as `bash -c` cannot see the drill's own helper functions, so it could never pass. Both are
+     fixed, and the agent ports are now refused if another drill still holds them.
+- **`trustctl update verify` is new,** because `delivery verify` cannot check an update: there is no
+  presentation receipt to check. It verifies the signature, the receipt, the claims against their
+  commitments, and lineage continuity against what the institution holds — which is exactly what stands
+  in for the receipt here.
+- **T-KC-12 and T-KC-15.** A presentation in flight when the credential changes fails closed and tells
+  the relier nothing it could not have learned before asking. A stop between the successor and the
+  propagation loses nothing: the hand-off is in the same outbox as the credential, and the next run
+  finds it.
+- **Docs as built:** the README's change section and `trustctl update verify`; 12 §34.2's new group H with
+  its implementation notes.
+
+## Sprint Review
+
+**Delivered (2026-10-02):** all seven batches, in seven commits — `c6fe65a`, `c662a08`, `f6a12ec`,
+`7524e6d`, `bd714aa`, `30f7b9e`, and this one.
+
+- **The sprint goal is met.** A customer's verified information can change after it has been verified,
+  signed and relied upon, and the change reaches the institutions that relied on it without a single
+  record being rewritten:
+  - Bank A records the change, re-verifies what it touches, appends version N+1 and issues a successor
+    naming its predecessor at the lineage's next place. Version 1, the old credential's bytes, its
+    digest, its signature and every earlier decision are byte-identical afterwards — asserted, not
+    asserted-ish.
+  - A material change revokes the predecessor as the version is appended; a non-material one would leave
+    it true until its successor exists. (That second branch is **not reachable in Phase 1** and says so
+    in a test of its own: a block's claims come from stand-in documents, so every claim that can differ
+    is a material one.)
+  - The platform — never the issuer — resolves the dependents, records every one it considered with its
+    reason, and tells the eligible. T-KC-14 looks for any of it in the issuer's tenant and finds nothing.
+  - A relier reads its inbox in sequence order, collects the successor where the holder allowed it and is
+    refused where they did not, verifies signature, receipt, claims and lineage for itself, and
+    acknowledges with an outcome and a position.
+  - Sequence numbers decide everything: a stale acknowledgement lowers nothing, a newer change supersedes
+    an unanswered older notice, and timestamps order none of it.
+  - The window closes on its own, the stale are reported, and a late acknowledgement still counts.
+- **Scale.** 37 migrations; 74 API routes; 25 machines in the conformance suite; 48 packages (886 tests)
+  and 42 under the dev tag; five process drills — the trust registry (22), issuance (23), the transfer
+  (32), reuse (55) and change (92).
+- **Mutation checks this sprint.** 109 across the batches: 97 killed. Of the twelve survivors, nine are
+  masked by a second mechanism that refuses the same input (a database CHECK, a duplicate filter, command
+  dedupe, a deliberate swallow of an illegal transition, the zero value of a policy section), two are
+  unreachable by construction (a lineage order the database enforces, a non-material change Phase 1
+  cannot produce) and one is a guard for a case the current issuance model cannot create (two credential
+  lineages on one block). Every one is written down where the code is, not only here.
+
+**The pass against the design.** Section by section: built, or recorded with a reason.
+
+| Section | Result |
+|---|---|
+| 18 §A.2 Principles | Built, all five. Nothing is rewritten; ordering is by sequence numbers and never a clock (a database trigger, not a convention); the issuer never learns a dependent; a relier verifies before it applies; the platform resolves, the issuer does not |
+| 18 §B.1–B.2 Lineage and dependency graph | Built. `credentials.lineage_seq` with the order enforced by trigger; the dependency graph is the reliance graph, resolved only through the router's mapping |
+| 18 §B.3 Data model | Built as five tables (migration 000034), plus `change_deliveries` (000037) for what an update handed over, which §B.3 does not name |
+| 18 §C.1 Ordering rules | Built, all four. One open change per block is a partial unique index; a dependent never goes backwards (`GREATEST`); a newer propagation supersedes an unanswered older one |
+| 18 §C.2 Routing a second onboarding | **Not built** — it is Phase 1A's duplicate routing plus a reviewer's decision, and the sprint's scope was the change itself. Recorded in the backlog: the `ONBOARDING_REDIRECT` source exists in the schema's CHECK, and nothing produces it yet |
+| 18 §C.3 Races | Built and tested: two changes at once, a change before an acknowledgement, a stale acknowledgement, a transfer in flight (T-KC-12), a revocation during re-issuance, duplicate delivery |
+| 18 §D States and transitions | Built, row by row, both ways round. One deviation: the design puts `change_id` on the session; the pointer is on the change under `UNIQUE (session_id)` instead |
+| 18 §D.3 Material and non-material | Built; the non-material branch is unreachable in Phase 1 and recorded as a test |
+| 18 §E Propagation machine | Built, all ten rows. `run_no` for an operator's re-run is **not** built: a failed propagation is terminal and a re-run would be a new propagation, which nothing yet creates — recorded in the backlog |
+| 18 §F Notification machine | Built, all nine rows. §F's self-loop on RETRY_PENDING is a counter and a backoff with an audit record rather than a transition, as batch 1 recorded |
+| 18 §G.1 Eligibility | Built, condition by condition, each with its own test. Two deviations, both recorded: a de-routed link is not a dependent at all (stronger than the design's `LINK_NOT_ELIGIBLE`), and a link the platform itself suspended for an upstream revocation **is** offered the successor, which is what makes §8.4 and §C.3 both true |
+| 18 §G.2 Notice content | Built exactly: class, sequence numbers, predecessor status, claim names intersected with the relier's own disclosed scope, retrievability. `lineage_ref` is the relier-scoped handle the link already holds |
+| 18 §G.3 Retrieval | Built, both channels. The standing permission is its own consent, drafted beside the disclosure, shown on its own page, bound by its own digest, never consumed, ending with the reliance |
+| 18 §G.4 Applying at the relier | **Partly built.** The relier's acknowledgement and `dependent_states` are built; the relier-side KYC change with source `UPSTREAM_CREDENTIAL_UPDATE` on its *own* block is not — recorded in the backlog, since a relier applying an update to its own block is its own change and its own policy's decision |
+| 18 §G.5 Durability and retries | Built: one propagation per source event, resumption of an unfinished one, dispatch retries with backoff and an exhausted end, and T-KC-15 |
+| 18 §J Events, API, tests | Built. Every event in the list is emitted; the six routes exist with no seventh; T-KC-01…16 are tests, T-KC-17 is §C.2's and deferred with it |
+| 02 §7.3 Versioning and CDD refresh | Unchanged and relied on: the change appends through the same `AppendVersion`, and materiality is the same diff |
+| 02 §8.4 Status-notice routing | Unchanged, and now generalised by §E's tracked propagations rather than replaced: both run, and a revocation produces a notice *and* a propagation |
+| 04 §14.5 Immutability and re-issuance | Unchanged and relied on: the pipeline already continued a lineage and superseded its predecessor; this sprint only asks it to |
+| 10 §30.13 Credential status | Unchanged: SUPERSEDED and REVOKED(MATERIAL_CHANGE) are the same transitions, driven from a change |
+| 10 §30.17 Delivery | Followed for the update's own record: a repeat returns the stored copy from the relier's custody rather than opening the issuer's disclosures again |
+| 12 §34.2 | Group H added with its implementation notes, and the forbidden list unchanged: there is still no endpoint that lists an issuer's dependents |
+
+## Retrospective
+
+- **Running every consumer together is what found the real bugs.** Three test helpers were three
+  competing workers on one topic, which no deployment has; once they were chained, two genuine faults
+  surfaced within minutes (a propagation that reached no eligible dependent being "failed", and §8.4
+  pulling against §C.3). The lesson is in the helper now, not just in my head.
+- **A test helper that swallows a failure is worse than no helper.** The drain helper treated a handler's
+  error as "nothing to do", which looked exactly like work that was never queued. It now fails with the
+  handler's own error, and found the next bug immediately.
+- **Mutation testing earns its keep twice over.** It found a command-id bug that silently deduped a
+  legitimate retry, a rule nobody tested (the ineligible-must-say-why constraint), and an index that was
+  masking another constraint. It also keeps me honest about what *cannot* be tested: four survivors this
+  sprint are recorded as unreachable with the reason, rather than left as a number.
+- **The drill is the only thing that reads the system as an operator would.** Five findings this sprint
+  came from it alone, including an example policy that cannot do the thing the sprint built and a 409
+  whose reason code was useless to a client.
+- **The development database needed resetting.** Hundreds of runs had left 3.8M outbox rows, and the
+  suite had grown from two minutes to over forty — slow enough that it stopped being run as often as it
+  should be, which is how a suite rots. Worth watching for.
+
 ## Definition of Done (Sprint 1.8)
 
-- [ ] Every batch committed with `verify.sh` green
-- [ ] The three machines in the conformance suite, each restated from the design in a test
-- [ ] T-KC-01…17 green, and the change drill committed
-- [ ] A reviewed pass against the design before the sprint is called done: 18 §B–§J, 02 §7.3 and §8.4,
+- [x] Every batch committed with `verify.sh` green
+- [x] The three machines in the conformance suite, each restated from the design in a test
+- [x] T-KC-01…16 green, and the change drill committed (92 checks). T-KC-17 belongs to §C.2, which this
+      sprint did not build and which is recorded in the backlog
+- [x] A reviewed pass against the design before the sprint is called done: 18 §B–§J, 02 §7.3 and §8.4,
       04 §14.5, 10 §30.13 and §30.17, 12 §34.2
-- [ ] `docs/phase-status.md` and this plan updated as built
+- [x] `docs/phase-status.md` and this plan updated as built
 
 ## Out of Scope
 

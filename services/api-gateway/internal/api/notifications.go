@@ -135,7 +135,7 @@ func (h *Handlers) RetrieveChangeNotification(ctx context.Context, req generated
 		}
 		*signed.into = generated.SignedObject{Signed: object, Sig: signed.from.Sig}
 	}
-	out.LineageSeq = lineageSeq(d.Credential)
+	out.LineageSeq = d.LineageSeq
 	out.Claims = make([]struct {
 		Name string `json:"name"`
 		Salt string `json:"salt"`
@@ -151,19 +151,4 @@ func (h *Handlers) RetrieveChangeNotification(ctx context.Context, req generated
 		}{Name: claim.Name, Salt: claim.Salt, Value: claim.Value})
 	}
 	return generated.RetrieveChangeNotification200JSONResponse(out), nil
-}
-
-// lineageSeq is the successor's place in its lineage, read from the credential
-// the relier was just handed rather than from the platform's own tables: what
-// the relier checks is what it was given.
-func lineageSeq(signed portable.Signed) int {
-	var object struct {
-		Payload struct {
-			LineageSeq int `json:"lineage_seq"`
-		} `json:"payload"`
-	}
-	if err := json.Unmarshal(signed.Signed, &object); err != nil {
-		return 0
-	}
-	return object.Payload.LineageSeq
 }

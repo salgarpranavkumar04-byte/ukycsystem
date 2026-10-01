@@ -7,12 +7,11 @@ P1.8 verifier) built: all 8 batches committed locally, reviewed against the desi
 review and retrospective in `docs/phase-1/sprint-1.5-plan.md`. **Sprint 1.6 (P1.9 holder channel and consent,
 P1.10 transfer) complete (2026-09-26)**, review, design pass and retrospective in
 `docs/phase-1/sprint-1.6-plan.md`. **Sprint 1.7 (P1.11 reuse onboarding and the reliance graph) complete
-(2026-09-29)**, review, design pass and retrospective in `docs/phase-1/sprint-1.7-plan.md`. **Sprint 1.8
-(P1.14 KYC change propagation) under way: batches 1–6 of 7 (the three machines and migration 000034; the
-issuer's change and its re-verification; re-issuance and the hand-off; the platform's impact analysis;
-the relier's inbox; retrieval and the ends) committed**, plan and batch notes in `docs/phase-1/sprint-1.8-plan.md`. **P1.12 (liveness
-adapter) is held at the product owner's request until they give the current engine's path** (asked and
-answered 2026-09-29: start with P1.14).
+(2026-09-29)**, review, design pass and retrospective in `docs/phase-1/sprint-1.7-plan.md`. **Sprint 1.8 (P1.14 KYC change
+propagation) complete (2026-10-02)**, review, design pass and retrospective in
+`docs/phase-1/sprint-1.8-plan.md`. **Next: P1.12, the liveness adapter — held at the product owner's
+request until they give the current engine's path** (asked and answered 2026-09-29: start with P1.14,
+hold liveness) — **then P1.13 (failure suite, end-to-end run and review) and Gate 1B.**
 Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness adapter), ask the product owner
 for the current liveness engine path._
 
@@ -30,8 +29,8 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 ```
 Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-16)
 Phase 1A — Core Onboarding Skeleton            COMPLETE (gate passed 2026-09-18)
-Phase 1B — Reusable Credential Core            IN PROGRESS — Sprints 1.4–1.7 done (P1.6–P1.11);
-                                               Sprint 1.8 (P1.14) batches 1–6 of 7 done; P1.12 held for the
+Phase 1B — Reusable Credential Core            IN PROGRESS — Sprints 1.4–1.8 done
+                                               (P1.6–P1.11, P1.14); P1.12 held for the
                                                engine path; then P1.13 and Gate 1B
 Phase 2 — Core Hardening                       LOCKED
 Phase 3 — AI/ML Platform                       LOCKED
@@ -428,7 +427,8 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
       by reuse has no document, so its lookup index is not comparable with a directly onboarded block's,
       and a duplicate can exist between the two origins.
 
-- [ ] Sprint 1.8 — P1.14 (KYC change propagation), 7 batches. Plan: `docs/phase-1/sprint-1.8-plan.md`.
+- [x] Sprint 1.8 — P1.14 (KYC change propagation), 7 batches, complete 2026-10-02. Plan, review, design
+      pass and retrospective: `docs/phase-1/sprint-1.8-plan.md`.
       Branch `feature/phase-1b-sprint-1.8-change-propagation`, stacked on the Sprint 1.7 branch. P1.12
       (liveness) is deliberately not in it: the product owner holds the current engine elsewhere and asked
       to be consulted first.
@@ -483,6 +483,21 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         is not. Fixed two test-helper bugs: the drains were three competing workers rather than one
         chained consumer set. 20 mutants, 18 killed; the survivor is unreachable while migration 000034
         holds the lineage's order. `verify.sh` green (884 + 42).
+  - [x] Batch 7 — drill, docs, review. `scripts/drills/change.sh` (92 checks) with the real binaries: the
+        standing permission, the change, the successor, the notice, the collection, `trustctl update
+        verify`, the acknowledgement, a relier that never answers, and a withdrawn permission. T-KC-12 (a
+        presentation in flight fails closed, with no status oracle) and T-KC-15 (a stop between the
+        successor and the propagation loses nothing). The drill found five things the tests could not,
+        including an example policy that cannot record a change and a 409 whose reason code was the
+        generic `VERSION_MISMATCH`. Docs as built: README, 12 §34.2 group H. `verify.sh` green (886 + 42).
+
+**Sprint 1.8 complete (2026-10-02).** A customer's verified information can change after it has been
+verified, signed and relied upon, and the change reaches the institutions that relied on it without any
+record being rewritten. Deferred from this sprint and recorded here rather than silently dropped:
+§C.2's duplicate-onboarding routing to a change (with T-KC-17), §E's `run_no` operator re-run of a failed
+propagation, and §G.4's relier-side KYC change on the relier's *own* block — each is its own decision
+under its own policy, and none is needed for the goal above. Phase 1's non-material change branch is
+unreachable until a provider yields a claim that can change without changing identity (recorded as a test).
 
 ## Decisions Log
 

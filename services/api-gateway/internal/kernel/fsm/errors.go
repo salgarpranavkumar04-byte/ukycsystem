@@ -83,6 +83,18 @@ func Conflict(format string, args ...any) *Error {
 	}
 }
 
+// ConflictBecause is a conflict that has its own reason, for the refusals a
+// client is expected to act on differently: "another change is already open"
+// is not a version mismatch, and a client that machine-reads the reason should
+// not have to parse the message to tell them apart.
+func ConflictBecause(reason, format string, args ...any) *Error {
+	return &Error{
+		Code:    CodeConflict,
+		Reason:  reason,
+		Message: fmt.Sprintf(format, args...),
+	}
+}
+
 // NotFound builds the aggregate-missing failure.
 func NotFound(format string, args ...any) *Error {
 	return &Error{

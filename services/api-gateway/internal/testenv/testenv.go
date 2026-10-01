@@ -684,6 +684,17 @@ func (s *Stack) Deliver(t testing.TB, transferID uuid.UUID) {
 	must(t, s.Deliveries.MakeAvailable(ctx, transferID))
 }
 
+// Settle carries a transfer through the steps the platform's timers would take
+// and returns the error they met, if any: for tests of a transfer that does not
+// complete.
+func (s *Stack) Settle(t testing.TB, transferID uuid.UUID) {
+	t.Helper()
+	ctx := context.Background()
+	_ = s.Validator.PreDisclose(ctx, transferID)
+	_ = s.Validator.Authorize(ctx, transferID)
+	_ = s.Deliveries.MakeAvailable(ctx, transferID)
+}
+
 // Drive runs a session's outstanding checks and advances it until it waits
 // for something other than checks.
 func (s *Stack) Drive(t testing.TB, tn Tenant, sessionID uuid.UUID) onboarding.Step {

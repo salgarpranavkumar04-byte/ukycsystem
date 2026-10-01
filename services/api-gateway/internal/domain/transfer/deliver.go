@@ -152,6 +152,11 @@ type Delivery struct {
 	HolderVerification  HolderVerificationSummary
 	PurposeCode         string
 	LinkOnly            bool
+	// LineageSeq is the credential's place in its lineage, as the platform's
+	// own record states it. An update carries it because that is what the
+	// recipient compares with where it stands; the credential's signed payload
+	// names its predecessor, which is what the recipient verifies.
+	LineageSeq int
 }
 
 // HolderVerificationSummary is what the relier is told about the holder check:

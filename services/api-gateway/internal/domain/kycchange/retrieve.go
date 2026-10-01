@@ -77,8 +77,8 @@ func (p *Propagations) Retrieve(ctx context.Context, req RetrieveRequest) (trans
 	case n.State == NotificationSuperseded:
 		// A newer change has already reached this relier. Retrieving the older
 		// successor would move it to a credential that is itself superseded.
-		return transfer.Delivery{}, fsm.Conflict("%s: a newer change has superseded this notice",
-			ReasonNoticeSuperseded)
+		return transfer.Delivery{}, fsm.ConflictBecause(ReasonNoticeSuperseded,
+			"a newer change has superseded this notice")
 	case n.Class != ClassReissued || !n.SuccessorRetrievable:
 		return transfer.Delivery{}, fsm.PreconditionFailed(ReasonNothingToRetrieve,
 			"a %s notice offers nothing to retrieve", n.Class)

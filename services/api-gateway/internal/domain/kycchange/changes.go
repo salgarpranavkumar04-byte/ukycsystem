@@ -206,7 +206,7 @@ func (c *Changes) Detect(ctx context.Context, req DetectRequest) (Change, error)
 					id, req.TenantID, req.InstitutionID, req.BlockID, seq, req.Source, req.ChangeType,
 					claims, string(state), req.Principal)
 				if isUnique(err, "kyc_changes_one_open_per_block") {
-					return fsm.Conflict("%s: this block already has an open change", ReasonChangeInProgress)
+					return fsm.ConflictBecause(ReasonChangeInProgress, "this block already has an open change")
 				}
 				if err != nil {
 					return fmt.Errorf("kycchange: insert change: %w", err)

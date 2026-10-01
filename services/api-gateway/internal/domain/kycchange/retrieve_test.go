@@ -12,6 +12,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/kycchange"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/reliance"
+	"ukyc/services/api-gateway/internal/domain/transfer"
 	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
 	"ukyc/services/api-gateway/internal/testenv"
@@ -455,5 +456,100 @@ func TestThePropagationWaitsForTheLastWindow(t *testing.T) {
 		propagation).Scan(&state))
 	if state != string(kycchange.PropagationTimedOut) {
 		t.Fatalf("the propagation is %s once every window has closed", state)
+	}
+}
+
+// T-KC-12: a presentation of C1 that is in flight when a change revokes C1
+// fails closed, and the relier learns nothing from the failure that it could
+// not have learned before asking. A credential whose identity has changed is
+// not delivered because the paperwork was already under way.
+func TestAPresentationOfAChangedCredentialFailsClosed(t *testing.T) {
+	ctx := context.Background()
+	s := testenv.New(t)
+	agents := s.Issuing(t)
+	issuer := s.IssuingTenant(t, true)
+	agents.Add(t, issuer.InstitutionID, "dev", issuer.CredentialKey, issuer.StatusKey)
+	relier := s.RelyingTenant(t)
+	person := "inflight-" + uuid.NewString()[:8]
+	credentialID, blockID := s.IssuedBound(t, issuer, person)
+
+	// Bank B's presentation is validated and waiting for the holder.
+	presented := s.Requested(t, issuer, relier, credentialID, blockID, person)
+
+	// Meanwhile the customer's identity changes at Bank A, which revokes what
+	// Bank B is in the middle of relying on.
+	s.Change(t, issuer, blockID, "CONTACT_CHANGE", "subject_token",
+		testenv.AsPerson("renamed-"+uuid.NewString()[:8]))
+	s.Sign(t, issuer.ID)
+	s.Follow(t, issuer.ID)
+	must(t, s.Publish(t, issuer.ID))
+
+	var state string
+	must(t, s.Pool.QueryRow(ctx, `SELECT state FROM credentials WHERE credential_id = $1`,
+		credentialID).Scan(&state))
+	if state == "ACTIVE" {
+		t.Fatal("the change left the presented credential active")
+	}
+
+	// The holder goes on with the flow, and it fails closed: nothing is
+	// delivered.
+	_ = s.Attempt(t, presented, person)
+	s.Settle(t, presented.TransferID)
+
+	var transferState string
+	must(t, s.Pool.QueryRow(ctx, `SELECT state FROM credential_transfer_sessions WHERE transfer_session_id = $1`,
+		presented.TransferID).Scan(&transferState))
+	var deliveries int
+	must(t, s.Pool.QueryRow(ctx, `SELECT count(*) FROM deliveries WHERE transfer_session_id = $1`,
+		presented.TransferID).Scan(&deliveries))
+	if deliveries != 0 {
+		t.Fatalf("a delivery was made from a changed credential (transfer %s)", transferState)
+	}
+
+	// And what the relier is told says nothing about the credential's status:
+	// before the holder was verified it is the same coarse answer as any other
+	// incomplete presentation, so a relier cannot use a transfer to ask
+	// whether a credential is still good.
+	status, _ := transfer.RelierStatusFor(transfer.State(transferState), false, false)
+	if status != transfer.RelierNotCompleted {
+		t.Fatalf("the relier is told %s about a transfer in %s", status, transferState)
+	}
+}
+
+// T-KC-15: the hand-off is not lost if the platform stops between committing
+// the successor and propagating it. The event is in the same outbox as the
+// credential, so the next run finds it and the relier is still told.
+func TestAStopBetweenTheSuccessorAndThePropagationLosesNothing(t *testing.T) {
+	ctx := context.Background()
+	r := newRelied(t)
+	// The change runs to its hand-off and stops there: nothing has propagated.
+	r.change(t, "CONTACT_CHANGE", "subject_token", testenv.AsPerson("renamed-"+uuid.NewString()[:8]))
+	r.s.Sign(t, r.issuer.ID)
+	r.s.FollowOnly(t, r.issuer.ID)
+
+	var handed int
+	must(t, r.s.Pool.QueryRow(ctx, `
+		SELECT count(*) FROM domain_events WHERE tenant_id = $1 AND event_type = 'KYCIdentityChanged'`,
+		r.issuer.ID).Scan(&handed))
+	if handed != 1 {
+		t.Fatalf("%d hand-offs were committed", handed)
+	}
+	// The predecessor's revocation has already propagated — it is news of its
+	// own, and it happened when the version was appended. The successor's has
+	// not: that is what stopped.
+	var propagations int
+	must(t, r.s.Pool.QueryRow(ctx, `
+		SELECT count(*) FROM change_propagations WHERE lineage_id = $1 AND class = 'REISSUED'`,
+		r.lineage).Scan(&propagations))
+	if propagations != 0 {
+		t.Fatalf("%d re-issuance propagations exist before anything propagated", propagations)
+	}
+
+	// The platform comes back and reads its outbox.
+	r.s.Propagate(t, r.issuer.ID, r.s.Platform)
+	notices, err := r.s.Propagations.List(ctx, r.relier.ID, true)
+	must(t, err)
+	if len(notices) != 1 || notices[0].Class != kycchange.ClassReissued {
+		t.Fatalf("the relier's inbox holds %+v", notices)
 	}
 }

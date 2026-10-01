@@ -340,7 +340,7 @@ func (d *Deliveries) updateDelivery(ctx context.Context, in UpdateInput, id uuid
 		DeliveryID: id, PresentationID: in.TransferID, IssuerInstitutionID: successor.issuer,
 		Credential: portable.Signed{Signed: signed, Sig: base64.RawURLEncoding.EncodeToString(sig)},
 		Receipt:    portable.Signed{Signed: receiptSigned, Sig: stored.Sig},
-		Claims:     claims, PurposeCode: standing.PurposeCode,
+		Claims:     claims, PurposeCode: standing.PurposeCode, LineageSeq: successor.seq,
 	}, nil
 }
 

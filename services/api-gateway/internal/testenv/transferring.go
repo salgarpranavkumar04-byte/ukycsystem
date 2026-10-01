@@ -92,6 +92,32 @@ func (s *Stack) Requested(t testing.TB, issuer IssuingTenant, relier Tenant, cre
 		BlockID: blockID, Holder: s.holderSession(t, session)}
 }
 
+// Attempt is the holder's part of a presentation, run to whatever end it
+// reaches rather than to a delivery: for tests of a presentation that does not
+// complete. It returns the first error the holder's own steps met.
+func (s *Stack) Attempt(t testing.TB, presented Transferred, person string) error {
+	t.Helper()
+	ctx := context.Background()
+	holder := s.holderNow(t, presented.Holder)
+	view, err := s.Transfers.Consent(ctx, holder)
+	if err != nil {
+		return err
+	}
+	if err := s.Transfers.CaptureConsent(ctx, transfer.ConsentDecision{Holder: holder, Digest: view.Digest,
+		CommandID: uuid.NewString()}); err != nil {
+		return err
+	}
+	challenge, err := s.Transfers.IssueChallenge(ctx, s.holderNow(t, presented.Holder), uuid.NewString())
+	if err != nil {
+		return err
+	}
+	ref := person + ":capture:" + uuid.NewString()
+	sum := sha256.Sum256([]byte(ref))
+	return s.Transfers.SubmitCapture(ctx, transfer.CaptureInput{Holder: s.holderNow(t, presented.Holder),
+		ChallengeID: challenge.ChallengeID, ServerNonce: challenge.ServerNonce, VisualCode: challenge.VisualCode,
+		Ref: ref, Digest: sum[:], DurationMS: 5000, CommandID: uuid.NewString()})
+}
+
 // consentAndCapture is the holder's part: the consent page, their answer, and
 // the one capture that verifies them.
 func (s *Stack) consentAndCapture(t testing.TB, presented Transferred, person string) Transferred {

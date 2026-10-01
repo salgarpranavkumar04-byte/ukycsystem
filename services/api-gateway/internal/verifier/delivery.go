@@ -23,6 +23,15 @@ import (
 // check and neither may need anything of the platform's but bytes: the gateway
 // runs them for its own reliers, and trustctl runs the same code from outside.
 
+// Reasons an update is not the successor of what a relier holds (18 §G.3).
+// There is no presentation receipt behind an update, so these are what tells a
+// relier that the credential it was handed is its own customer's next one.
+const (
+	ReasonNotTheSuccessor = "NOT_THE_SUCCESSOR"
+	ReasonNoPredecessor   = "SUPERSEDES_NOTHING"
+	ReasonNotLater        = "NOT_LATER_IN_LINEAGE"
+)
+
 // Reason codes for a presentation receipt. They are distinct from the issuance
 // receipt's above: a relier that cannot tell which receipt it was told about
 // cannot act on either.
