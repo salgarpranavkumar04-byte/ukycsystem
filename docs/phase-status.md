@@ -8,9 +8,9 @@ review and retrospective in `docs/phase-1/sprint-1.5-plan.md`. **Sprint 1.6 (P1.
 P1.10 transfer) complete (2026-09-26)**, review, design pass and retrospective in
 `docs/phase-1/sprint-1.6-plan.md`. **Sprint 1.7 (P1.11 reuse onboarding and the reliance graph) complete
 (2026-09-29)**, review, design pass and retrospective in `docs/phase-1/sprint-1.7-plan.md`. **Sprint 1.8
-(P1.14 KYC change propagation) under way: batches 1–5 of 7 (the three machines and migration 000034; the
+(P1.14 KYC change propagation) under way: batches 1–6 of 7 (the three machines and migration 000034; the
 issuer's change and its re-verification; re-issuance and the hand-off; the platform's impact analysis;
-the relier's inbox) committed**, plan and batch notes in `docs/phase-1/sprint-1.8-plan.md`. **P1.12 (liveness
+the relier's inbox; retrieval and the ends) committed**, plan and batch notes in `docs/phase-1/sprint-1.8-plan.md`. **P1.12 (liveness
 adapter) is held at the product owner's request until they give the current engine's path** (asked and
 answered 2026-09-29: start with P1.14).
 Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness adapter), ask the product owner
@@ -31,7 +31,7 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-16)
 Phase 1A — Core Onboarding Skeleton            COMPLETE (gate passed 2026-09-18)
 Phase 1B — Reusable Credential Core            IN PROGRESS — Sprints 1.4–1.7 done (P1.6–P1.11);
-                                               Sprint 1.8 (P1.14) batches 1–5 of 7 done; P1.12 held for the
+                                               Sprint 1.8 (P1.14) batches 1–6 of 7 done; P1.12 held for the
                                                engine path; then P1.13 and Gate 1B
 Phase 2 — Core Hardening                       LOCKED
 Phase 3 — AI/ML Platform                       LOCKED
@@ -473,6 +473,16 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         from `scripts/db-bootstrap.sql` and re-migrated to version 35; the suite is back to about two
         minutes. Worth repeating when it slows again — nothing in that database is anything but test
         residue.
+  - [x] Batch 6 — retrieval and the ends. The holder's standing `UPDATE_DELIVERY` permission (its own
+        consent, drafted beside the disclosure, shown on its own page, bound to it by digest, never
+        consumed — migration 000036); `POST /api/v1/change-notifications/{id}/retrieve` with every release
+        re-check and the lineage-continuity check, delivering into the relier's own custody (migration
+        000037); the acknowledgement window closing itself, the stale report, and late answers still
+        counting. Resolved a tension between §8.4 and §C.3: a link the platform suspended for an upstream
+        revocation is still offered — and may collect — the successor, while one its own relier suspended
+        is not. Fixed two test-helper bugs: the drains were three competing workers rather than one
+        chained consumer set. 20 mutants, 18 killed; the survivor is unreachable while migration 000034
+        holds the lineage's order. `verify.sh` green (884 + 42).
 
 ## Decisions Log
 

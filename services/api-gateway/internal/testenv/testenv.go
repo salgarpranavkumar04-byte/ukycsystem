@@ -113,8 +113,10 @@ type Stack struct {
 	Changes      *kycchange.Changes
 	Propagations *kycchange.Propagations
 
-	agents  *Agents
-	Limiter *ratelimit.Memory
+	agents *Agents
+	// standingConsent makes holders grant the standing update permission too.
+	standingConsent bool
+	Limiter         *ratelimit.Memory
 	// startedAt is when this stack was built: what the database held before it
 	// belongs to another test.
 	startedAt time.Time
@@ -287,6 +289,7 @@ func New(t testing.TB) *Stack {
 	must(t, err)
 	s.Propagations, err = kycchange.NewPropagations(s.App, pool, s.Links, s.Policies, s.Platform, "svc_router")
 	must(t, err)
+	s.Propagations = s.Propagations.WithUpdater(s.Deliveries)
 	return s
 }
 
@@ -405,7 +408,34 @@ func (s *Stack) Route(t testing.TB, tenants ...uuid.UUID) int {
 	// work to do is what was queued by now; a message this worker's own handlers
 	// go on to write is not an event of the issuer's to route.
 	boundary := time.Now()
-	return s.drain(t, "router", s.Router.Handlers(), tenants, boundary)
+	return s.drain(t, "router", s.consumers(), tenants, boundary)
+}
+
+// consumers is every handler the service's own worker runs, chained per topic
+// exactly as the service chains them. More than one consumer reads an issuer's
+// credential events — the notice router, the change and the propagation — and
+// a test where one worker stole another's messages would prove nothing about
+// the deployment, where they all run in one.
+func (s *Stack) consumers() map[string]outbox.Handler {
+	all := map[string]outbox.Handler{}
+	for _, set := range []map[string]outbox.Handler{
+		s.Router.Handlers(), s.Changes.Handlers(), s.Propagations.Handlers(),
+	} {
+		for topic, h := range set {
+			if existing, ok := all[topic]; ok {
+				first, second := existing, h
+				all[topic] = func(ctx context.Context, m outbox.Message) error {
+					if err := first(ctx, m); err != nil {
+						return err
+					}
+					return second(ctx, m)
+				}
+				continue
+			}
+			all[topic] = h
+		}
+	}
+	return all
 }
 
 // Follow runs the change consumer over the institution's own outbox, as the
@@ -413,7 +443,16 @@ func (s *Stack) Route(t testing.TB, tenants ...uuid.UUID) int {
 // block version it produced, and both arrive as events.
 func (s *Stack) Follow(t testing.TB, tenants ...uuid.UUID) int {
 	t.Helper()
-	return s.drain(t, "changes", s.Changes.Handlers(), tenants, time.Now())
+	return s.drain(t, "changes", s.consumers(), tenants, time.Now())
+}
+
+// FollowOnly runs the change consumer and nothing else, leaving the hand-off
+// for a caller that wants to propagate it itself. It is deliberately narrower
+// than a deployment, where one worker runs every consumer; a test that needs
+// the ordinary behaviour uses Follow.
+func (s *Stack) FollowOnly(t testing.TB, tenants ...uuid.UUID) int {
+	t.Helper()
+	return s.drain(t, "changes-only", s.Changes.Handlers(), tenants, time.Now())
 }
 
 // Propagate runs the platform's propagation over the issuer's outbox, as the
@@ -428,7 +467,7 @@ func (s *Stack) Propagate(t testing.TB, tenants ...uuid.UUID) int {
 		UPDATE outbox SET published_at = now()
 		 WHERE published_at IS NULL AND tenant_id = ANY($1) AND created_at < $2`, tenants, s.startedAt)
 	must(t, err)
-	return s.drain(t, "propagation", s.Propagations.Handlers(), tenants, time.Now())
+	return s.drain(t, "propagation", s.consumers(), tenants, time.Now())
 }
 
 // drain runs one set of handlers over these tenants' outbox until the work that
@@ -607,6 +646,18 @@ func (s *Stack) Server(t testing.TB) *httptest.Server {
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	return ts
+}
+
+// Publish publishes these issuers' status lists and checkpoints the registry,
+// so a status change is visible to anything that verifies against them.
+func (s *Stack) Publish(t testing.TB, issuerTenants ...uuid.UUID) error {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := s.Publisher.PublishDue(ctx, issuerTenants, 10); err != nil {
+		return err
+	}
+	_, _, err := s.Registry.IssueCheckpoint(ctx)
+	return err
 }
 
 // Validate carries a selected transfer through validation, as the service's

@@ -548,5 +548,51 @@ func (va *Validator) draftConsent(ctx context.Context, u *applier.Unit, t transf
 			return err
 		},
 	})
-	return id, err
+	if err != nil {
+		return uuid.Nil, err
+	}
+	// And the standing permission the holder will be offered alongside it,
+	// drafted now so that answering it is a transition of a record that
+	// already exists — as the disclosure's answer is. A holder who says no
+	// leaves it DENIED, which is itself worth knowing: they were asked.
+	return id, va.draftStanding(ctx, u, t, a)
+}
+
+// draftStanding writes the standing permission's artefact, REQUESTED, beside
+// the disclosure's. There is nothing to stand for where nothing is disclosed,
+// and then there is nothing to draft.
+func (va *Validator) draftStanding(ctx context.Context, u *applier.Unit, t transferRow, disclosure Artefact) error {
+	validUntil := time.Now().Add(va.svc.opts.StandingTTL).UTC().Format(time.RFC3339)
+	a, _, err := StandingArtefact(disclosure, t.relierName, t.issuerName, validUntil)
+	if err != nil {
+		return nil
+	}
+	raw, err := a.Canonical()
+	if err != nil {
+		return err
+	}
+	digest, err := a.Digest()
+	if err != nil {
+		return err
+	}
+	id := uuid.Must(uuid.NewV7())
+	_, err = applier.CreateIn(ctx, u, applier.Creation[consent.State]{
+		Machine: consent.Machine, Table: "consents", IDColumn: "consent_id",
+		ID: id, TenantID: va.svc.platform, InstitutionID: &t.relier,
+		Command: applier.Command{Trigger: consent.TriggerRequest, Actor: va.svc.service(),
+			CommandID: "standing:" + t.id.String(), PolicyVersion: a.PolicyReference.RPPolicyVersion,
+			Payload: map[string]any{"transfer_session_id": t.id.String(), "purpose_code": t.purpose,
+				"consent_type": string(consent.TypeUpdateDelivery), "claims": a.Scope.Claims}},
+		Insert: func(ctx context.Context, tx pgx.Tx, state consent.State) error {
+			_, err := tx.Exec(ctx, `
+				INSERT INTO consents (consent_id, tenant_id, institution_id, transfer_session_id, consent_type,
+					consent_text_version, granted_by, granted_at, valid_until, state, artefact, artefact_digest,
+					standing_claims)
+				VALUES ($1,$2,$3,$4,$5,$6,NULL,NULL,$7::timestamptz,$8,$9,$10,$11)`,
+				id, va.svc.platform, t.relier, t.id, string(consent.TypeUpdateDelivery), ConsentTemplateVersion,
+				validUntil, string(state), raw, digest, a.Scope.Claims)
+			return err
+		},
+	})
+	return err
 }

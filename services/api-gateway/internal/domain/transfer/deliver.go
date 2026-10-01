@@ -335,11 +335,12 @@ func (d *Deliveries) materialize(ctx context.Context, in RetrieveInput, r delive
 		}
 		return Delivery{}, err
 	}
-	claims, err := d.open(ctx, in, r)
+	claims, err := d.open(ctx, opening{credential: r.credential, issuer: r.issuer,
+		basis: r.authorizationID, claims: r.claims})
 	if err != nil {
 		return Delivery{}, err
 	}
-	sealed, wrapped, err := d.seal(ctx, in, r, claims)
+	sealed, wrapped, err := d.seal(ctx, in.TenantID, in.InstitutionID, r.deliveryID, "delivered_claims", claims)
 	if err != nil {
 		return Delivery{}, err
 	}
@@ -404,8 +405,8 @@ func (d *Deliveries) materialize(ctx context.Context, in RetrieveInput, r delive
 // open reads the issuer's own disclosures and keeps only the claims the
 // authorization names. Everything else the credential commits to stays sealed
 // where it is.
-func (d *Deliveries) open(ctx context.Context, in RetrieveInput, r deliveryRow) ([]Claim, error) {
-	if len(r.claims) == 0 {
+func (d *Deliveries) open(ctx context.Context, o opening) ([]Claim, error) {
+	if len(o.claims) == 0 {
 		// Nothing was authorized — a LINK_ONLY transfer, which the database
 		// also holds to disclosing nothing.
 		return nil, nil
@@ -420,7 +421,7 @@ func (d *Deliveries) open(ctx context.Context, in RetrieveInput, r deliveryRow) 
 		SELECT cd.issuance_job_id, cd.tenant_id, cd.disclosures_ct,
 		       w.dek_id, w.owner_institution_id, w.purpose, w.kek_id, w.kek_version, w.wrap_nonce, w.wrapped_key
 		  FROM credential_disclosures cd JOIN wrapped_deks w ON w.dek_id = cd.dek_id
-		 WHERE cd.credential_id = $1`, r.credential).Scan(&jobID, &issuerTenant, &sealedBytes, &wrapped.DEKID,
+		 WHERE cd.credential_id = $1`, o.credential).Scan(&jobID, &issuerTenant, &sealedBytes, &wrapped.DEKID,
 		&wrapped.OwnerInstitutionID, &purpose, &wrapped.KEKID, &wrapped.KEKVersion, &wrapped.WrapNonce, &wrapped.WrappedKey)
 	if err != nil {
 		return nil, fmt.Errorf("transfer: read the credential's disclosures: %w", err)
@@ -429,8 +430,8 @@ func (d *Deliveries) open(ctx context.Context, in RetrieveInput, r deliveryRow) 
 
 	dek, err := d.keys.UnwrapDEK(ctx, wrapped, keyprovider.DecryptAuthorization{
 		TenantID: issuerTenant.String(), Principal: d.svc.actorID, PrincipalKind: keyprovider.KindService,
-		InstitutionID: r.issuer.String(), PurposeOfUse: keyprovider.UseMaterialization,
-		ObjectType: "credential_disclosures", ObjectID: jobID.String(), BasisRef: r.authorizationID.String(),
+		InstitutionID: o.issuer.String(), PurposeOfUse: keyprovider.UseMaterialization,
+		ObjectType: "credential_disclosures", ObjectID: jobID.String(), BasisRef: o.basis.String(),
 	})
 	if err != nil {
 		return nil, err
@@ -441,7 +442,7 @@ func (d *Deliveries) open(ctx context.Context, in RetrieveInput, r deliveryRow) 
 	if err != nil {
 		return nil, err
 	}
-	plaintext, err := envelope.Open(dek, credential.DisclosuresAAD(issuerTenant, r.issuer, jobID, wrapped.DEKID), sealed)
+	plaintext, err := envelope.Open(dek, credential.DisclosuresAAD(issuerTenant, o.issuer, jobID, wrapped.DEKID), sealed)
 	if err != nil {
 		return nil, fmt.Errorf("transfer: decrypt the credential's disclosures: %w", err)
 	}
@@ -451,7 +452,7 @@ func (d *Deliveries) open(ctx context.Context, in RetrieveInput, r deliveryRow) 
 		return nil, fmt.Errorf("transfer: read the credential's disclosures: %w", err)
 	}
 	var out []Claim
-	for _, want := range r.claims {
+	for _, want := range o.claims {
 		for _, opening := range disclosures.Claims {
 			if opening.Name == want {
 				out = append(out, Claim{Name: opening.Name, Value: opening.Value, Salt: opening.Salt})
@@ -459,7 +460,7 @@ func (d *Deliveries) open(ctx context.Context, in RetrieveInput, r deliveryRow) 
 			}
 		}
 	}
-	if len(out) != len(r.claims) {
+	if len(out) != len(o.claims) {
 		// The authorization names a claim the credential does not open. It
 		// was checked at validation; if it is gone now, nothing is delivered.
 		return nil, fmt.Errorf("transfer: the credential does not open every authorized claim")
@@ -467,9 +468,18 @@ func (d *Deliveries) open(ctx context.Context, in RetrieveInput, r deliveryRow) 
 	return out, nil
 }
 
+// opening is one credential's disclosures to open: which credential, whose it
+// is, what may be taken from it, and under what basis the decryption is
+// authorized and audited.
+type opening struct {
+	credential, issuer, basis uuid.UUID
+	claims                    []string
+}
+
 // seal re-encrypts the claims under the relier's own pii key: this is the
-// moment custody moves.
-func (d *Deliveries) seal(ctx context.Context, in RetrieveInput, r deliveryRow,
+// moment custody moves. objectType and objectID are what the ciphertext is
+// bound to, so a delivery's claims do not open under another's.
+func (d *Deliveries) seal(ctx context.Context, tenantID, institutionID, objectID uuid.UUID, objectType string,
 	claims []Claim) ([]byte, keyprovider.WrappedDEK, error) {
 	plaintext, err := json.Marshal(claims)
 	if err != nil {
@@ -482,7 +492,7 @@ func (d *Deliveries) seal(ctx context.Context, in RetrieveInput, r deliveryRow,
 	}
 	defer zeroBytes(dek)
 	dekID := "dek_" + uuid.NewString()
-	sealed, err := envelope.Seal(dek, deliveredClaimsAAD(in.TenantID, in.InstitutionID, r.deliveryID, dekID), plaintext)
+	sealed, err := envelope.Seal(dek, deliveredClaimsAAD(tenantID, institutionID, objectID, objectType, dekID), plaintext)
 	if err != nil {
 		return nil, keyprovider.WrappedDEK{}, fmt.Errorf("transfer: encrypt the delivered claims: %w", err)
 	}
@@ -490,7 +500,7 @@ func (d *Deliveries) seal(ctx context.Context, in RetrieveInput, r deliveryRow,
 	if err != nil {
 		return nil, keyprovider.WrappedDEK{}, err
 	}
-	wrapped, err := d.keys.WrapDEK(ctx, in.InstitutionID.String(), keyprovider.PurposePII, dekID, dek)
+	wrapped, err := d.keys.WrapDEK(ctx, institutionID.String(), keyprovider.PurposePII, dekID, dek)
 	if err != nil {
 		return nil, keyprovider.WrappedDEK{}, fmt.Errorf("transfer: wrap the delivery key: %w", err)
 	}
@@ -499,9 +509,9 @@ func (d *Deliveries) seal(ctx context.Context, in RetrieveInput, r deliveryRow,
 
 // deliveredClaimsAAD binds the ciphertext to the relier, the delivery and the
 // key that opens it: ciphertext moved to another delivery does not open.
-func deliveredClaimsAAD(tenantID, institutionID, deliveryID uuid.UUID, dekID string) envelope.DataAAD {
+func deliveredClaimsAAD(tenantID, institutionID, objectID uuid.UUID, objectType, dekID string) envelope.DataAAD {
 	return envelope.DataAAD{TenantID: tenantID.String(), InstitutionID: institutionID.String(),
-		ObjectType: "delivered_claims", ObjectID: deliveryID.String(), Field: "claims", SchemaVersion: 1, DEKID: dekID}
+		ObjectType: objectType, ObjectID: objectID.String(), Field: "claims", SchemaVersion: 1, DEKID: dekID}
 }
 
 // stored reads a delivery that was already materialised, under the relier's
@@ -540,7 +550,7 @@ func (d *Deliveries) stored(ctx context.Context, in RetrieveInput, r deliveryRow
 	if err != nil {
 		return Delivery{}, err
 	}
-	plaintext, err := envelope.Open(dek, deliveredClaimsAAD(in.TenantID, in.InstitutionID, r.deliveryID, wrapped.DEKID), sealed)
+	plaintext, err := envelope.Open(dek, deliveredClaimsAAD(in.TenantID, in.InstitutionID, r.deliveryID, "delivered_claims", wrapped.DEKID), sealed)
 	if err != nil {
 		return Delivery{}, fmt.Errorf("transfer: decrypt the delivered claims: %w", err)
 	}
@@ -769,9 +779,14 @@ func (d *Deliveries) WithdrawConsent(ctx context.Context, h Holder, commandID st
 	if consent.State(r.consentState) != consent.StateConsumed {
 		return fsm.PreconditionFailed(ReasonConsentNotOpen, "this consent is %s and cannot be withdrawn", r.consentState)
 	}
+	standing, err := d.svc.standingLocks(ctx, r.transferID)
+	if err != nil {
+		return err
+	}
 	return d.svc.app.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
-		if err := u.Lock(ctx, d.svc.lock(r.transferID), consent.LockRef(d.svc.platform, r.consentID),
-			deliveryLock(d.svc.platform, r.deliveryID), authorizationLock(d.svc.platform, r.authorizationID)); err != nil {
+		if err := u.Lock(ctx, append([]applier.LockRef{d.svc.lock(r.transferID),
+			consent.LockRef(d.svc.platform, r.consentID), deliveryLock(d.svc.platform, r.deliveryID),
+			authorizationLock(d.svc.platform, r.authorizationID)}, standing...)...); err != nil {
 			return err
 		}
 		if done, err := d.svc.replayed(ctx, u.Tx(), r.transferID, commandID); err != nil || done {
@@ -789,6 +804,12 @@ func (d *Deliveries) WithdrawConsent(ctx context.Context, h Holder, commandID st
 			Columns: map[string]any{"withdrawn_at": applier.Now},
 			Command: applier.Command{Trigger: consent.TriggerWithdraw, Actor: holderActor(h), CommandID: commandID + ":consent"},
 		}); err != nil {
+			return err
+		}
+		// The holder is taking back this reliance, so the permission to be
+		// updated on it goes too: nothing more is sent on either.
+		if err := d.svc.endStanding(ctx, u, r.transferID, consent.TriggerWithdraw, "", commandID,
+			holderActor(h)); err != nil {
 			return err
 		}
 		if fresh.state != DeliveryAvailable {

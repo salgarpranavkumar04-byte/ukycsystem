@@ -42,7 +42,7 @@ before. By the end of the sprint:
 | 3 | T-KC-01, T-KC-02, T-KC-03 | ✅ **Re-issuance and the hand-off.** An issuance job per affected lineage carrying `supersedes` and the next sequence; material changes revoking the predecessor at once; non-material ones superseding it in the same unit as the successor; `KYCIdentityChanged` committed with it. History proved immutable: V1, C1 and the earlier decisions byte-identical before and after |
 | 4 | T-KC-04, T-KC-09, T-KC-14 | ✅ **Impact analysis.** The platform's propagation record, started by `KYCIdentityChanged` and by the status events Sprint 1.7 already routes. Every dependent considered and recorded with its eligibility reason (§G.1); notifications created for the eligible; an older unacknowledged notification for the same lineage and link superseded. The issuer's blindness tested by looking in its tenant and finding nothing |
 | 5 | T-KC-05, T-KC-07, T-KC-08, T-KC-10 | ✅ **The relier's inbox.** `GET /api/v1/change-notifications` in sequence order, `GET /{id}` (first fetch → `DELIVERED`), and `POST /{id}/acknowledge` with an outcome and a `lineage_seq`. `dependent_states` upserted under the sequence rule, so a stale acknowledgement never lowers what was applied. The notice carries names and never values, intersected with what this relier was disclosed |
-| 6 | T-KC-06, T-KC-11, T-KC-13 | **Retrieval and the ends.** The holder's standing `UPDATE_DELIVERY` consent and its authorization; `POST /{id}/retrieve` with every release re-check and the lineage-continuity check; refusal without it. The acknowledgement window: the sweeper expiring notifications and timing out the propagation, the stale report, and a late acknowledgement still accepted. Revocations propagate with no retrieval and cannot be opted out of |
+| 6 | T-KC-06, T-KC-11, T-KC-13 | ✅ **Retrieval and the ends.** The holder's standing `UPDATE_DELIVERY` consent and its authorization; `POST /{id}/retrieve` with every release re-check and the lineage-continuity check; refusal without it. The acknowledgement window: the sweeper expiring notifications and timing out the propagation, the stale report, and a late acknowledgement still accepted. Revocations propagate with no retrieval and cannot be opted out of |
 | 7 | T-KC-12, T-KC-15, Gate 1B | **Drill, docs, review.** A committed drill with the real binaries: Bank A changes an address, Bank B is notified, retrieves, verifies and applies; a material change; a relier that never answers. A transfer of C1 in flight when C1 is superseded fails closed. Mutation checks. Docs as built. The pass against the design before the sprint is called done |
 
 **Practical note on Batch 1 (foundations).**
@@ -295,6 +295,64 @@ before. By the end of the sprint:
   `SUPERSEDED_LOCALLY` are **genuinely not reachable until a notice can expire**: every stale answer today
   was superseded first. Batch 6 adds the expiry sweeper, and both are carried there with a late
   lower-sequence acknowledgement as the case that reaches them.
+
+**Practical note on Batch 6 (retrieval and the ends).**
+
+- **The holder's standing permission is a permission of its own** (§G.3, OD-19), not a flag on the
+  disclosure: a different thing is allowed, with a different life. It is drafted beside the disclosure
+  when the transfer validates, shown on its own page in the holder's own words, answered in the same
+  breath — and a holder who declines it still sends the disclosure. Saying no is recorded as `DENIED`,
+  because being asked is itself worth knowing. It is bound to the page the holder read by its own digest,
+  granted when the holder is verified, and ended wherever the disclosure ends: withdrawn with the
+  reliance, revoked with a failed or cancelled transfer, expired with an expired one. It is never
+  consumed — that is what standing means — so migration 000036 exempts it from the
+  "consumed names a consumer" rule and gives it its own claim scope.
+- **Retrieval is the second of two channels, and there is no third.** `POST
+  /api/v1/change-notifications/{id}/retrieve` delivers the successor's claims for exactly the scope the
+  permission names, and without the permission answers `UPDATE_CONSENT_REQUIRED` — the relier then asks
+  its customer to present the current credential. Every release re-check runs again (the permission still
+  standing, the reliance still live, the credential still one that can be relied on, the status fresh
+  enough *for this relier's own policy*), plus the lineage-continuity check: the same issuer, a credential
+  that supersedes the one this relier holds, later in the lineage. The custody machinery is the transfer
+  package's, reused rather than rewritten: migration 000037's `change_deliveries` records what was given,
+  under which permission, and the claims are sealed into the relier's own custody.
+- **No presentation receipt, honestly.** The delivery carries the issuer's signed credential and its
+  receipt, and no presentation receipt or holder-verification summary, because there was no presentation.
+  What it rests on is the permission the holder gave when they last presented, and the relier verifies
+  the issuer's signature, receipt and lineage for itself.
+- **The window closes on its own.** The sweeper expires notices past `ack_due_at`, times the propagation
+  out once no dependent can still answer inside one, and the stale report names every dependent that was
+  told and has not acted — with where it still stands. `EXPIRED` is not the end of the record: a late
+  acknowledgement is accepted and still moves what the dependent stands on, which is what finally made
+  batch 5's two carried rules reachable (a late answer *behind* what was applied is recorded as
+  `SUPERSEDED_LOCALLY` and lowers nothing).
+- **A design tension this batch found, and how it is resolved.** Running every outbox consumer together
+  — as a deployment does, and as the test helpers now do — showed §8.4 and §C.3 pulling opposite ways: a
+  revocation suspends the relier's link by default, while the re-issuance that follows is supposed to
+  offer it the successor. A link the **platform itself** suspended for an upstream revocation is
+  therefore still offered the successor, and may collect it: that suspension and that offer are two
+  halves of one piece of news, and collecting the successor is how the relier puts it right. A link its
+  own relier suspended or revoked is a different matter — that was the relier's decision, and nothing is
+  offered into it.
+- **Two helper bugs the same change exposed.** `testenv`'s `Follow`, `Propagate` and `Route` were three
+  separate workers competing for the issuer's `credential` topic, each stealing the other's messages, so
+  tests were passing on a topology no deployment has. They now run one chained consumer set, like the
+  service. (`FollowOnly` stays for the one test that must be the first to propagate a hand-off, and says
+  why.) A material change also makes *two* pieces of news for one dependent — the revocation and the
+  re-issuance, the newer superseding the older — so several tests had to name the notice they meant
+  instead of assuming one.
+- **The holder sees both permissions.** `Given` and the holder's API now carry the consent type, so a
+  holder reading their own history can tell "what you sent" from "your standing permission", and see that
+  the second was offered and declined.
+- **Mutation checks.** 20, 18 killed. The survivor is the "a successor is not the first of its lineage"
+  branch, which **cannot be reached while migration 000034 holds the lineage's order** — a credential that
+  names a predecessor is at its place plus one, by database rule — and the code now says so. Six found
+  real gaps: lineage continuity had no failing case at all, a superseded notice could still retrieve, an
+  open window could be closed early, a propagation could time out with a dependent still inside its
+  window, a link the relier itself suspended could still collect, and the standing permission's digest
+  binding was untested.
+- **A load-sensitive test corrected.** The backoff test asserted "next due is in the future", which the
+  full suite could outrun; it now compares the backoff with the attempt it was counted from.
 
 ## Decisions Recorded Up Front
 

@@ -47,6 +47,17 @@ func (s *Stack) Delivered(t testing.TB, issuer IssuingTenant, relier Tenant, per
 func (s *Stack) Presented(t testing.TB, issuer IssuingTenant, relier Tenant, credentialID, blockID uuid.UUID,
 	person string, ask ...func(*transfer.RequestInput)) Transferred {
 	t.Helper()
+	presented := s.Requested(t, issuer, relier, credentialID, blockID, person, ask...)
+	return s.consentAndCapture(t, presented, person)
+}
+
+// Requested carries a presentation as far as validation: the relier has asked,
+// the holder has engaged and chosen the credential, and the platform has
+// validated it — so the consent is drafted and waiting to be answered. A test
+// that is about the answer itself starts here.
+func (s *Stack) Requested(t testing.TB, issuer IssuingTenant, relier Tenant, credentialID, blockID uuid.UUID,
+	person string, ask ...func(*transfer.RequestInput)) Transferred {
+	t.Helper()
 	ctx := context.Background()
 
 	in := transfer.RequestInput{TenantID: relier.ID, InstitutionID: relier.InstitutionID, Purpose: "ACCOUNT_OPENING",
@@ -74,11 +85,29 @@ func (s *Stack) Presented(t testing.TB, issuer IssuingTenant, relier Tenant, cre
 	must(t, err)
 	must(t, s.Validator.Validate(ctx, requested.TransferID))
 
+	var lineageID uuid.UUID
+	must(t, s.Pool.QueryRow(ctx, `SELECT credential_lineage_id FROM credential_transfer_sessions
+		 WHERE transfer_session_id = $1`, requested.TransferID).Scan(&lineageID))
+	return Transferred{TransferID: requested.TransferID, CredentialID: credentialID, LineageID: lineageID,
+		BlockID: blockID, Holder: s.holderSession(t, session)}
+}
+
+// consentAndCapture is the holder's part: the consent page, their answer, and
+// the one capture that verifies them.
+func (s *Stack) consentAndCapture(t testing.TB, presented Transferred, person string) Transferred {
+	t.Helper()
+	ctx := context.Background()
+	session := presented.Holder
 	holder := s.holderNow(t, session)
 	view, err := s.Transfers.Consent(ctx, holder)
 	must(t, err)
-	must(t, s.Transfers.CaptureConsent(ctx, transfer.ConsentDecision{Holder: holder, Digest: view.Digest,
-		CommandID: uuid.NewString()}))
+	decision := transfer.ConsentDecision{Holder: holder, Digest: view.Digest, CommandID: uuid.NewString()}
+	if s.standingConsent && view.Standing != nil {
+		// The holder also allowing updates, which is what makes a successor
+		// deliverable without asking them again (18 §G.3).
+		decision.AllowUpdates, decision.StandingDigest = true, view.Standing.Digest
+	}
+	must(t, s.Transfers.CaptureConsent(ctx, decision))
 	challenge, err := s.Transfers.IssueChallenge(ctx, s.holderNow(t, session), uuid.NewString())
 	must(t, err)
 	ref := person + ":capture:" + uuid.NewString()
@@ -87,12 +116,9 @@ func (s *Stack) Presented(t testing.TB, issuer IssuingTenant, relier Tenant, cre
 		ChallengeID: challenge.ChallengeID, ServerNonce: challenge.ServerNonce, VisualCode: challenge.VisualCode,
 		Ref: ref, Digest: sum[:], DurationMS: 5000, CommandID: uuid.NewString()}))
 
-	s.Deliver(t, requested.TransferID)
-	var lineageID uuid.UUID
-	must(t, s.Pool.QueryRow(ctx, `SELECT credential_lineage_id FROM credential_transfer_sessions
-		 WHERE transfer_session_id = $1`, requested.TransferID).Scan(&lineageID))
-	return Transferred{TransferID: requested.TransferID, CredentialID: credentialID, LineageID: lineageID,
-		BlockID: blockID, Holder: s.holderSession(t, session)}
+	s.Deliver(t, presented.TransferID)
+	presented.Holder = s.holderSession(t, session)
+	return presented
 }
 
 // Retrieve is the relier collecting what it was authorized to receive, so a
@@ -128,6 +154,14 @@ func randomNonce() string {
 		panic("testenv: " + err.Error())
 	}
 	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// AllowingUpdates makes the holders in this stack grant the standing
+// permission as well as the disclosure, so what is built on a presentation can
+// be updated without a new one.
+func (s *Stack) AllowingUpdates() *Stack {
+	s.standingConsent = true
+	return s
 }
 
 // Relied is a relier that has onboarded a customer on a delivered credential:

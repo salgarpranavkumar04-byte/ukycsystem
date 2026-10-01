@@ -18,6 +18,14 @@ var piiShaped = regexp.MustCompile(`name|dob|birth|phone|mobile|email|address|pa
 // clear, each with the reason. A new entry is a design decision, and belongs in
 // review with the migration that needs it.
 var reviewedColumns = map[string]string{
+	// 18 §G.3: what a relier was given under the holder's standing permission.
+	// The names are names; the values are an envelope, and the key id is a key
+	// id.
+	"change_deliveries.claims":        "claim names only, never a value",
+	"change_deliveries.claims_ct":     "the claims as an envelope, in the relier's own custody",
+	"change_deliveries.claims_dek_id": "the identifier of the key that opens them",
+	// The claims a holder's standing permission covers: names only.
+	"consents.standing_claims":                         "claim names the holder allowed to be updated, never a value",
 	"authorizations.disclosed_claims":                  "names of the claims consented to, never values (§24.5)",
 	"credential_transfer_sessions.requested_claims":    "names of the claims a relier asked for, never values (§15.12)",
 	"holder_biometric_references.template_ct":          "AES-256-GCM envelope under the biometric key (C4); emptied on destruction",

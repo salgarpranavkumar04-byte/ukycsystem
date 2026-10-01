@@ -97,6 +97,7 @@ var Routes = map[string]RouteSpec{
 	"GET /api/v1/change-notifications":                                {Action: authz.ActionChangeNoticeRead},
 	"GET /api/v1/change-notifications/{notification_id}":              {Action: authz.ActionChangeNoticeRead, Object: true},
 	"POST /api/v1/change-notifications/{notification_id}/acknowledge": {Action: authz.ActionChangeNoticeAck, Idempotent: true, Object: true},
+	"POST /api/v1/change-notifications/{notification_id}/retrieve":    {Action: authz.ActionChangeRetrieve, Idempotent: true, Object: true},
 
 	"POST /api/v1/admin/institutions":                               {Action: authz.ActionInstitutionRegister, Idempotent: true, Platform: true},
 	"POST /api/v1/admin/institutions/{institution_id}/verification": {Action: authz.ActionInstitutionRegister, Idempotent: true, Platform: true},

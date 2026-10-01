@@ -423,6 +423,9 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		if propagations, err = kycchange.NewPropagations(app, pool, links, policies, platform, actor); err != nil {
 			return nil, err
 		}
+		// Delivering a successor under the holder's standing permission is the
+		// transfer deliveries' job: the custody machinery is theirs.
+		propagations = propagations.WithUpdater(deliveries)
 	}
 
 	if len(s.InstitutionAgents) > 0 && trustLog == nil {
@@ -533,6 +536,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		registryCadence: s.RegistryCheckpoint, governance: gov, reconciler: reconciler, issuer: issuer, policies: policies,
 		statuses: statuses, publisher: publisher, transfers: transfers, validator: validator, deliveries: deliveries,
 		links: links, app: app,
+		propagations: propagations,
 	})
 	return svc, nil
 }

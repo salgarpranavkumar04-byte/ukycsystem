@@ -52,6 +52,7 @@ const (
 	ActionChangeRead       Action = "kyc_change.read"
 	ActionChangeNoticeRead Action = "change_notification.read"
 	ActionChangeNoticeAck  Action = "change_notification.acknowledge"
+	ActionChangeRetrieve   Action = "change_notification.retrieve"
 	ActionNoticeRead       Action = "notice.read"
 	ActionNoticeAck        Action = "notice.acknowledge"
 	ActionLinkRead         Action = "reliance_link.read"
@@ -147,6 +148,9 @@ var rules = map[Action]rule{
 	// is the relying principal's to make — not an auditor's, not an issuer's.
 	ActionChangeNoticeRead: {anyRole: []auth.Role{auth.RoleRelier, auth.RoleOnboarding, auth.RoleReviewer}, doc: "18 §J read own change notifications"},
 	ActionChangeNoticeAck:  {anyRole: []auth.Role{auth.RoleRelier, auth.RoleOnboarding}, doc: "18 §J acknowledge own change notification"},
+	// Collecting the successor is receiving the customer's data again, so it
+	// is the same capability as onboarding on a delivery in the first place.
+	ActionChangeRetrieve: {anyRole: []auth.Role{auth.RoleRelier, auth.RoleOnboarding}, doc: "18 §G.3 retrieve a successor under the holder's standing permission"},
 
 	ActionNoticeRead: {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin, auth.RoleRelier}, doc: "§24.3 read own notices"},
 	ActionNoticeAck:  {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin, auth.RoleRelier}, doc: "§8.4 acknowledge own notice"},

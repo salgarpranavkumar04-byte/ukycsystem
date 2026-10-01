@@ -594,6 +594,24 @@ func (e EvidenceStatus) Valid() bool {
 	}
 }
 
+// Defines values for HolderConsentHistoryViewType.
+const (
+	TRANSFERDISCLOSURE HolderConsentHistoryViewType = "TRANSFER_DISCLOSURE"
+	UPDATEDELIVERY     HolderConsentHistoryViewType = "UPDATE_DELIVERY"
+)
+
+// Valid indicates whether the value is a known member of the HolderConsentHistoryViewType enum.
+func (e HolderConsentHistoryViewType) Valid() bool {
+	switch e {
+	case TRANSFERDISCLOSURE:
+		return true
+	case UPDATEDELIVERY:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HolderConsentViewState.
 const (
 	HolderConsentViewStateCAPTURED  HolderConsentViewState = "CAPTURED"
@@ -1440,6 +1458,30 @@ type ChangeAcknowledgementRequest struct {
 // ChangeAcknowledgementRequestOutcome defines model for ChangeAcknowledgementRequest.Outcome.
 type ChangeAcknowledgementRequestOutcome string
 
+// ChangeDeliveryView The successor of a credential this institution already holds, delivered under the holder's standing permission. There is no presentation receipt and no holder verification, because there was no presentation: what this rests on is the permission the holder gave when they last presented, and the institution verifies the issuer's signature, receipt and lineage for itself.
+type ChangeDeliveryView struct {
+	Claims []struct {
+		Name string `json:"name"`
+
+		// Salt base64url
+		Salt  string `json:"salt"`
+		Value string `json:"value"`
+	} `json:"claims"`
+
+	// Credential A signing object exactly as it was signed, and its detached signature.
+	Credential SignedObject       `json:"credential"`
+	DeliveryId openapi_types.UUID `json:"delivery_id"`
+
+	// IssuanceReceipt A signing object exactly as it was signed, and its detached signature.
+	IssuanceReceipt     SignedObject       `json:"issuance_receipt"`
+	IssuerInstitutionId openapi_types.UUID `json:"issuer_institution_id"`
+
+	// LineageSeq The successor's place in its lineage, which the recipient checks against what it holds.
+	LineageSeq     int                `json:"lineage_seq"`
+	NotificationId openapi_types.UUID `json:"notification_id"`
+	PurposeCode    string             `json:"purpose_code"`
+}
+
 // ChangeNotificationView One upstream change as the relier reads it. Claim names only, in this relier's own scope, and no identifier of the issuer's customer or of any other institution.
 type ChangeNotificationView struct {
 	AckDueAt             *time.Time                  `json:"ack_due_at,omitempty"`
@@ -1502,10 +1544,15 @@ type Code struct {
 
 // ConsentDecision defines model for ConsentDecision.
 type ConsentDecision struct {
-	Decision ConsentDecisionDecision `json:"decision"`
+	// AllowUpdates The holder also granting the standing permission they were shown. Off unless they choose it.
+	AllowUpdates *bool                   `json:"allow_updates,omitempty"`
+	Decision     ConsentDecisionDecision `json:"decision"`
 
 	// RenderedTextDigest Required to confirm; the digest of the text shown
 	RenderedTextDigest *string `json:"rendered_text_digest,omitempty"`
+
+	// StandingRenderedTextDigest Required with allow_updates; the digest of the standing text shown.
+	StandingRenderedTextDigest *string `json:"standing_rendered_text_digest,omitempty"`
 }
 
 // ConsentDecisionDecision defines model for ConsentDecision.Decision.
@@ -1819,8 +1866,14 @@ type HolderConsentHistoryView struct {
 	PurposeCode string              `json:"purpose_code"`
 	Recipient   string              `json:"recipient"`
 	State       string              `json:"state"`
-	WithdrawnAt *time.Time          `json:"withdrawn_at,omitempty"`
+
+	// Type What the holder permitted: the one disclosure, or the standing permission for the recipient to be sent the updated information if what was verified changes (18 §G.3).
+	Type        HolderConsentHistoryViewType `json:"type"`
+	WithdrawnAt *time.Time                   `json:"withdrawn_at,omitempty"`
 }
+
+// HolderConsentHistoryViewType What the holder permitted: the one disclosure, or the standing permission for the recipient to be sent the updated information if what was verified changes (18 §G.3).
+type HolderConsentHistoryViewType string
 
 // HolderConsentView The consent text the platform renders from its own catalogue, and the digest of it. A confirmation presents that digest, so what is recorded is what was shown.
 type HolderConsentView struct {
@@ -1834,10 +1887,18 @@ type HolderConsentView struct {
 	RecipientName string `json:"recipient_name"`
 
 	// RenderedTextDigest base64url SHA-256 of the text
-	RenderedTextDigest string                 `json:"rendered_text_digest"`
-	State              HolderConsentViewState `json:"state"`
-	Text               string                 `json:"text"`
-	ValidUntil         time.Time              `json:"valid_until"`
+	RenderedTextDigest string `json:"rendered_text_digest"`
+
+	// Standing The separate, optional permission to be updated (18 §G.3): if what was verified changes, the recipient may be sent the new answer without the holder being asked again. It is a question of its own, with its own text and digest, and saying no to it does not stop the disclosure.
+	Standing *struct {
+		// RenderedTextDigest base64url SHA-256 of the standing text
+		RenderedTextDigest string    `json:"rendered_text_digest"`
+		Text               string    `json:"text"`
+		ValidUntil         time.Time `json:"valid_until"`
+	} `json:"standing,omitempty"`
+	State      HolderConsentViewState `json:"state"`
+	Text       string                 `json:"text"`
+	ValidUntil time.Time              `json:"valid_until"`
 }
 
 // HolderConsentViewState defines model for HolderConsentView.State.
@@ -2658,6 +2719,11 @@ type AcknowledgeChangeNotificationParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// RetrieveChangeNotificationParams defines parameters for RetrieveChangeNotification.
+type RetrieveChangeNotificationParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
 // CreateTransferParams defines parameters for CreateTransfer.
 type CreateTransferParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
@@ -3093,6 +3159,9 @@ type ServerInterface interface {
 	// AcknowledgeChangeNotification What this institution did about an upstream change
 	// (POST /api/v1/change-notifications/{notification_id}/acknowledge)
 	AcknowledgeChangeNotification(w http.ResponseWriter, r *http.Request, notificationId NotificationId, params AcknowledgeChangeNotificationParams)
+	// RetrieveChangeNotification Collect the successor a notice offered, under the holder's standing permission
+	// (POST /api/v1/change-notifications/{notification_id}/retrieve)
+	RetrieveChangeNotification(w http.ResponseWriter, r *http.Request, notificationId NotificationId, params RetrieveChangeNotificationParams)
 	// GetConsentRecord The consent as the calling institution may see it (§34.2 F): an institution reads the consents of its own verification sessions; a relying institution reads the transfer consent given to it, once the holder has been verified — before that a transfer says nothing at all (§15.6).
 	// (GET /api/v1/consents/{consent_id})
 	GetConsentRecord(w http.ResponseWriter, r *http.Request, consentId ConsentId)
@@ -4027,6 +4096,60 @@ func (siw *ServerInterfaceWrapper) AcknowledgeChangeNotification(w http.Response
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.AcknowledgeChangeNotification(w, r, notificationId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RetrieveChangeNotification operation middleware
+func (siw *ServerInterfaceWrapper) RetrieveChangeNotification(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "notification_id" -------------
+	var notificationId NotificationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "notification_id", r.PathValue("notification_id"), &notificationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "notification_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RetrieveChangeNotificationParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RetrieveChangeNotification(w, r, notificationId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6936,6 +7059,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/identity-blocks/{block_id}/changes/{change_id}", wrapper.GetKycChange)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/change-notifications", wrapper.ListChangeNotifications)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/change-notifications/{notification_id}", wrapper.GetChangeNotification)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/change-notifications/{notification_id}/retrieve", wrapper.RetrieveChangeNotification)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/change-notifications/{notification_id}/acknowledge", wrapper.AcknowledgeChangeNotification)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/audit/checkpoints/latest", wrapper.GetLatestAuditCheckpoint)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge", wrapper.AcknowledgeAuditCheckpoint)
@@ -7648,6 +7772,46 @@ type AcknowledgeChangeNotificationdefaultJSONResponse struct {
 }
 
 func (response AcknowledgeChangeNotificationdefaultJSONResponse) VisitAcknowledgeChangeNotificationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetrieveChangeNotificationRequestObject struct {
+	NotificationId NotificationId `json:"notification_id"`
+	Params         RetrieveChangeNotificationParams
+}
+
+type RetrieveChangeNotificationResponseObject interface {
+	VisitRetrieveChangeNotificationResponse(w http.ResponseWriter) error
+}
+
+type RetrieveChangeNotification200JSONResponse ChangeDeliveryView
+
+func (response RetrieveChangeNotification200JSONResponse) VisitRetrieveChangeNotificationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetrieveChangeNotificationdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RetrieveChangeNotificationdefaultJSONResponse) VisitRetrieveChangeNotificationResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -10028,6 +10192,9 @@ type StrictServerInterface interface {
 	// AcknowledgeChangeNotification What this institution did about an upstream change
 	// (POST /api/v1/change-notifications/{notification_id}/acknowledge)
 	AcknowledgeChangeNotification(ctx context.Context, request AcknowledgeChangeNotificationRequestObject) (AcknowledgeChangeNotificationResponseObject, error)
+	// RetrieveChangeNotification Collect the successor a notice offered, under the holder's standing permission
+	// (POST /api/v1/change-notifications/{notification_id}/retrieve)
+	RetrieveChangeNotification(ctx context.Context, request RetrieveChangeNotificationRequestObject) (RetrieveChangeNotificationResponseObject, error)
 	// GetConsentRecord The consent as the calling institution may see it (§34.2 F): an institution reads the consents of its own verification sessions; a relying institution reads the transfer consent given to it, once the holder has been verified — before that a transfer says nothing at all (§15.6).
 	// (GET /api/v1/consents/{consent_id})
 	GetConsentRecord(ctx context.Context, request GetConsentRecordRequestObject) (GetConsentRecordResponseObject, error)
@@ -10745,6 +10912,33 @@ func (sh *strictHandler) AcknowledgeChangeNotification(w http.ResponseWriter, r 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(AcknowledgeChangeNotificationResponseObject); ok {
 		if err := validResponse.VisitAcknowledgeChangeNotificationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RetrieveChangeNotification operation middleware
+func (sh *strictHandler) RetrieveChangeNotification(w http.ResponseWriter, r *http.Request, notificationId NotificationId, params RetrieveChangeNotificationParams) {
+	var request RetrieveChangeNotificationRequestObject
+
+	request.NotificationId = notificationId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RetrieveChangeNotification(ctx, request.(RetrieveChangeNotificationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RetrieveChangeNotification")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RetrieveChangeNotificationResponseObject); ok {
+		if err := validResponse.VisitRetrieveChangeNotificationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

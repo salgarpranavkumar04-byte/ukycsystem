@@ -533,9 +533,16 @@ func (s *Service) platformProvenance() verification.Provenance {
 // and a failure never leaves a consent standing (§30.14 rows 16–19).
 func (s *Service) settleVerification(ctx context.Context, t verificationRow, c challengeRow, capture Capture, in CaptureInput,
 	out outcome) error {
+	// The standing permission is granted or revoked with the disclosure, so
+	// its lock is taken with the rest.
+	standing, err := s.standingLocks(ctx, t.id)
+	if err != nil {
+		return err
+	}
 	return s.app.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
-		if err := u.Lock(ctx, s.lock(t.id), codeLock(ChallengeMachine, "capture_challenges", s.platform, c.id),
-			consent.LockRef(s.platform, t.consentID)); err != nil {
+		if err := u.Lock(ctx, append([]applier.LockRef{s.lock(t.id),
+			codeLock(ChallengeMachine, "capture_challenges", s.platform, c.id),
+			consent.LockRef(s.platform, t.consentID)}, standing...)...); err != nil {
 			return err
 		}
 		fresh, err := s.verificationRow(ctx, u.Tx(), t.id)
@@ -610,6 +617,12 @@ func (s *Service) settleVerification(ctx context.Context, t verificationRow, c c
 			}); err != nil {
 				return err
 			}
+			// The standing permission the holder gave alongside it becomes
+			// usable at the same moment and for the same reason: it was given
+			// for this holder, verified for this presentation.
+			if err := s.grantStanding(ctx, u, in, t.id); err != nil {
+				return err
+			}
 			if _, err := u.Tx().Exec(ctx, `UPDATE holder_sessions SET scope = 'VERIFIED_HOLDER' WHERE holder_session_id = $1`,
 				in.Holder.SessionID); err != nil {
 				return fmt.Errorf("transfer: widen the holder session: %w", err)
@@ -624,6 +637,10 @@ func (s *Service) settleVerification(ctx context.Context, t verificationRow, c c
 				Command: applier.Command{Trigger: consent.TriggerRevoke, Actor: s.service(),
 					CommandID: in.CommandID + ":consent", ReasonCodes: []string{consent.ReasonSessionFailed}},
 			}); err != nil {
+				return err
+			}
+			if err := s.endStanding(ctx, u, t.id, consent.TriggerRevoke, consent.ReasonSessionFailed,
+				in.CommandID, s.service()); err != nil {
 				return err
 			}
 		}

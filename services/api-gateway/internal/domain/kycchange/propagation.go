@@ -58,6 +58,8 @@ type Propagations struct {
 	actorID  string
 	ackIn    time.Duration
 	attempts int
+	// updates delivers a successor under the holder's standing permission.
+	updates Updater
 }
 
 // DefaultAckWindow is how long a relier has to acknowledge before the window
@@ -382,7 +384,7 @@ func (p *Propagations) identify(ctx context.Context, propagation uuid.UUID, n ne
 // reason recorded: a dependent passed over for several reasons is passed over
 // for the first one an auditor would read.
 func (p *Propagations) consider(ctx context.Context, d reliance.Dependent, n news) (string, []string) {
-	if !eligibleState(d.State, n.class) {
+	if !eligible(d, n.class) {
 		return ReasonLinkNotEligible, nil
 	}
 	if !d.RelierActive {
@@ -427,18 +429,29 @@ func currentConsent(state string) bool {
 	return state == string(consent.StateConsumed) || state == string(consent.StateGranted)
 }
 
-// eligibleState is §G.1's first row: an ACTIVE link is told anything, and a
-// link that is suspended or expired is still told that what it relied on has
-// been revoked or suspended — it may need to act on that even though it is not
-// relying right now.
-func eligibleState(state reliance.State, class string) bool {
-	if state == reliance.StateActive {
+// eligible is §G.1's first row. An ACTIVE link is told anything. A link that is
+// suspended or expired is still told that what it relied on has been revoked or
+// suspended — it may need to act on that even though it is not relying right
+// now.
+//
+// And a link the *platform itself* suspended because the issuer revoked what it
+// relied on is still offered the successor. That suspension and this offer are
+// two halves of one piece of news: a material change revokes the credential as
+// the version is appended (§D.3), the notice router suspends the reliance by
+// default (02 §8.4), and the re-issuance that follows is what lets the relier
+// put it right (§C.3). A link its own relier suspended is a different matter:
+// that is the relier's decision, and nothing is offered into it.
+func eligible(d reliance.Dependent, class string) bool {
+	switch {
+	case d.State == reliance.StateActive:
 		return true
+	case class != ClassReissued:
+		return d.State == reliance.StateSuspended || d.State == reliance.StateExpired
+	case d.State == reliance.StateSuspended:
+		return d.SuspensionReason == reliance.ReasonUpstreamRevoked ||
+			d.SuspensionReason == reliance.ReasonUpstreamSuspended
 	}
-	if class == ClassReissued {
-		return false
-	}
-	return state == reliance.StateSuspended || state == reliance.StateExpired
+	return false
 }
 
 // recordDependent writes what the propagation decided about one dependent. The

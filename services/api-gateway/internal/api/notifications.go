@@ -3,10 +3,13 @@ package api
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
+	"fmt"
 
 	"ukyc/services/api-gateway/generated"
 	"ukyc/services/api-gateway/internal/domain/kycchange"
 	"ukyc/services/api-gateway/internal/httpapi"
+	"ukyc/services/api-gateway/internal/portable"
 )
 
 // A relier's inbox of upstream changes (18 §J).
@@ -100,4 +103,67 @@ func (h *Handlers) AcknowledgeChangeNotification(ctx context.Context, req genera
 		return nil, err
 	}
 	return generated.AcknowledgeChangeNotification200JSONResponse(changeNoticeView(n)), nil
+}
+
+// RetrieveChangeNotification implements the generated interface.
+func (h *Handlers) RetrieveChangeNotification(ctx context.Context, req generated.RetrieveChangeNotificationRequestObject) (generated.RetrieveChangeNotificationResponseObject, error) {
+	c, err := h.caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if h.deps.Propagations == nil {
+		return nil, httpapi.Errorf(httpapi.CodeDependencyUnavailable, "change propagation is not configured")
+	}
+	d, err := h.deps.Propagations.Retrieve(ctx, kycchange.RetrieveRequest{
+		TenantID: c.TenantID, InstitutionID: c.institutionID, NotificationID: req.NotificationId,
+		Principal: c.AuditID(), CommandID: c.command(req.Params.IdempotencyKey, "retrieve-change"),
+	})
+	if err != nil {
+		return nil, decryptError(err)
+	}
+	out := generated.ChangeDeliveryView{
+		DeliveryId: d.DeliveryID, NotificationId: req.NotificationId,
+		IssuerInstitutionId: d.IssuerInstitutionID, PurposeCode: d.PurposeCode,
+	}
+	for _, signed := range []struct {
+		from portable.Signed
+		into *generated.SignedObject
+	}{{d.Credential, &out.Credential}, {d.Receipt, &out.IssuanceReceipt}} {
+		var object map[string]any
+		if err := json.Unmarshal(signed.from.Signed, &object); err != nil {
+			return nil, fmt.Errorf("api: read a signed object: %w", err)
+		}
+		*signed.into = generated.SignedObject{Signed: object, Sig: signed.from.Sig}
+	}
+	out.LineageSeq = lineageSeq(d.Credential)
+	out.Claims = make([]struct {
+		Name string `json:"name"`
+		Salt string `json:"salt"`
+
+		Value string `json:"value"`
+	}, 0, len(d.Claims))
+	for _, claim := range d.Claims {
+		out.Claims = append(out.Claims, struct {
+			Name string `json:"name"`
+			Salt string `json:"salt"`
+
+			Value string `json:"value"`
+		}{Name: claim.Name, Salt: claim.Salt, Value: claim.Value})
+	}
+	return generated.RetrieveChangeNotification200JSONResponse(out), nil
+}
+
+// lineageSeq is the successor's place in its lineage, read from the credential
+// the relier was just handed rather than from the platform's own tables: what
+// the relier checks is what it was given.
+func lineageSeq(signed portable.Signed) int {
+	var object struct {
+		Payload struct {
+			LineageSeq int `json:"lineage_seq"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal(signed.Signed, &object); err != nil {
+		return 0
+	}
+	return object.Payload.LineageSeq
 }

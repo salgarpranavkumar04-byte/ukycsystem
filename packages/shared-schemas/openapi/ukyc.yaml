@@ -352,6 +352,24 @@ paths:
               schema: { $ref: '#/components/schemas/ChangeNotificationView' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/change-notifications/{notification_id}/retrieve:
+    post:
+      summary: Collect the successor a notice offered, under the holder's standing permission
+      description: >-
+        18 §G.3. With the holder's standing `UPDATE_DELIVERY` permission, this delivers the successor's
+        claims for exactly the scope that permission names, after every release re-check and the
+        lineage-continuity check. Without it the answer is `403 UPDATE_CONSENT_REQUIRED`, and the relier
+        asks the customer to present the current credential instead.
+      operationId: RetrieveChangeNotification
+      parameters: [{ $ref: '#/components/parameters/NotificationId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      responses:
+        '200':
+          description: The successor, as the issuer signed it, with the claims
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangeDeliveryView' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/change-notifications/{notification_id}/acknowledge:
     post:
       summary: What this institution did about an upstream change
@@ -1335,6 +1353,17 @@ components:
         purpose_code: { type: string }
         claims: { description: Exactly what would be disclosed, type: array, items: { type: string } }
         valid_until: { type: string, format: date-time }
+        standing:
+          description: >
+            The separate, optional permission to be updated (18 §G.3): if what was verified changes, the
+            recipient may be sent the new answer without the holder being asked again. It is a question of
+            its own, with its own text and digest, and saying no to it does not stop the disclosure.
+          type: object
+          required: [text, rendered_text_digest, valid_until]
+          properties:
+            text: { type: string }
+            rendered_text_digest: { description: base64url SHA-256 of the standing text, type: string }
+            valid_until: { type: string, format: date-time }
     ConsentDecision:
       type: object
       additionalProperties: false
@@ -1342,6 +1371,42 @@ components:
       properties:
         decision: { type: string, enum: [CAPTURE, DENY] }
         rendered_text_digest: { description: Required to confirm; the digest of the text shown, type: string }
+        allow_updates:
+          description: >
+            The holder also granting the standing permission they were shown. Off unless they choose it.
+          type: boolean
+        standing_rendered_text_digest:
+          description: Required with allow_updates; the digest of the standing text shown.
+          type: string
+    ChangeDeliveryView:
+      description: >
+        The successor of a credential this institution already holds, delivered under the holder's standing
+        permission. There is no presentation receipt and no holder verification, because there was no
+        presentation: what this rests on is the permission the holder gave when they last presented, and
+        the institution verifies the issuer's signature, receipt and lineage for itself.
+      type: object
+      required: [delivery_id, notification_id, issuer_institution_id, purpose_code, lineage_seq, credential,
+                 issuance_receipt, claims]
+      properties:
+        delivery_id: { type: string, format: uuid }
+        notification_id: { type: string, format: uuid }
+        issuer_institution_id: { type: string, format: uuid }
+        purpose_code: { type: string }
+        lineage_seq:
+          description: The successor's place in its lineage, which the recipient checks against what it holds.
+          type: integer
+        credential: { $ref: '#/components/schemas/SignedObject' }
+        issuance_receipt: { $ref: '#/components/schemas/SignedObject' }
+        claims:
+          type: array
+          items:
+            type: object
+            required: [name, value, salt]
+            properties:
+              name: { type: string }
+              value: { type: string }
+              salt: { description: base64url, opens the issuer's commitment to this claim, type: string }
+
     DeliveryView:
       description: >
         What a relying institution receives (04 §15.10). The claims carry the salts that open the issuer's
@@ -1885,9 +1950,15 @@ components:
         One consent the holder gave for this credential, and the reliance it produced. The recipient is
         named as the holder chose it: by the display name the trust registry holds.
       type: object
-      required: [consent_id, purpose_code, state, recipient]
+      required: [consent_id, type, purpose_code, state, recipient]
       properties:
         consent_id: { type: string, format: uuid }
+        type:
+          description: >-
+            What the holder permitted: the one disclosure, or the standing permission for the recipient to
+            be sent the updated information if what was verified changes (18 §G.3).
+          type: string
+          enum: [TRANSFER_DISCLOSURE, UPDATE_DELIVERY]
         purpose_code: { type: string }
         state: { type: string }
         recipient: { type: string }

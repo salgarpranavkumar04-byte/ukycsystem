@@ -187,6 +187,11 @@ type Dependent struct {
 	// LineageRef is the relier-scoped handle for the lineage, which is what a
 	// notice names: two reliers cannot correlate their notices (§G.2).
 	LineageRef []byte
+	// SuspensionReason is why the link was last suspended, if it is suspended.
+	// A link the platform suspended because the issuer revoked what it relied
+	// on is in a different position from one its own relier suspended: the
+	// first is half of the news a re-issuance completes.
+	SuspensionReason string
 }
 
 // Dependents are the links a lineage reaches, oldest link first. A relier with
@@ -200,7 +205,7 @@ func (l *Links) Dependents(ctx context.Context, issuerInstitutionID, lineageID u
 	rows, err := l.db.Query(ctx, `
 		SELECT k.link_id, k.tenant_id, k.relier_institution_id, k.state, k.purpose_code,
 		       i.state = 'ACTIVE' AND i.can_rely,
-		       coalesce(b.state, ''), coalesce(b.disclosed_claims, '{}')
+		       coalesce(b.state, ''), coalesce(b.disclosed_claims, '{}'), coalesce(s.reason_code, '')
 		  FROM reliance_routes rt
 		  JOIN reliance_links k ON k.link_id = rt.link_id
 		  JOIN institutions i ON i.institution_id = k.relier_institution_id
@@ -209,6 +214,10 @@ func (l *Links) Dependents(ctx context.Context, issuerInstitutionID, lineageID u
 		          FROM reliance_link_basis lb JOIN consents c ON c.consent_id = lb.consent_id
 		         WHERE lb.link_id = k.link_id
 		         ORDER BY lb.created_at DESC, lb.transfer_session_id DESC LIMIT 1) b ON true
+		  LEFT JOIN LATERAL (
+		        SELECT e.reason_code FROM reliance_link_events e
+		         WHERE e.link_id = k.link_id AND e.to_state = 'SUSPENDED'
+		         ORDER BY e.seq DESC LIMIT 1) s ON k.state = 'SUSPENDED'
 		 WHERE rt.issuer_lineage_ref = $1 AND rt.active
 		 ORDER BY k.created_at, k.link_id`, ref)
 	if err != nil {
@@ -220,7 +229,7 @@ func (l *Links) Dependents(ctx context.Context, issuerInstitutionID, lineageID u
 		d := Dependent{LineageRef: ref}
 		var state string
 		if err := rows.Scan(&d.LinkID, &d.TenantID, &d.InstitutionID, &state, &d.PurposeCode,
-			&d.RelierActive, &d.ConsentState, &d.DisclosedClaims); err != nil {
+			&d.RelierActive, &d.ConsentState, &d.DisclosedClaims, &d.SuspensionReason); err != nil {
 			return nil, fmt.Errorf("reliance: read a dependent: %w", err)
 		}
 		d.State = State(state)

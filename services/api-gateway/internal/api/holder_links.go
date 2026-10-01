@@ -53,7 +53,8 @@ func (h *Handlers) ListHolderConsents(ctx context.Context, _ generated.ListHolde
 	}
 	for _, g := range given {
 		v := generated.HolderConsentHistoryView{
-			ConsentId: g.ConsentID, PurposeCode: g.PurposeCode, State: g.State, Recipient: g.Recipient,
+			ConsentId: g.ConsentID, Type: generated.HolderConsentHistoryViewType(g.Type),
+			PurposeCode: g.PurposeCode, State: g.State, Recipient: g.Recipient,
 			GrantedAt: optTime(g.GrantedAt), WithdrawnAt: optTime(g.WithdrawnAt), LinkId: g.LinkID,
 		}
 		if g.LinkState != nil {

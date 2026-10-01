@@ -532,8 +532,11 @@ func TestASuspendedLinkIsStillToldAboutARevocation(t *testing.T) {
 func TestAnUnfinishedPropagationIsResumed(t *testing.T) {
 	ctx := context.Background()
 	r := newRelied(t)
-	// The change and its hand-off, with no propagation run yet.
-	r.inScopeChange(t)
+	// The change and its hand-off, with no propagation run yet: the change
+	// consumer alone, so this test can be the first to propagate it.
+	r.change(t, "CONTACT_CHANGE", "subject_token", testenv.AsPerson("renamed-"+uuid.NewString()[:8]))
+	r.s.Sign(t, r.issuer.ID)
+	r.s.FollowOnly(t, r.issuer.ID)
 	var handoff uuid.UUID
 	must(t, r.s.Pool.QueryRow(ctx, `
 		SELECT event_id FROM domain_events

@@ -124,6 +124,11 @@ type Options struct {
 	// AuthorizationTTL is how long a relier has to retrieve what it was
 	// authorized to (24 h, §24.5).
 	AuthorizationTTL time.Duration
+	// StandingTTL is how long a holder's standing permission to be updated
+	// lasts (18 §G.3: 180 days). It is not the transfer's TTL: a permission
+	// that stands needs an end the holder was told, and a short one would make
+	// the option pointless.
+	StandingTTL time.Duration
 	// ChallengeTTL is how long a challenge may be answered (2 min), and the
 	// capture bounds are how long a capture may last (§17.1).
 	ChallengeTTL time.Duration
@@ -155,6 +160,9 @@ func (o *Options) defaults() {
 	}
 	if o.AuthorizationTTL == 0 {
 		o.AuthorizationTTL = 24 * time.Hour
+	}
+	if o.StandingTTL == 0 {
+		o.StandingTTL = 180 * 24 * time.Hour
 	}
 	if o.ChallengeTTL == 0 {
 		o.ChallengeTTL = 2 * time.Minute
@@ -839,6 +847,17 @@ func (s *Service) end(ctx context.Context, transferID uuid.UUID, trigger fsm.Tri
 			change.Machine = consent.Machine
 			change.Command.Actor, change.Command.CommandID = actor, cmd+":consent"
 			if _, err := applier.ApplyIn(ctx, u, change); err != nil {
+				return err
+			}
+			// Whatever ended the transfer ends the standing permission with
+			// it: a permission to be updated on a presentation that never
+			// completed would be a permission for nothing.
+			reason := consent.ReasonSessionCancelled
+			standingTrigger := consent.TriggerRevoke
+			if trigger == TriggerExpire {
+				reason, standingTrigger = "", consent.TriggerExpire
+			}
+			if err := s.endStanding(ctx, u, transferID, standingTrigger, reason, cmd, actor); err != nil {
 				return err
 			}
 		}

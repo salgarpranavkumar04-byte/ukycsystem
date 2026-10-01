@@ -315,6 +315,7 @@ func (va *Validator) credentialRecheck(ctx context.Context, t transferRow) (rech
 	case res.Verdict == verifier.Unknown || res.Payload == nil:
 		// The platform cannot say. That is its own staleness, not a fault in
 		// the credential, and nothing is decided on it.
+		out.reason = firstReason(res.ReasonCodes, "SNAPSHOT_UNKNOWN")
 		return out, ErrNotYet
 	case res.Verdict != verifier.Valid:
 		out.trigger, out.reason = TriggerCredentialInvalid, firstReason(res.ReasonCodes, verifier.ReasonSignatureInvalid)
@@ -330,6 +331,7 @@ func (va *Validator) credentialRecheck(ctx context.Context, t transferRow) (rech
 	list, err := credential.LatestList(ctx, va.registryDB, t.issuer, p.Status.ListID)
 	if err != nil {
 		if fsm.IsCode(err, fsm.CodeNotFound) {
+			out.reason = "STATUS_LIST_NOT_PUBLISHED"
 			return out, ErrNotYet
 		}
 		return recheckResult{}, err
@@ -337,6 +339,7 @@ func (va *Validator) credentialRecheck(ctx context.Context, t transferRow) (rech
 	st := va.v.Status(p, t.issuer.String(), list.SignedBytes, list.Signature, snap)
 	switch {
 	case st.Verdict != verifier.Valid:
+		out.reason = firstReason(st.ReasonCodes, "STATUS_LIST_UNUSABLE")
 		return out, ErrNotYet
 	case st.Status == verifier.StatusRevoked:
 		out.trigger, out.reason = TriggerCredentialRevoked, ReasonRevoked

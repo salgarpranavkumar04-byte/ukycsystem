@@ -32,6 +32,11 @@ const (
 	TypeSourceDocumentFetch      Type = "SOURCE_DOCUMENT_FETCH"
 	TypeBiometricAuth            Type = "BIOMETRIC_AUTH"
 	TypeTransferDisclosure       Type = "TRANSFER_DISCLOSURE"
+	// TypeUpdateDelivery is the holder's standing permission for the relier to
+	// be given the successor of what it was shown (18 §G.3). It is off unless
+	// the holder chooses it, and it is never consumed: it stands until it
+	// expires or is withdrawn.
+	TypeUpdateDelivery Type = "UPDATE_DELIVERY"
 )
 
 // Types lists the onboarding consent types, which an institution records.

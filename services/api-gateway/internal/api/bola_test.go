@@ -52,6 +52,7 @@ var bodies = map[string]any{
 		"source": "CUSTOMER_REQUEST", "change_type": "ADDRESS_CHANGE", "claims": []string{"address"}},
 	"POST /api/v1/change-notifications/{notification_id}/acknowledge": map[string]any{
 		"outcome": "APPLIED", "lineage_seq": 2},
+	"POST /api/v1/change-notifications/{notification_id}/retrieve": nil,
 }
 
 var idPattern = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b\d+\b`)

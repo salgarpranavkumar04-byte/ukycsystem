@@ -101,12 +101,18 @@ func TestTheInboxIsTheReliersOwn(t *testing.T) {
 	auditor.get("/api/v1/change-notifications").must(t, http.StatusForbidden)
 
 	rp := client{t, srv, s.Key(t, relier, auth.RoleRelier)}
-	list := rp.get("/api/v1/change-notifications").must(t, http.StatusOK)
+	// A material change makes two pieces of news for one dependent: the
+	// predecessor was revoked, and a successor exists. The newer supersedes
+	// the older, so exactly one is still the relier's to act on.
+	list := rp.get("/api/v1/change-notifications?unanswered=true").must(t, http.StatusOK)
 	notices, _ := list.body["notifications"].([]any)
 	if len(notices) != 1 {
 		t.Fatalf("the relier's inbox holds %s", list.raw)
 	}
 	first, _ := notices[0].(map[string]any)
+	if first["class"] != "REISSUED" {
+		t.Fatalf("the open notice is %v", first)
+	}
 	id, _ := first["notification_id"].(string)
 	reviewer := client{t, srv, s.Key(t, relier, auth.RoleReviewer)}
 	reviewer.post("/api/v1/change-notifications/"+id+"/acknowledge", map[string]any{

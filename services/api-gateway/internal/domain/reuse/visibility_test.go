@@ -60,17 +60,33 @@ func TestWhoCanSeeALink(t *testing.T) {
 		t.Fatal("the link holds the issuer's block or credential")
 	}
 
-	// The holder: every institution that received this credential, by name.
+	// The holder: every institution that received this credential, by name,
+	// and every permission they gave it — the disclosure, and the standing
+	// permission to be updated, which they were offered and can tell apart.
 	given, err := l.s.Links.Consents(ctx, l.transfer.LineageID)
 	must(t, err)
-	if len(given) != 1 {
-		t.Fatalf("the holder sees %d consents", len(given))
+	byType := map[string]reliance.Given{}
+	for _, g := range given {
+		byType[g.Type] = g
+		if g.RecipientInstitution != l.relier.InstitutionID || g.Recipient == "" {
+			t.Fatalf("recipient %+v", g)
+		}
 	}
-	if given[0].RecipientInstitution != l.relier.InstitutionID || given[0].Recipient == "" {
-		t.Fatalf("recipient %+v", given[0])
+	disclosure, ok := byType["TRANSFER_DISCLOSURE"]
+	if !ok {
+		t.Fatalf("the holder sees no disclosure consent: %+v", given)
 	}
-	if given[0].LinkID == nil || *given[0].LinkID != l.linkID {
-		t.Fatalf("the holder's consent does not name the link it produced: %+v", given[0])
+	if disclosure.LinkID == nil || *disclosure.LinkID != l.linkID {
+		t.Fatalf("the holder's consent does not name the link it produced: %+v", disclosure)
+	}
+	standing, ok := byType["UPDATE_DELIVERY"]
+	if !ok {
+		t.Fatalf("the holder was not offered a standing permission: %+v", given)
+	}
+	// This holder declined it, so it is on the record as declined rather than
+	// missing: being asked is itself worth knowing.
+	if standing.State != "DENIED" {
+		t.Fatalf("the standing permission is %s", standing.State)
 	}
 }
 
