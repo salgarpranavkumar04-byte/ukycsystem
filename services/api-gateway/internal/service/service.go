@@ -412,6 +412,18 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, err
 	}
+	// The platform's half of a change exists where the reliance graph does:
+	// without it there is nothing to resolve a lineage against.
+	var propagations *kycchange.Propagations
+	if router != nil {
+		platform, err := trust.PlatformTenant(ctx, pool)
+		if err != nil {
+			return nil, err
+		}
+		if propagations, err = kycchange.NewPropagations(app, pool, links, policies, platform, actor); err != nil {
+			return nil, err
+		}
+	}
 
 	if len(s.InstitutionAgents) > 0 && trustLog == nil {
 		return nil, errors.New("service: institution agents sign credentials the trust registry receipts; set TRUST_REGISTRY_ID")
@@ -476,14 +488,16 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	}
 	if router != nil {
 		// The issuer's own events, routed to the reliers that rely on them.
-		for topic, h := range router.Handlers() {
-			handlers[topic] = h
-		}
+		subscribe(handlers, router.Handlers())
 	}
-	// A change follows its own re-verification and the block version it
-	// produced, both of which arrive as the institution's own events.
-	for topic, h := range changes.Handlers() {
-		handlers[topic] = h
+	// A change follows its own re-verification, the block version it produced
+	// and the successor that was issued, all of which arrive as the
+	// institution's own events.
+	subscribe(handlers, changes.Handlers())
+	if propagations != nil {
+		// And the platform carries the change on to the institutions that
+		// relied on it, which the issuer never sees.
+		subscribe(handlers, propagations.Handlers())
 	}
 	worker, err := outbox.NewWorker(pool, outbox.Config{
 		Name: "check-worker", Logger: s.Logger, Tenants: s.Tenants,
@@ -592,6 +606,34 @@ func LoadPolicies(dir, env string) (*onboarding.PolicySet, error) {
 }
 
 // checkHandler runs requested checks and moves the session on when one ends.
+// subscribe adds a consumer's handlers to the set. More than one consumer may
+// read a topic — the notice router and the KYC change both read an issuer's
+// credential events — so a handler added second is run after the first rather
+// than quietly replacing it.
+//
+// Every handler must be idempotent, which they are by command dedupe: if the
+// first fails, the message is retried and the first runs again before the
+// second ever does.
+func subscribe(handlers map[string]outbox.Handler, add map[string]outbox.Handler) {
+	for topic, h := range add {
+		if existing, ok := handlers[topic]; ok {
+			handlers[topic] = both(existing, h)
+			continue
+		}
+		handlers[topic] = h
+	}
+}
+
+// both runs two handlers for one message, in order.
+func both(first, second outbox.Handler) outbox.Handler {
+	return func(ctx context.Context, m outbox.Message) error {
+		if err := first(ctx, m); err != nil {
+			return err
+		}
+		return second(ctx, m)
+	}
+}
+
 func checkHandler(pool *pgxpool.Pool, worker *verification.CheckWorker, orch *onboarding.Orchestrator) outbox.Handler {
 	return func(ctx context.Context, m outbox.Message) error {
 		var (

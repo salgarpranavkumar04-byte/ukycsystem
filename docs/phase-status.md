@@ -8,8 +8,9 @@ review and retrospective in `docs/phase-1/sprint-1.5-plan.md`. **Sprint 1.6 (P1.
 P1.10 transfer) complete (2026-09-26)**, review, design pass and retrospective in
 `docs/phase-1/sprint-1.6-plan.md`. **Sprint 1.7 (P1.11 reuse onboarding and the reliance graph) complete
 (2026-09-29)**, review, design pass and retrospective in `docs/phase-1/sprint-1.7-plan.md`. **Sprint 1.8
-(P1.14 KYC change propagation) under way: batches 1–3 of 7 (the three machines and migration 000034; the
-issuer's change and its re-verification; re-issuance and the hand-off) committed**, plan and batch notes in `docs/phase-1/sprint-1.8-plan.md`. **P1.12 (liveness
+(P1.14 KYC change propagation) under way: batches 1–4 of 7 (the three machines and migration 000034; the
+issuer's change and its re-verification; re-issuance and the hand-off; the platform's impact analysis)
+committed**, plan and batch notes in `docs/phase-1/sprint-1.8-plan.md`. **P1.12 (liveness
 adapter) is held at the product owner's request until they give the current engine's path** (asked and
 answered 2026-09-29: start with P1.14).
 Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness adapter), ask the product owner
@@ -30,7 +31,7 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-16)
 Phase 1A — Core Onboarding Skeleton            COMPLETE (gate passed 2026-09-18)
 Phase 1B — Reusable Credential Core            IN PROGRESS — Sprints 1.4–1.7 done (P1.6–P1.11);
-                                               Sprint 1.8 (P1.14) batches 1–3 of 7 done; P1.12 held for the
+                                               Sprint 1.8 (P1.14) batches 1–4 of 7 done; P1.12 held for the
                                                engine path; then P1.13 and Gate 1B
 Phase 2 — Core Hardening                       LOCKED
 Phase 3 — AI/ML Platform                       LOCKED
@@ -450,6 +451,14 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         successor exists. A failed re-issuance carries the job's own reason and is the issuer's to retry.
         Migration 000035 makes one-job-per-block-version apply to *live* jobs, without which §D.2's retry
         row could not exist. 16 mutants, 14 killed, 2 recorded as equivalent. `verify.sh` green (844 + 42).
+  - [x] Batch 4 — impact analysis. The platform's propagation, started by the hand-off and by credential
+        status events, resolving the lineage through the router's mapping in the platform's tenant alone.
+        Every dependent considered is recorded with its eligibility reason (§G.1); notices carry names
+        intersected with what each relier was disclosed; a newer change supersedes an older unanswered
+        notification and leaves an answered one alone. T-KC-14 looks for any of it in the issuer's tenant
+        and finds nothing. Found and fixed a wiring clash from batch 3 (two consumers of one topic, the
+        second replacing the first). 22 mutants, 21 killed; the survivor is recorded as a test.
+        `verify.sh` green (856 + 42).
 
 ## Decisions Log
 

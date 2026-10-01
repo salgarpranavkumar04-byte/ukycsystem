@@ -40,7 +40,7 @@ before. By the end of the sprint:
 | 1 | T-SM (three machines), T-KC-02 (database half) | ✅ **Foundations.** The KYC change machine (§D), the propagation machine (§E) and the notification machine (§F) in the conformance suite. Migration: `kyc_changes`, `change_propagations`, `propagation_dependents`, `change_notifications`, `dependent_states`, and `credentials.lineage_seq` + `supersedes_credential_id` with the constraint that a successor's sequence is exactly its predecessor's + 1 |
 | 2 | T-KC-16, T-KC-17 | ✅ **The issuer's change.** `POST /api/v1/identity-blocks/{block_id}/changes` and its read; validation against the institution's policy; the change-scoped `CDD_REFRESH` session; consuming that session's outcome; the block version; and the three ends — `CHANGE_REJECTED`, `REVERIFICATION_FAILED`, `NO_REISSUANCE_REQUIRED`. One open change per block |
 | 3 | T-KC-01, T-KC-02, T-KC-03 | ✅ **Re-issuance and the hand-off.** An issuance job per affected lineage carrying `supersedes` and the next sequence; material changes revoking the predecessor at once; non-material ones superseding it in the same unit as the successor; `KYCIdentityChanged` committed with it. History proved immutable: V1, C1 and the earlier decisions byte-identical before and after |
-| 4 | T-KC-04, T-KC-09, T-KC-14 | **Impact analysis.** The platform's propagation record, started by `KYCIdentityChanged` and by the status events Sprint 1.7 already routes. Every dependent considered and recorded with its eligibility reason (§G.1); notifications created for the eligible; an older unacknowledged notification for the same lineage and link superseded. The issuer's blindness tested by looking in its tenant and finding nothing |
+| 4 | T-KC-04, T-KC-09, T-KC-14 | ✅ **Impact analysis.** The platform's propagation record, started by `KYCIdentityChanged` and by the status events Sprint 1.7 already routes. Every dependent considered and recorded with its eligibility reason (§G.1); notifications created for the eligible; an older unacknowledged notification for the same lineage and link superseded. The issuer's blindness tested by looking in its tenant and finding nothing |
 | 5 | T-KC-05, T-KC-07, T-KC-08, T-KC-10 | **The relier's inbox.** `GET /api/v1/change-notifications` in sequence order, `GET /{id}` (first fetch → `DELIVERED`), and `POST /{id}/acknowledge` with an outcome and a `lineage_seq`. `dependent_states` upserted under the sequence rule, so a stale acknowledgement never lowers what was applied. The notice carries names and never values, intersected with what this relier was disclosed |
 | 6 | T-KC-06, T-KC-11, T-KC-13 | **Retrieval and the ends.** The holder's standing `UPDATE_DELIVERY` consent and its authorization; `POST /{id}/retrieve` with every release re-check and the lineage-continuity check; refusal without it. The acknowledgement window: the sweeper expiring notifications and timing out the propagation, the stale report, and a late acknowledgement still accepted. Revocations propagate with no retrieval and cannot be opted out of |
 | 7 | T-KC-12, T-KC-15, Gate 1B | **Drill, docs, review.** A committed drill with the real binaries: Bank A changes an address, Bank B is notified, retrieves, verifies and applies; a material change; a relier that never answers. A transfer of C1 in flight when C1 is superseded fails closed. Mutation checks. Docs as built. The pass against the design before the sprint is called done |
@@ -197,6 +197,54 @@ before. By the end of the sprint:
   "every lineage has its successor" guard cannot differ while a block has one credential lineage, which is
   all one-job-per-block-version allows. Five found real gaps, including the command-id bug above and the
   fact that nothing asserted the one-live-attempt rule at all.
+
+**Practical note on Batch 4 (impact analysis).**
+
+- **The platform's half, and the issuer's blindness.** `Propagations` consumes the issuer's hand-off
+  (`KYCIdentityChanged`, class `REISSUED`) and its credentials' own status events (`REVOCATION`,
+  `SUSPENSION`, `REINSTATEMENT`), resolves the lineage through the router's mapping, and writes
+  everything in the platform's tenant. T-KC-14 is a test that looks for the propagation *in the issuer's
+  tenant* — propagations, dependents, notifications, routes, events whose payload contains the relier's
+  ids, audit records naming them — and finds nothing. The issuer's own transaction reads no link and
+  receives no count; the platform's events carry counts, never identities.
+- **Eligibility, condition by condition (§G.1),** each with its own test: a suspended link is not offered
+  a re-issuance but *is* told about a revocation; a relier that may no longer rely, one that opted out of
+  re-issuance notices, and one whose holder withdrew the consent the reliance rested on are each passed
+  over with their reason; and a change to a claim this relier was never disclosed is `NO_CHANGE_IN_SCOPE`.
+  Status classes ignore scope and subscription both — a relier may not opt out of being told that what it
+  relied on is no longer valid.
+- **A deviation, recorded.** §G.1 expects a revoked link to be recorded as `LINK_NOT_ELIGIBLE`. Sprint
+  1.7 *de-routes* a link when it ends, so the platform no longer resolves the lineage to it at all: it is
+  not a dependent that was passed over, it is not a dependent. That is the stronger privacy property —
+  the mapping that would have found it is gone — and `TestALinkThatEndedIsNotADependentAtAll` states it.
+- **The notice is minimal (§G.2):** class, sequence numbers, the predecessor's standing, whether a
+  successor can be fetched, and the changed claim *names intersected with what this relier was actually
+  disclosed*. A test compares the notice's claims against the link's own basis, so a notice can never
+  name something the relier was not shown.
+- **Supersession (§C.1 rule 3).** A newer propagation retires this dependent's older *unanswered*
+  notifications for the same lineage, so a relier that has not acted moves straight to the latest
+  credential. An **answered** one is left exactly as it is: what the relier said about its own customer
+  is the record, and a later change does not retract it.
+- **A clash this batch found in last batch's wiring.** The notice router and the change consumer both
+  read the `credential` topic, and the service merged handler maps by assignment — so the change consumer
+  silently replaced the router, and no notice would have been routed in a real deployment. Each
+  consumer's own tests passed, because the test stack runs them separately. `subscribe` now chains
+  handlers per topic, with a test of its own.
+- **A window worth keeping.** A holder's withdrawal both withdraws the consent and (through the router's
+  cascade, a separate consumer) de-routes the link. The consent condition is what closes the window
+  between the two, and its test stays inside that window deliberately — the cross-test hazard that found
+  this was another stack's router consuming the shared platform tenant's message first.
+- **Mutation checks.** 22, 21 killed. Two found real gaps (an answered notification could be superseded;
+  a suspended link could be denied a revocation). One survives: adding `CredentialSuperseded` to the
+  status classes changes nothing any test can see, because **no change the system can currently produce
+  is non-material** — Phase 1 blocks hold only a subject and document references, so the claims that can
+  differ are subject_token and primary_ovd (both material), and `ovd_references` cannot change alone
+  (a session fetches one document, its fetch consent being unique per session). That is recorded as a
+  test of its own (`TestTheNonMaterialBranchIsNotReachableYet`), which fails the day a provider makes the
+  branch reachable, and the drill in batch 7 carries it.
+- **Noted for the suite.** One full-suite run failed an unrelated issuance test (`ASSEMBLY_FAILED` after
+  two attempts) that passes alone and under `-race`; the shared development database is now under real
+  contention. Not reproduced since, and recorded here rather than silently re-run.
 
 ## Decisions Recorded Up Front
 

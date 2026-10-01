@@ -108,8 +108,10 @@ type Stack struct {
 	Reuse   *reuse.Onboarding
 	Router  *reliance.Router
 	Notices *reliance.Notices
-	// Changes is an institution's own KYC changes.
-	Changes *kycchange.Changes
+	// Changes is an institution's own KYC changes, and Propagations the
+	// platform's half: what the institutions that relied on them are told.
+	Changes      *kycchange.Changes
+	Propagations *kycchange.Propagations
 
 	agents  *Agents
 	Limiter *ratelimit.Memory
@@ -283,6 +285,8 @@ func New(t testing.TB) *Stack {
 	must(t, err)
 	s.Changes, err = kycchange.NewChanges(s.App, pool, s.Policies, s.Orchestrator, "svc_change")
 	must(t, err)
+	s.Propagations, err = kycchange.NewPropagations(s.App, pool, s.Links, s.Policies, s.Platform, "svc_router")
+	must(t, err)
 	return s
 }
 
@@ -410,6 +414,21 @@ func (s *Stack) Route(t testing.TB, tenants ...uuid.UUID) int {
 func (s *Stack) Follow(t testing.TB, tenants ...uuid.UUID) int {
 	t.Helper()
 	return s.drain(t, "changes", s.Changes.Handlers(), tenants, time.Now())
+}
+
+// Propagate runs the platform's propagation over the issuer's outbox, as the
+// service's worker does: the issuer's hand-off and its credentials' status
+// events become the dependents' notifications. The tenants are whose events to
+// read, which keeps a test to its own rows in a shared database.
+func (s *Stack) Propagate(t testing.TB, tenants ...uuid.UUID) int {
+	t.Helper()
+	// Anything queued before this stack existed belongs to a test that has
+	// finished, as in Route.
+	_, err := s.Pool.Exec(context.Background(), `
+		UPDATE outbox SET published_at = now()
+		 WHERE published_at IS NULL AND tenant_id = ANY($1) AND created_at < $2`, tenants, s.startedAt)
+	must(t, err)
+	return s.drain(t, "propagation", s.Propagations.Handlers(), tenants, time.Now())
 }
 
 // drain runs one set of handlers over these tenants' outbox until the work that

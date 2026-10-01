@@ -185,6 +185,17 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 1440
+        },
+        "change_classes": {
+          "description": "18 \u00a7G.1: the classes of upstream change this institution subscribes to. Revocations, suspensions and reinstatements are always delivered \u2014 a relier may not opt out of being told that what it relied on is no longer valid \u2014 so this chooses only whether re-issuances are offered. Unset means re-issuances are.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "REISSUED"
+            ]
+          }
         }
       }
     },

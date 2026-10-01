@@ -103,6 +103,7 @@ type relyingFile struct {
 	AllowedProviderClasses []string            `yaml:"allowed_provider_classes"`
 	AcceptRelianceBasis    bool                `yaml:"accept_reliance_basis"`
 	MaxStatusAgeMinutes    int                 `yaml:"max_status_age_minutes"`
+	ChangeClasses          *[]string           `yaml:"change_classes"`
 }
 
 // Relying is what an institution accepts when it relies on another's
@@ -122,6 +123,24 @@ type Relying struct {
 	AcceptRelianceBasis bool
 	// MaxStatusAge bounds how old the status list behind an acceptance may be.
 	MaxStatusAge time.Duration
+	// ChangeClasses are the classes of upstream change this institution has
+	// subscribed to (18 §G.1). Nil means it has said nothing, and hears about
+	// re-issuances; an empty list means it has opted out of them.
+	ChangeClasses []string
+}
+
+// Subscribes reports whether this institution is told about a class of upstream
+// change. A revocation, a suspension and a reinstatement are always delivered:
+// a relier may not opt out of being told that what it relied on is no longer
+// valid. Only a re-issuance — an offer of a newer credential — is a choice.
+func (r Relying) Subscribes(class string) bool {
+	if class != "REISSUED" {
+		return true
+	}
+	if r.ChangeClasses == nil {
+		return true
+	}
+	return slices.Contains(r.ChangeClasses, class)
 }
 
 // ReusePurposes are the purposes this institution onboards by reuse for
@@ -261,6 +280,7 @@ func (p *Policy) Relying() (Relying, bool) {
 		out.AcceptedIssuers[purpose] = slices.Clone(issuers)
 	}
 	out.AllowedProviderClasses = slices.Clone(p.relying.AllowedProviderClasses)
+	out.ChangeClasses = slices.Clone(p.relying.ChangeClasses)
 	return out, true
 }
 
@@ -440,6 +460,10 @@ func Parse(raw []byte, deploymentEnv string) (*Policy, error) {
 			AcceptedIssuers: accepted, AllowedProviderClasses: classes,
 			AcceptRelianceBasis: f.Relying.AcceptRelianceBasis,
 			MaxStatusAge:        time.Duration(f.Relying.MaxStatusAgeMinutes) * time.Minute,
+		}
+		if f.Relying.ChangeClasses != nil {
+			relying.ChangeClasses = slices.Clone(*f.Relying.ChangeClasses)
+			sort.Strings(relying.ChangeClasses)
 		}
 	}
 

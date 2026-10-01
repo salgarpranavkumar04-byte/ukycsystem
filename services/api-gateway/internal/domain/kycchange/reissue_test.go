@@ -175,32 +175,48 @@ func TestAMaterialChangeRevokesFirstAndSucceedsAfter(t *testing.T) {
 	}
 }
 
-// A non-material change leaves the predecessor ACTIVE until the successor
-// exists: it was, and is, a true statement of what had been verified.
-func TestANonMaterialChangeSupersedesOnlyWhenTheSuccessorExists(t *testing.T) {
+// §D.3's non-material branch — the predecessor stays ACTIVE until its
+// successor exists, and then becomes SUPERSEDED — is **not reachable from a KYC
+// change in Phase 1**, and this is where that is recorded rather than quietly
+// left untested.
+//
+// A change re-issues only what carries a claim that changed. In Phase 1 a
+// block's claims come from stand-in documents, which carry a subject and the
+// document's own references and nothing else: legal_name, date_of_birth and
+// address are never populated. So the only claims that can differ are
+// subject_token and primary_ovd, both material, and ovd_references, which
+// cannot change on its own — a session fetches one document (its
+// SOURCE_DOCUMENT_FETCH consent is unique per session), so a refresh that
+// brings a different document changes the primary too.
+//
+// The branch itself is implemented and tested where it can be: the issuance
+// pipeline supersedes an ACTIVE or SUSPENDED predecessor and leaves a REVOKED
+// one revoked (credential's own re-issuance test), and the material path is
+// proved end to end above. A provider that yields an address — Phase 3's, or
+// an institution-OSV upload — makes the change-level path reachable, and the
+// sprint plan carries it.
+func TestTheNonMaterialBranchIsNotReachableYet(t *testing.T) {
 	ctx := context.Background()
 	w := newSigning(t)
-	// A refresh that finds nothing different still appends a version; to touch
-	// the credential without touching the identity, the change names a claim
-	// the credential states and the refresh re-states.
-	ch := w.change(t, "CONTACT_CHANGE", "subject_token")
-	if ch.Material {
-		t.Fatalf("the change was material: %v", ch.ChangedClaims)
+	ch := w.change(t, "CONTACT_CHANGE", "subject_token", testenv.AsPerson("renamed-"+uuid.NewString()[:8]))
+	if !ch.Material {
+		t.Fatalf("a claim changed without being material (%v) — the non-material path is now "+
+			"reachable from a change, and TestANonMaterialChangeSupersedes… should be written",
+			ch.ChangedClaims)
 	}
-	if ch.State == kycchange.StateReissuancePending {
-		var state string
-		must(t, w.s.Pool.QueryRow(ctx, `SELECT state FROM credentials WHERE credential_id = $1`,
-			w.credential).Scan(&state))
-		if state != "ACTIVE" {
-			t.Fatalf("the predecessor is %s before its successor exists", state)
-		}
-		w.s.Sign(t)
-		w.s.Follow(t, w.issuer.ID)
-		must(t, w.s.Pool.QueryRow(ctx, `SELECT state FROM credentials WHERE credential_id = $1`,
-			w.credential).Scan(&state))
-		if state != "SUPERSEDED" {
-			t.Fatalf("the predecessor is %s once its successor exists", state)
-		}
+	// A refresh that finds nothing different changes nothing, so there is
+	// nothing to re-issue at all: the other end of the same fact.
+	same := newSigning(t)
+	unchanged := same.change(t, "CONTACT_CHANGE", "subject_token")
+	if unchanged.State != kycchange.StateNoReissuance || len(unchanged.ChangedClaims) != 0 {
+		t.Fatalf("a refresh that found nothing different left the change at %s with %v",
+			unchanged.State, unchanged.ChangedClaims)
+	}
+	var state string
+	must(t, same.s.Pool.QueryRow(ctx, `SELECT state FROM credentials WHERE credential_id = $1`,
+		same.credential).Scan(&state))
+	if state != "ACTIVE" {
+		t.Errorf("the credential is %s after a change that changed nothing", state)
 	}
 }
 

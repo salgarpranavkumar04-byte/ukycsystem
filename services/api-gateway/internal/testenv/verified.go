@@ -81,14 +81,28 @@ func (s *Stack) RunSession(t testing.TB, tn Tenant, person string, sessionID uui
 	return err
 }
 
-// Document varies the document a session is run with.
-type Document func(map[string]any)
+// Document varies the documents a session is run with.
+type Document func(*documents)
+
+// documents is what a session will be given. A session fetches one document:
+// its SOURCE_DOCUMENT_FETCH consent is unique per session, and one consent
+// permits one fetch.
+type documents struct {
+	primary map[string]any
+}
 
 // OfType runs the session with a document of this type. A refresh that pulls a
 // different kind of document has changed the customer's primary identity
 // document, which is a material change.
 func OfType(documentType string) Document {
-	return func(body map[string]any) { body["document_type"] = documentType }
+	return func(d *documents) { d.primary["document_type"] = documentType }
+}
+
+// AsPerson runs the session with a document about this subject, so a refresh
+// finds a different person behind the same block: the subject itself changed,
+// which is as material as a change gets.
+func AsPerson(subject string) Document {
+	return func(d *documents) { d.primary["subject_ref"] = subject }
 }
 
 func (s *Stack) runSession(t testing.TB, tn Tenant, person string, sessionID uuid.UUID, enroll bool,
@@ -103,11 +117,11 @@ func (s *Stack) runSession(t testing.TB, tn Tenant, person string, sessionID uui
 			"consent_type": "BIOMETRIC_REUSE_ENROLLMENT", "text_version": "enrollment-v1", "valid_until": "2099-01-01T00:00:00Z",
 		}, http.StatusCreated)
 	}
-	document := map[string]any{"subject_ref": person, "document_type": "DRIVING_LICENCE"}
+	docs := documents{primary: map[string]any{"subject_ref": person, "document_type": "DRIVING_LICENCE"}}
 	for _, opt := range with {
-		opt(document)
+		opt(&docs)
 	}
-	call(http.MethodPost, "/api/v1/verification-sessions/"+session+"/ovd-sources", document, http.StatusCreated)
+	call(http.MethodPost, "/api/v1/verification-sessions/"+session+"/ovd-sources", docs.primary, http.StatusCreated)
 	s.Drive(t, tn, sessionID)
 	call(http.MethodPost, "/api/v1/verification-sessions/"+session+"/captures", map[string]any{
 		"capture_ref": person + ":capture:" + uuid.NewString(),

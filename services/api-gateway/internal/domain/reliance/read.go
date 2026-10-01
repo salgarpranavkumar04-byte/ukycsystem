@@ -167,3 +167,64 @@ func scanLink(s scanner) (Link, error) {
 	l.State = State(state)
 	return l, nil
 }
+
+// Dependent is one link a changed lineage reaches, with everything the platform
+// needs to decide whether its relier is told (18 §G.1). Only the platform runs
+// this: resolving a lineage to the institutions that relied on it is the one
+// question the graph answers, and it answers it to nobody else.
+type Dependent struct {
+	LinkID        uuid.UUID
+	TenantID      uuid.UUID
+	InstitutionID uuid.UUID
+	State         State
+	PurposeCode   string
+	// RelierActive is the relier institution ACTIVE and permitted to rely.
+	RelierActive bool
+	// ConsentState is the state of the consent behind the link's latest basis,
+	// and DisclosedClaims what that presentation disclosed.
+	ConsentState    string
+	DisclosedClaims []string
+	// LineageRef is the relier-scoped handle for the lineage, which is what a
+	// notice names: two reliers cannot correlate their notices (§G.2).
+	LineageRef []byte
+}
+
+// Dependents are the links a lineage reaches, oldest link first. A relier with
+// no link to the lineage is not among them: an institution merely connected to
+// the network, or to the issuer, is not a dependent of anything.
+func (l *Links) Dependents(ctx context.Context, issuerInstitutionID, lineageID uuid.UUID) ([]Dependent, error) {
+	ref, err := LineageRef(l.digests, issuerInstitutionID, lineageID)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := l.db.Query(ctx, `
+		SELECT k.link_id, k.tenant_id, k.relier_institution_id, k.state, k.purpose_code,
+		       i.state = 'ACTIVE' AND i.can_rely,
+		       coalesce(b.state, ''), coalesce(b.disclosed_claims, '{}')
+		  FROM reliance_routes rt
+		  JOIN reliance_links k ON k.link_id = rt.link_id
+		  JOIN institutions i ON i.institution_id = k.relier_institution_id
+		  LEFT JOIN LATERAL (
+		        SELECT c.state, lb.disclosed_claims
+		          FROM reliance_link_basis lb JOIN consents c ON c.consent_id = lb.consent_id
+		         WHERE lb.link_id = k.link_id
+		         ORDER BY lb.created_at DESC, lb.transfer_session_id DESC LIMIT 1) b ON true
+		 WHERE rt.issuer_lineage_ref = $1 AND rt.active
+		 ORDER BY k.created_at, k.link_id`, ref)
+	if err != nil {
+		return nil, fmt.Errorf("reliance: resolve the lineage's dependents: %w", err)
+	}
+	defer rows.Close()
+	var out []Dependent
+	for rows.Next() {
+		d := Dependent{LineageRef: ref}
+		var state string
+		if err := rows.Scan(&d.LinkID, &d.TenantID, &d.InstitutionID, &state, &d.PurposeCode,
+			&d.RelierActive, &d.ConsentState, &d.DisclosedClaims); err != nil {
+			return nil, fmt.Errorf("reliance: read a dependent: %w", err)
+		}
+		d.State = State(state)
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
