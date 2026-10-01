@@ -79,8 +79,10 @@ type Deps struct {
 	Notices *reliance.Notices
 	Links   *reliance.Links
 	App     *applier.Applier
-	// Changes records an institution's KYC changes to its own customers.
-	Changes *kycchange.Changes
+	// Changes records an institution's KYC changes to its own customers, and
+	// Propagations is the inbox of what the institutions it relied on changed.
+	Changes      *kycchange.Changes
+	Propagations *kycchange.Propagations
 }
 
 // Handlers implements the generated server interface, except the health check.

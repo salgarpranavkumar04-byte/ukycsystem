@@ -520,6 +520,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			Blocks: blocks, Checkpoints: checkpoints, Source: s.Source,
 			Governance: gov, Registry: trustLog, Issuer: issuer, Statuses: statuses, Transfers: transfers,
 			Deliveries: deliveries, Notices: notices, Links: links, App: app, Changes: changes,
+			Propagations: propagations,
 		}),
 		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
 		Agents: agents, Receipts: receipts, Issuer: issuer, Statuses: statuses, Publisher: publisher,

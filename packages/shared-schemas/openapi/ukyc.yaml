@@ -310,6 +310,70 @@ paths:
               schema: { $ref: '#/components/schemas/KycChangeView' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/change-notifications:
+    get:
+      summary: This institution's inbox of upstream changes, in sequence order
+      description: >-
+        18 §J. What the institutions this one relied on have changed, in the order the changes happened.
+        Each notice names this relier's own link and an opaque lineage reference — never the issuer's
+        lineage, block or customer — and carries claim names only, intersected with what this relier was
+        disclosed.
+      operationId: ListChangeNotifications
+      parameters:
+        - name: unanswered
+          in: query
+          required: false
+          description: Only the notices this institution has still to act on.
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: The inbox
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [notifications]
+                properties:
+                  notifications:
+                    type: array
+                    items: { $ref: '#/components/schemas/ChangeNotificationView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/change-notifications/{notification_id}:
+    get:
+      summary: One notice; the first read records that it was delivered
+      operationId: GetChangeNotification
+      parameters: [{ $ref: '#/components/parameters/NotificationId' }]
+      responses:
+        '200':
+          description: The notice
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangeNotificationView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/change-notifications/{notification_id}/acknowledge:
+    post:
+      summary: What this institution did about an upstream change
+      description: >-
+        The outcome and the lineage position this institution now stands on. An acknowledgement of a
+        position it has already passed is recorded as SUPERSEDED_LOCALLY and moves nothing: a dependent
+        never goes backwards (§C.1 rule 2).
+      operationId: AcknowledgeChangeNotification
+      parameters: [{ $ref: '#/components/parameters/NotificationId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangeAcknowledgementRequest' }
+      responses:
+        '200':
+          description: The notice as it now stands
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangeNotificationView' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/audit/checkpoints/latest:
     get:
       summary: The tenant's latest signed audit checkpoint
@@ -1121,6 +1185,11 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    NotificationId:
+      name: notification_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     InstitutionId:
       name: institution_id
       in: path
@@ -1706,6 +1775,44 @@ components:
         block_version_no: { type: integer }
         changed_claims: { type: array, items: { type: string } }
         material_change: { type: boolean }
+
+    ChangeNotificationView:
+      description: >-
+        One upstream change as the relier reads it. Claim names only, in this relier's own scope, and no
+        identifier of the issuer's customer or of any other institution.
+      type: object
+      required: [notification_id, link_id, class, propagation_seq, lineage_ref, predecessor_status, state,
+                 changed_claims_in_scope, successor_retrievable, created_at]
+      properties:
+        notification_id: { type: string, format: uuid }
+        link_id: { type: string, format: uuid }
+        class: { type: string, enum: [REISSUED, REVOCATION, SUSPENSION, REINSTATEMENT] }
+        propagation_seq: { type: integer }
+        lineage_ref:
+          description: The relier-scoped handle for the lineage; two reliers cannot correlate their notices.
+          type: string
+        from_lineage_seq: { type: integer }
+        to_lineage_seq: { type: integer }
+        predecessor_status: { type: string }
+        changed_claims_in_scope: { type: array, items: { type: string } }
+        successor_retrievable: { type: boolean }
+        state: { type: string }
+        outcome: { type: string }
+        ack_due_at: { type: string, format: date-time }
+        acknowledged_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+
+    ChangeAcknowledgementRequest:
+      type: object
+      required: [outcome, lineage_seq]
+      properties:
+        outcome:
+          type: string
+          enum: [APPLIED, SUPERSEDED_LOCALLY, STOPPED_RELIANCE, DECLINED_BY_POLICY, REJECTED_INVALID]
+        lineage_seq:
+          description: The lineage position this institution now stands on.
+          type: integer
+          minimum: 1
 
     RelianceLinkView:
       description: >-

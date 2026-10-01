@@ -50,6 +50,8 @@ var bodies = map[string]any{
 	"POST /api/v1/reliance-links/{link_id}/revoke":                                  map[string]any{"reason_code": "INTRUDER"},
 	"POST /api/v1/identity-blocks/{block_id}/changes": map[string]any{
 		"source": "CUSTOMER_REQUEST", "change_type": "ADDRESS_CHANGE", "claims": []string{"address"}},
+	"POST /api/v1/change-notifications/{notification_id}/acknowledge": map[string]any{
+		"outcome": "APPLIED", "lineage_seq": 2},
 }
 
 var idPattern = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b\d+\b`)
@@ -89,15 +91,18 @@ func TestEveryObjectRouteHidesAnotherTenantsResources(t *testing.T) {
 	// link to the relier that made it.
 	notice := ownedNotice(t, w, block)
 	link := ownedLink(t, w, block)
-	// A change belongs to the institution whose customer changed.
+	// A change belongs to the institution whose customer changed, and a change
+	// notification to the institution that relied on what changed.
 	change := ownedChange(t, w, block)
+	notification := ownedNotification(t, w, link)
 	owned := map[string]string{"session_id": session, "ovd_id": ovd, "block_id": block, "checkpoint_seq": "2", "key_id": key,
 		"job_id": job, "credential_id": credential, "presentation_id": transferID, "notice_id": notice,
-		"link_id": link, "change_id": change}
+		"link_id": link, "change_id": change, "notification_id": notification}
 	absent := map[string]string{"session_id": uuid.NewString(), "ovd_id": uuid.NewString(), "block_id": uuid.NewString(),
 		"checkpoint_seq": "999999", "key_id": uuid.NewString() + ".credential_signing.v1", "job_id": uuid.NewString(),
 		"credential_id": uuid.NewString(), "presentation_id": uuid.NewString(), "notice_id": uuid.NewString(),
-		"link_id": uuid.NewString(), "change_id": uuid.NewString()}
+		"link_id": uuid.NewString(), "change_id": uuid.NewString(),
+		"notification_id": uuid.NewString()}
 
 	// The intruder: another tenant, every role the matrix has, and an
 	// institution that may issue and rely — so the credential and transfer
@@ -230,6 +235,40 @@ func ownedChange(t *testing.T, w *world, block string) string {
 		t.Fatalf("record change: %v", err)
 	}
 	return ch.ChangeID.String()
+}
+
+// ownedNotification is one upstream change this institution has been told
+// about, on its own link.
+func ownedNotification(t *testing.T, w *world, link string) string {
+	t.Helper()
+	ctx := context.Background()
+	var platform, event uuid.UUID
+	if err := w.stack.Pool.QueryRow(ctx, `SELECT tenant_id FROM tenants WHERE kind = 'PLATFORM' LIMIT 1`).
+		Scan(&platform); err != nil {
+		t.Fatalf("platform tenant: %v", err)
+	}
+	if err := w.stack.Pool.QueryRow(ctx, `
+		SELECT event_id FROM domain_events WHERE tenant_id = $1 ORDER BY occurred_at DESC LIMIT 1`,
+		w.tenant.ID).Scan(&event); err != nil {
+		t.Fatalf("an event to propagate: %v", err)
+	}
+	propagation, notification := uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	if _, err := w.stack.Pool.Exec(ctx, `
+		INSERT INTO change_propagations (propagation_id, tenant_id, source_event_id, class,
+			issuer_institution_id, lineage_id, propagation_seq, state)
+		VALUES ($1,$2,$3,'REISSUED',$4,$5,1,'ACKNOWLEDGEMENT_TRACKING')`,
+		propagation, platform, event, w.tenant.InstitutionID, uuid.New()); err != nil {
+		t.Fatalf("insert propagation: %v", err)
+	}
+	if _, err := w.stack.Pool.Exec(ctx, `
+		INSERT INTO change_notifications (notification_id, tenant_id, propagation_id, link_id,
+			relier_tenant_id, relier_institution_id, class, from_lineage_seq, to_lineage_seq,
+			predecessor_status, state)
+		VALUES ($1,$2,$3,$4,$5,$6,'REISSUED',1,2,'SUPERSEDED','DISPATCHED')`,
+		notification, platform, propagation, uuid.MustParse(link), w.tenant.ID, w.tenant.InstitutionID); err != nil {
+		t.Fatalf("insert notification: %v", err)
+	}
+	return notification.String()
 }
 
 // snapshot is everything an intruder's request could have changed.

@@ -69,6 +69,57 @@ func (e AuditEventOutcome) Valid() bool {
 	}
 }
 
+// Defines values for ChangeAcknowledgementRequestOutcome.
+const (
+	APPLIED           ChangeAcknowledgementRequestOutcome = "APPLIED"
+	DECLINEDBYPOLICY  ChangeAcknowledgementRequestOutcome = "DECLINED_BY_POLICY"
+	REJECTEDINVALID   ChangeAcknowledgementRequestOutcome = "REJECTED_INVALID"
+	STOPPEDRELIANCE   ChangeAcknowledgementRequestOutcome = "STOPPED_RELIANCE"
+	SUPERSEDEDLOCALLY ChangeAcknowledgementRequestOutcome = "SUPERSEDED_LOCALLY"
+)
+
+// Valid indicates whether the value is a known member of the ChangeAcknowledgementRequestOutcome enum.
+func (e ChangeAcknowledgementRequestOutcome) Valid() bool {
+	switch e {
+	case APPLIED:
+		return true
+	case DECLINEDBYPOLICY:
+		return true
+	case REJECTEDINVALID:
+		return true
+	case STOPPEDRELIANCE:
+		return true
+	case SUPERSEDEDLOCALLY:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ChangeNotificationViewClass.
+const (
+	REINSTATEMENT ChangeNotificationViewClass = "REINSTATEMENT"
+	REISSUED      ChangeNotificationViewClass = "REISSUED"
+	REVOCATION    ChangeNotificationViewClass = "REVOCATION"
+	SUSPENSION    ChangeNotificationViewClass = "SUSPENSION"
+)
+
+// Valid indicates whether the value is a known member of the ChangeNotificationViewClass enum.
+func (e ChangeNotificationViewClass) Valid() bool {
+	switch e {
+	case REINSTATEMENT:
+		return true
+	case REISSUED:
+		return true
+	case REVOCATION:
+		return true
+	case SUSPENSION:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CheckViewResult.
 const (
 	CheckViewResultFAIL    CheckViewResult = "FAIL"
@@ -1379,6 +1430,40 @@ type CaptureChallengeView struct {
 	VisualCode string `json:"visual_code"`
 }
 
+// ChangeAcknowledgementRequest defines model for ChangeAcknowledgementRequest.
+type ChangeAcknowledgementRequest struct {
+	// LineageSeq The lineage position this institution now stands on.
+	LineageSeq int                                 `json:"lineage_seq"`
+	Outcome    ChangeAcknowledgementRequestOutcome `json:"outcome"`
+}
+
+// ChangeAcknowledgementRequestOutcome defines model for ChangeAcknowledgementRequest.Outcome.
+type ChangeAcknowledgementRequestOutcome string
+
+// ChangeNotificationView One upstream change as the relier reads it. Claim names only, in this relier's own scope, and no identifier of the issuer's customer or of any other institution.
+type ChangeNotificationView struct {
+	AckDueAt             *time.Time                  `json:"ack_due_at,omitempty"`
+	AcknowledgedAt       *time.Time                  `json:"acknowledged_at,omitempty"`
+	ChangedClaimsInScope []string                    `json:"changed_claims_in_scope"`
+	Class                ChangeNotificationViewClass `json:"class"`
+	CreatedAt            time.Time                   `json:"created_at"`
+	FromLineageSeq       *int                        `json:"from_lineage_seq,omitempty"`
+
+	// LineageRef The relier-scoped handle for the lineage; two reliers cannot correlate their notices.
+	LineageRef           string             `json:"lineage_ref"`
+	LinkId               openapi_types.UUID `json:"link_id"`
+	NotificationId       openapi_types.UUID `json:"notification_id"`
+	Outcome              *string            `json:"outcome,omitempty"`
+	PredecessorStatus    string             `json:"predecessor_status"`
+	PropagationSeq       int                `json:"propagation_seq"`
+	State                string             `json:"state"`
+	SuccessorRetrievable bool               `json:"successor_retrievable"`
+	ToLineageSeq         *int               `json:"to_lineage_seq,omitempty"`
+}
+
+// ChangeNotificationViewClass defines model for ChangeNotificationView.Class.
+type ChangeNotificationViewClass string
+
 // CheckList defines model for CheckList.
 type CheckList struct {
 	Checks []CheckView `json:"checks"`
@@ -2457,6 +2542,9 @@ type KeyId = string
 // LinkId defines model for LinkId.
 type LinkId = openapi_types.UUID
 
+// NotificationId defines model for NotificationId.
+type NotificationId = openapi_types.UUID
+
 // OvdId defines model for OvdId.
 type OvdId = openapi_types.UUID
 
@@ -2557,6 +2645,17 @@ type AcknowledgeAuditCheckpointParams struct {
 type ListAuditRecordsParams struct {
 	AfterSeq *int64 `form:"after_seq,omitempty" json:"after_seq,omitempty"`
 	Limit    *int   `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListChangeNotificationsParams defines parameters for ListChangeNotifications.
+type ListChangeNotificationsParams struct {
+	// Unanswered Only the notices this institution has still to act on.
+	Unanswered *bool `form:"unanswered,omitempty" json:"unanswered,omitempty"`
+}
+
+// AcknowledgeChangeNotificationParams defines parameters for AcknowledgeChangeNotification.
+type AcknowledgeChangeNotificationParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // CreateTransferParams defines parameters for CreateTransfer.
@@ -2860,6 +2959,9 @@ type RejectSigningKeyJSONRequestBody = LifecycleRequest
 // AcknowledgeAuditCheckpointJSONRequestBody defines body for AcknowledgeAuditCheckpoint for application/json ContentType.
 type AcknowledgeAuditCheckpointJSONRequestBody = AcknowledgeCheckpointRequest
 
+// AcknowledgeChangeNotificationJSONRequestBody defines body for AcknowledgeChangeNotification for application/json ContentType.
+type AcknowledgeChangeNotificationJSONRequestBody = ChangeAcknowledgementRequest
+
 // CreateTransferJSONRequestBody defines body for CreateTransfer for application/json ContentType.
 type CreateTransferJSONRequestBody = TransferRequest
 
@@ -2982,6 +3084,15 @@ type ServerInterface interface {
 	// ListAuditRecords The tenant's own audit chain records, in order, for independent verification
 	// (GET /api/v1/audit/records)
 	ListAuditRecords(w http.ResponseWriter, r *http.Request, params ListAuditRecordsParams)
+	// ListChangeNotifications This institution's inbox of upstream changes, in sequence order
+	// (GET /api/v1/change-notifications)
+	ListChangeNotifications(w http.ResponseWriter, r *http.Request, params ListChangeNotificationsParams)
+	// GetChangeNotification One notice; the first read records that it was delivered
+	// (GET /api/v1/change-notifications/{notification_id})
+	GetChangeNotification(w http.ResponseWriter, r *http.Request, notificationId NotificationId)
+	// AcknowledgeChangeNotification What this institution did about an upstream change
+	// (POST /api/v1/change-notifications/{notification_id}/acknowledge)
+	AcknowledgeChangeNotification(w http.ResponseWriter, r *http.Request, notificationId NotificationId, params AcknowledgeChangeNotificationParams)
 	// GetConsentRecord The consent as the calling institution may see it (§34.2 F): an institution reads the consents of its own verification sessions; a relying institution reads the transfer consent given to it, once the holder has been verified — before that a transfer says nothing at all (§15.6).
 	// (GET /api/v1/consents/{consent_id})
 	GetConsentRecord(w http.ResponseWriter, r *http.Request, consentId ConsentId)
@@ -3803,6 +3914,119 @@ func (siw *ServerInterfaceWrapper) ListAuditRecords(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListAuditRecords(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListChangeNotifications operation middleware
+func (siw *ServerInterfaceWrapper) ListChangeNotifications(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListChangeNotificationsParams
+
+	// ------------- Optional query parameter "unanswered" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "unanswered", r.URL.Query(), &params.Unanswered, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "unanswered"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "unanswered", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListChangeNotifications(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetChangeNotification operation middleware
+func (siw *ServerInterfaceWrapper) GetChangeNotification(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "notification_id" -------------
+	var notificationId NotificationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "notification_id", r.PathValue("notification_id"), &notificationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "notification_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetChangeNotification(w, r, notificationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AcknowledgeChangeNotification operation middleware
+func (siw *ServerInterfaceWrapper) AcknowledgeChangeNotification(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "notification_id" -------------
+	var notificationId NotificationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "notification_id", r.PathValue("notification_id"), &notificationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "notification_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AcknowledgeChangeNotificationParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AcknowledgeChangeNotification(w, r, notificationId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6710,6 +6934,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/identity-blocks/{block_id}/revoke", wrapper.RevokeIdentityBlock)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/identity-blocks/{block_id}/changes", wrapper.CreateKycChange)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/identity-blocks/{block_id}/changes/{change_id}", wrapper.GetKycChange)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/change-notifications", wrapper.ListChangeNotifications)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/change-notifications/{notification_id}", wrapper.GetChangeNotification)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/change-notifications/{notification_id}/acknowledge", wrapper.AcknowledgeChangeNotification)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/audit/checkpoints/latest", wrapper.GetLatestAuditCheckpoint)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge", wrapper.AcknowledgeAuditCheckpoint)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/audit/records", wrapper.ListAuditRecords)
@@ -7300,6 +7527,127 @@ type ListAuditRecordsdefaultJSONResponse struct {
 }
 
 func (response ListAuditRecordsdefaultJSONResponse) VisitListAuditRecordsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListChangeNotificationsRequestObject struct {
+	Params ListChangeNotificationsParams
+}
+
+type ListChangeNotificationsResponseObject interface {
+	VisitListChangeNotificationsResponse(w http.ResponseWriter) error
+}
+
+type ListChangeNotifications200JSONResponse struct {
+	Notifications []ChangeNotificationView `json:"notifications"`
+}
+
+func (response ListChangeNotifications200JSONResponse) VisitListChangeNotificationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListChangeNotificationsdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListChangeNotificationsdefaultJSONResponse) VisitListChangeNotificationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetChangeNotificationRequestObject struct {
+	NotificationId NotificationId `json:"notification_id"`
+}
+
+type GetChangeNotificationResponseObject interface {
+	VisitGetChangeNotificationResponse(w http.ResponseWriter) error
+}
+
+type GetChangeNotification200JSONResponse ChangeNotificationView
+
+func (response GetChangeNotification200JSONResponse) VisitGetChangeNotificationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetChangeNotificationdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetChangeNotificationdefaultJSONResponse) VisitGetChangeNotificationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeChangeNotificationRequestObject struct {
+	NotificationId NotificationId `json:"notification_id"`
+	Params         AcknowledgeChangeNotificationParams
+	Body           *AcknowledgeChangeNotificationJSONRequestBody
+}
+
+type AcknowledgeChangeNotificationResponseObject interface {
+	VisitAcknowledgeChangeNotificationResponse(w http.ResponseWriter) error
+}
+
+type AcknowledgeChangeNotification200JSONResponse ChangeNotificationView
+
+func (response AcknowledgeChangeNotification200JSONResponse) VisitAcknowledgeChangeNotificationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeChangeNotificationdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response AcknowledgeChangeNotificationdefaultJSONResponse) VisitAcknowledgeChangeNotificationResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -9671,6 +10019,15 @@ type StrictServerInterface interface {
 	// ListAuditRecords The tenant's own audit chain records, in order, for independent verification
 	// (GET /api/v1/audit/records)
 	ListAuditRecords(ctx context.Context, request ListAuditRecordsRequestObject) (ListAuditRecordsResponseObject, error)
+	// ListChangeNotifications This institution's inbox of upstream changes, in sequence order
+	// (GET /api/v1/change-notifications)
+	ListChangeNotifications(ctx context.Context, request ListChangeNotificationsRequestObject) (ListChangeNotificationsResponseObject, error)
+	// GetChangeNotification One notice; the first read records that it was delivered
+	// (GET /api/v1/change-notifications/{notification_id})
+	GetChangeNotification(ctx context.Context, request GetChangeNotificationRequestObject) (GetChangeNotificationResponseObject, error)
+	// AcknowledgeChangeNotification What this institution did about an upstream change
+	// (POST /api/v1/change-notifications/{notification_id}/acknowledge)
+	AcknowledgeChangeNotification(ctx context.Context, request AcknowledgeChangeNotificationRequestObject) (AcknowledgeChangeNotificationResponseObject, error)
 	// GetConsentRecord The consent as the calling institution may see it (§34.2 F): an institution reads the consents of its own verification sessions; a relying institution reads the transfer consent given to it, once the holder has been verified — before that a transfer says nothing at all (§15.6).
 	// (GET /api/v1/consents/{consent_id})
 	GetConsentRecord(ctx context.Context, request GetConsentRecordRequestObject) (GetConsentRecordResponseObject, error)
@@ -10302,6 +10659,92 @@ func (sh *strictHandler) ListAuditRecords(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListAuditRecordsResponseObject); ok {
 		if err := validResponse.VisitListAuditRecordsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListChangeNotifications operation middleware
+func (sh *strictHandler) ListChangeNotifications(w http.ResponseWriter, r *http.Request, params ListChangeNotificationsParams) {
+	var request ListChangeNotificationsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListChangeNotifications(ctx, request.(ListChangeNotificationsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListChangeNotifications")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListChangeNotificationsResponseObject); ok {
+		if err := validResponse.VisitListChangeNotificationsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetChangeNotification operation middleware
+func (sh *strictHandler) GetChangeNotification(w http.ResponseWriter, r *http.Request, notificationId NotificationId) {
+	var request GetChangeNotificationRequestObject
+
+	request.NotificationId = notificationId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetChangeNotification(ctx, request.(GetChangeNotificationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetChangeNotification")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetChangeNotificationResponseObject); ok {
+		if err := validResponse.VisitGetChangeNotificationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AcknowledgeChangeNotification operation middleware
+func (sh *strictHandler) AcknowledgeChangeNotification(w http.ResponseWriter, r *http.Request, notificationId NotificationId, params AcknowledgeChangeNotificationParams) {
+	var request AcknowledgeChangeNotificationRequestObject
+
+	request.NotificationId = notificationId
+	request.Params = params
+
+	var body AcknowledgeChangeNotificationJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AcknowledgeChangeNotification(ctx, request.(AcknowledgeChangeNotificationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AcknowledgeChangeNotification")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AcknowledgeChangeNotificationResponseObject); ok {
+		if err := validResponse.VisitAcknowledgeChangeNotificationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

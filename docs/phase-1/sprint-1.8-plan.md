@@ -41,7 +41,7 @@ before. By the end of the sprint:
 | 2 | T-KC-16, T-KC-17 | ✅ **The issuer's change.** `POST /api/v1/identity-blocks/{block_id}/changes` and its read; validation against the institution's policy; the change-scoped `CDD_REFRESH` session; consuming that session's outcome; the block version; and the three ends — `CHANGE_REJECTED`, `REVERIFICATION_FAILED`, `NO_REISSUANCE_REQUIRED`. One open change per block |
 | 3 | T-KC-01, T-KC-02, T-KC-03 | ✅ **Re-issuance and the hand-off.** An issuance job per affected lineage carrying `supersedes` and the next sequence; material changes revoking the predecessor at once; non-material ones superseding it in the same unit as the successor; `KYCIdentityChanged` committed with it. History proved immutable: V1, C1 and the earlier decisions byte-identical before and after |
 | 4 | T-KC-04, T-KC-09, T-KC-14 | ✅ **Impact analysis.** The platform's propagation record, started by `KYCIdentityChanged` and by the status events Sprint 1.7 already routes. Every dependent considered and recorded with its eligibility reason (§G.1); notifications created for the eligible; an older unacknowledged notification for the same lineage and link superseded. The issuer's blindness tested by looking in its tenant and finding nothing |
-| 5 | T-KC-05, T-KC-07, T-KC-08, T-KC-10 | **The relier's inbox.** `GET /api/v1/change-notifications` in sequence order, `GET /{id}` (first fetch → `DELIVERED`), and `POST /{id}/acknowledge` with an outcome and a `lineage_seq`. `dependent_states` upserted under the sequence rule, so a stale acknowledgement never lowers what was applied. The notice carries names and never values, intersected with what this relier was disclosed |
+| 5 | T-KC-05, T-KC-07, T-KC-08, T-KC-10 | ✅ **The relier's inbox.** `GET /api/v1/change-notifications` in sequence order, `GET /{id}` (first fetch → `DELIVERED`), and `POST /{id}/acknowledge` with an outcome and a `lineage_seq`. `dependent_states` upserted under the sequence rule, so a stale acknowledgement never lowers what was applied. The notice carries names and never values, intersected with what this relier was disclosed |
 | 6 | T-KC-06, T-KC-11, T-KC-13 | **Retrieval and the ends.** The holder's standing `UPDATE_DELIVERY` consent and its authorization; `POST /{id}/retrieve` with every release re-check and the lineage-continuity check; refusal without it. The acknowledgement window: the sweeper expiring notifications and timing out the propagation, the stale report, and a late acknowledgement still accepted. Revocations propagate with no retrieval and cannot be opted out of |
 | 7 | T-KC-12, T-KC-15, Gate 1B | **Drill, docs, review.** A committed drill with the real binaries: Bank A changes an address, Bank B is notified, retrieves, verifies and applies; a material change; a relier that never answers. A transfer of C1 in flight when C1 is superseded fails closed. Mutation checks. Docs as built. The pass against the design before the sprint is called done |
 
@@ -245,6 +245,56 @@ before. By the end of the sprint:
 - **Noted for the suite.** One full-suite run failed an unrelated issuance test (`ASSEMBLY_FAILED` after
   two attempts) that passes alone and under `-race`; the shared development database is now under real
   contention. Not reproduced since, and recorded here rather than silently re-run.
+
+**Practical note on Batch 5 (the relier's inbox).**
+
+- **Dispatch is writing the inbox.** Phase 1B's channel is a pull, as notices are, so "dispatched" means
+  written where the relier reads it — one transaction per notification, so one relier's ended tenant does
+  not hold up another's news. What the propagation does next is read from the notifications themselves
+  (§E): while any is waiting it stays open and the sweep tries again; once none is waiting it is
+  dispatched if any reached a relier, and `NOTIFICATION_FAILED` if none did. The acknowledgement window
+  opens when the news becomes readable, not when it was made, so a relier always has its whole window.
+- **§F's self-loop, honoured without a transition.** A further failed attempt on a notification that is
+  already retrying raises `attempts` and pushes `available_at`, and is accounted for with
+  `applier.AuditIn` — an accountable non-transition, exactly as batch 1 said it would be. The attempt
+  budget is configurable (`WithDispatchAttempts`), and when it is spent the notification is `FAILED`.
+- **The inbox is read in sequence order** — the lineage's propagation sequence, never arrival time — and
+  holds only what has been dispatched. A relier reads its own notices and no others; the lineage is named
+  by the relier-scoped handle its link already holds, so two reliers cannot correlate their inboxes.
+- **The first read is what delivers it,** and a second read records nothing: when the relier first saw
+  the news is part of the record.
+- **The acknowledgement is the relier's own statement.** An outcome and the lineage position it now
+  stands on. Only `APPLIED` moves `dependent_states`, under `GREATEST`, so nothing can lower what a
+  dependent has applied; declining, stopping reliance and rejecting are answers about the notice rather
+  than about the customer's position. An answer behind the notice's own position is refused; an answered
+  notice stays answered however often it is answered again; and a propagation completes when every
+  dependent has answered and not before (proved with two institutions relying on one lineage).
+- **Two real gaps this batch found.**
+  - A propagation that failed *after* its record was committed — the graph unreadable, a dispatch that
+    errored — was never resumed: the redelivered event hit the one-per-source-event rule and returned
+    quietly, leaving a propagation nothing would ever finish. It now takes it on from wherever it is, and
+    the test drives it through a graph that fails once.
+  - `testenv`'s drain helper swallowed handler failures. A worker logs a failure and carries on, which is
+    right in a deployment and indistinguishable in a test from work that was never queued. The helper now
+    fails the test with the handler's own error, and its worker logs to the test's output. It found the
+    next bug within a minute: a propagation that reached no eligible dependent is already complete, and
+    dispatch then tried to fail it — every such propagation was logging a handler failure and retrying for
+    ever.
+- **The development database.** The suite had slowed from minutes to over forty, because the local
+  Postgres had accumulated 3.8M outbox rows, 4.7M audit records and 3.9M domain events across hundreds of
+  runs. With the product owner's agreement the database was dropped, re-bootstrapped and re-migrated to
+  version 35: **the suite is back to two minutes**, and three failures the slowness had been masking
+  turned out to be one bug in a helper of mine — `testenv.Sign` drove *every* recent issuance job,
+  including other tests', which raced with the test that owned it. It now takes the tenants it is for,
+  like every other helper that shares a database.
+- **Mutation checks.** 23 + 8 re-runs, 18 killed. Six survive, and five of them are masked by a second
+  mechanism rather than untested: the outcome enum and the position's lower bound are also refused by the
+  database's own CHECK and by the position-behind-the-notice rule; the not-yet-due filter is duplicated in
+  `DispatchDue`; and a second read's illegal transition is deliberately swallowed. The sixth —
+  `GREATEST` keeping a dependent from going backwards — and the stale-answer conversion to
+  `SUPERSEDED_LOCALLY` are **genuinely not reachable until a notice can expire**: every stale answer today
+  was superseded first. Batch 6 adds the expiry sweeper, and both are carried there with a late
+  lower-sequence acknowledgement as the case that reaches them.
 
 ## Decisions Recorded Up Front
 

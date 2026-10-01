@@ -37,27 +37,29 @@ type Action string
 // reliance actions are deliberately absent rather than declared and denied,
 // so that an attempt to use one now fails as an unknown action.
 const (
-	ActionSessionCreate   Action = "session.create"
-	ActionSessionRead     Action = "session.read"
-	ActionSessionCancel   Action = "session.cancel"
-	ActionCheckSubmit     Action = "check.submit"
-	ActionReviewResolve   Action = "review.resolve"
-	ActionOVDRead         Action = "ovd.read"
-	ActionBlockRead       Action = "block.read"
-	ActionBlockSuspend    Action = "block.suspend"
-	ActionBlockClose      Action = "block.close"
-	ActionBlockRevoke     Action = "block.revoke"
-	ActionBlockClaimsRead Action = "block.claims.read"
-	ActionChangeRecord    Action = "kyc_change.record"
-	ActionChangeRead      Action = "kyc_change.read"
-	ActionNoticeRead      Action = "notice.read"
-	ActionNoticeAck       Action = "notice.acknowledge"
-	ActionLinkRead        Action = "reliance_link.read"
-	ActionLinkLifecycle   Action = "reliance_link.lifecycle"
-	ActionAuditExport     Action = "audit.export"
-	ActionCheckpointRead  Action = "checkpoint.read"
-	ActionCheckpointAck   Action = "checkpoint.acknowledge"
-	ActionInstitutionRead Action = "institution.read"
+	ActionSessionCreate    Action = "session.create"
+	ActionSessionRead      Action = "session.read"
+	ActionSessionCancel    Action = "session.cancel"
+	ActionCheckSubmit      Action = "check.submit"
+	ActionReviewResolve    Action = "review.resolve"
+	ActionOVDRead          Action = "ovd.read"
+	ActionBlockRead        Action = "block.read"
+	ActionBlockSuspend     Action = "block.suspend"
+	ActionBlockClose       Action = "block.close"
+	ActionBlockRevoke      Action = "block.revoke"
+	ActionBlockClaimsRead  Action = "block.claims.read"
+	ActionChangeRecord     Action = "kyc_change.record"
+	ActionChangeRead       Action = "kyc_change.read"
+	ActionChangeNoticeRead Action = "change_notification.read"
+	ActionChangeNoticeAck  Action = "change_notification.acknowledge"
+	ActionNoticeRead       Action = "notice.read"
+	ActionNoticeAck        Action = "notice.acknowledge"
+	ActionLinkRead         Action = "reliance_link.read"
+	ActionLinkLifecycle    Action = "reliance_link.lifecycle"
+	ActionAuditExport      Action = "audit.export"
+	ActionCheckpointRead   Action = "checkpoint.read"
+	ActionCheckpointAck    Action = "checkpoint.acknowledge"
+	ActionInstitutionRead  Action = "institution.read"
 	// Governance actions run against the platform tenant.
 	ActionInstitutionRegister  Action = "institution.register"
 	ActionInstitutionApprove   Action = "institution.approve"
@@ -140,6 +142,11 @@ var rules = map[Action]rule{
 	// the onboarding principal's to record — the same one that onboarded them.
 	ActionChangeRecord: {anyRole: []auth.Role{auth.RoleOnboarding}, doc: "18 §J record a KYC change on own block"},
 	ActionChangeRead:   {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin}, doc: "18 §J read own KYC change"},
+	// The inbox of what this institution's upstream issuers changed, and its
+	// own answer. Acknowledging is a statement about its own customer, so it
+	// is the relying principal's to make — not an auditor's, not an issuer's.
+	ActionChangeNoticeRead: {anyRole: []auth.Role{auth.RoleRelier, auth.RoleOnboarding, auth.RoleReviewer}, doc: "18 §J read own change notifications"},
+	ActionChangeNoticeAck:  {anyRole: []auth.Role{auth.RoleRelier, auth.RoleOnboarding}, doc: "18 §J acknowledge own change notification"},
 
 	ActionNoticeRead: {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin, auth.RoleRelier}, doc: "§24.3 read own notices"},
 	ActionNoticeAck:  {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin, auth.RoleRelier}, doc: "§8.4 acknowledge own notice"},

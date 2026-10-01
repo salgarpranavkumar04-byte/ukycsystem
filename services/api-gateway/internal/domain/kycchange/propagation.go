@@ -57,6 +57,7 @@ type Propagations struct {
 	platform uuid.UUID
 	actorID  string
 	ackIn    time.Duration
+	attempts int
 }
 
 // DefaultAckWindow is how long a relier has to acknowledge before the window
@@ -74,7 +75,16 @@ func NewPropagations(app *applier.Applier, db DB, links DependentSource, policie
 		return nil, errors.New("kycchange: propagation needs the platform tenant and a service identity")
 	}
 	return &Propagations{app: app, db: db, links: links, policies: policies, platform: platform,
-		actorID: actorID, ackIn: DefaultAckWindow}, nil
+		actorID: actorID, ackIn: DefaultAckWindow, attempts: DefaultDispatchAttempts}, nil
+}
+
+// WithDispatchAttempts sets how many times a notification is offered before it
+// is recorded as failed.
+func (p *Propagations) WithDispatchAttempts(n int) *Propagations {
+	if n > 0 {
+		p.attempts = n
+	}
+	return p
 }
 
 // WithAckWindow sets how long a relier has to acknowledge.
@@ -225,10 +235,11 @@ func (p *Propagations) start(ctx context.Context, n news) error {
 		return nil
 	})
 	if isUnique(err, "change_propagations_source_event_id_key") {
-		// The same news, delivered again. Whatever it started is already under
-		// way, and starting a second propagation would notify every dependent
-		// twice.
-		return nil
+		// The same news, delivered again. Starting a second propagation would
+		// notify every dependent twice — but the first one may have stopped
+		// part-way, because the analysis or a dispatch failed after the record
+		// was committed. So the redelivery takes it on from where it is.
+		return p.resume(ctx, n)
 	}
 	if err != nil {
 		return err
@@ -236,11 +247,39 @@ func (p *Propagations) start(ctx context.Context, n news) error {
 	return p.identify(ctx, id, n)
 }
 
+// resume carries on a propagation that a redelivered message finds unfinished.
+// Every step it can run is written to be run twice: the dependent rows are
+// inserted on conflict, and each transition has a command of its own that
+// replays as a no-op once it has landed.
+func (p *Propagations) resume(ctx context.Context, n news) error {
+	var (
+		id    uuid.UUID
+		state string
+	)
+	err := p.db.QueryRow(ctx, `
+		SELECT propagation_id, state FROM change_propagations WHERE source_event_id = $1`,
+		n.eventID).Scan(&id, &state)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("kycchange: read the propagation this news started: %w", err)
+	}
+	switch PropagationState(state) {
+	case PropagationAnalysing:
+		return p.identify(ctx, id, n)
+	case PropagationNotifying:
+		return p.Dispatch(ctx, id)
+	}
+	// Dispatched, tracking, or finished: nothing a redelivery should touch.
+	return nil
+}
+
 // identify considers every dependent of the lineage, records what it decided
 // about each with the reason, and creates a notification for the eligible. The
 // whole analysis is one transaction: a propagation that recorded half its
 // dependents would be a record nobody could read.
-func (p *Propagations) identify(ctx context.Context, propagation uuid.UUID, n news) error {
+func (p *Propagations) identify(ctx context.Context, propagation uuid.UUID, n news) (err error) {
 	dependents, err := p.links.Dependents(ctx, n.issuer, n.lineageID)
 	if err != nil {
 		// Resolution failed. The propagation stays in IMPACT_ANALYSIS and the
@@ -267,7 +306,7 @@ func (p *Propagations) identify(ctx context.Context, propagation uuid.UUID, n ne
 		told = append(told, eligible{dependent: d, inScope: inScope})
 	}
 
-	return p.app.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
+	err = p.app.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
 		if err := u.Lock(ctx, PropagationLockRef(p.platform, propagation)); err != nil {
 			return err
 		}
@@ -330,6 +369,13 @@ func (p *Propagations) identify(ctx context.Context, propagation uuid.UUID, n ne
 		})
 		return err
 	})
+	if err != nil {
+		return err
+	}
+	// Dispatching is writing the inbox the relier reads, so it follows at once.
+	// It is its own transaction per notification: one relier's tenant having
+	// ended does not hold up another's news.
+	return p.Dispatch(ctx, propagation)
 }
 
 // consider is §G.1, condition by condition. The first unmet condition is the

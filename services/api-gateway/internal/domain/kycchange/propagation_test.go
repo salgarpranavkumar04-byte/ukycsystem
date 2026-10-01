@@ -2,6 +2,7 @@ package kycchange_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/reliance"
 	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
+	"ukyc/services/api-gateway/internal/kernel/outbox"
 	"ukyc/services/api-gateway/internal/testenv"
 )
 
@@ -76,7 +78,7 @@ func TestAChangeReachesTheInstitutionThatReliedOnIt(t *testing.T) {
 	r.s.Propagate(t, r.issuer.ID, r.s.Platform)
 
 	propagation, state, class := r.propagationOf(t, kycchange.ClassReissued)
-	if class != kycchange.ClassReissued || state != string(kycchange.PropagationNotifying) {
+	if class != kycchange.ClassReissued || state != string(kycchange.PropagationTracking) {
 		t.Fatalf("the propagation is %s, class %s", state, class)
 	}
 	if decided := r.dependents(t, propagation); decided[r.link] != "ELIGIBLE" {
@@ -97,7 +99,7 @@ func TestAChangeReachesTheInstitutionThatReliedOnIt(t *testing.T) {
 		  FROM change_notifications WHERE propagation_id = $1`, propagation).
 		Scan(&notification, &notificationState, &predecessor, &inScope, &from, &to, &retrievable,
 			&relierTenant, &relierInstitution))
-	if notificationState != string(kycchange.NotificationPending) || relierTenant != r.relier.ID ||
+	if notificationState != string(kycchange.NotificationDispatched) || relierTenant != r.relier.ID ||
 		relierInstitution != r.relier.InstitutionID {
 		t.Fatalf("the notification is %s, for %s", notificationState, relierTenant)
 	}
@@ -249,7 +251,7 @@ func TestARelierIsNotToldAboutClaimsItWasNeverShown(t *testing.T) {
 	// This relier was disclosed the subject and nothing else; the customer's
 	// identity document is what changed.
 	r.change(t, "DOCUMENT_CHANGE", "primary_ovd", testenv.OfType("PAN"))
-	r.s.Sign(t)
+	r.s.Sign(t, r.issuer.ID)
 	r.s.Follow(t, r.issuer.ID)
 	r.s.Propagate(t, r.issuer.ID, r.s.Platform)
 
@@ -283,7 +285,7 @@ func TestARevocationReachesEveryDependent(t *testing.T) {
 	if decided := r.dependents(t, propagation); decided[r.link] != "ELIGIBLE" {
 		t.Fatalf("a revocation was withheld from a dependent: %q", decided[r.link])
 	}
-	if state != string(kycchange.PropagationNotifying) {
+	if state != string(kycchange.PropagationTracking) {
 		t.Errorf("the propagation is %s", state)
 	}
 	var notices int
@@ -323,7 +325,7 @@ func TestANewerChangeSupersedesAnUnansweredOne(t *testing.T) {
 	if firstState != string(kycchange.NotificationSuperseded) {
 		t.Errorf("the older notification is %s", firstState)
 	}
-	if secondState != string(kycchange.NotificationPending) {
+	if secondState != string(kycchange.NotificationDispatched) {
 		t.Errorf("the newer notification is %s", secondState)
 	}
 	// Both re-issuances are on the lineage's record, in order, and so is every
@@ -387,7 +389,7 @@ func (r relied) inScopeChange(t *testing.T) kycchange.Change {
 	t.Helper()
 	ch := r.change(t, "CONTACT_CHANGE", "subject_token",
 		testenv.AsPerson("renamed-"+uuid.NewString()[:8]))
-	r.s.Sign(t)
+	r.s.Sign(t, r.issuer.ID)
 	r.s.Follow(t, r.issuer.ID)
 	ch, err := r.s.Changes.Read(context.Background(), r.issuer.ID, ch.ChangeID)
 	must(t, err)
@@ -518,7 +520,70 @@ func TestASuspendedLinkIsStillToldAboutARevocation(t *testing.T) {
 	if decided := r.dependents(t, propagation); decided[r.link] != "ELIGIBLE" {
 		t.Fatalf("a suspended link was not told about a revocation: %q", decided[r.link])
 	}
-	if state != string(kycchange.PropagationNotifying) {
+	if state != string(kycchange.PropagationTracking) {
 		t.Errorf("the propagation is %s", state)
 	}
+}
+
+// A propagation whose dependents could not be resolved is taken on by the next
+// delivery of the same news. The record is committed before the analysis runs,
+// so a resolution that fails must not leave a propagation nothing will ever
+// finish — and the redelivery must not notify anyone twice.
+func TestAnUnfinishedPropagationIsResumed(t *testing.T) {
+	ctx := context.Background()
+	r := newRelied(t)
+	// The change and its hand-off, with no propagation run yet.
+	r.inScopeChange(t)
+	var handoff uuid.UUID
+	must(t, r.s.Pool.QueryRow(ctx, `
+		SELECT event_id FROM domain_events
+		 WHERE tenant_id = $1 AND event_type = 'KYCIdentityChanged' ORDER BY occurred_at DESC LIMIT 1`,
+		r.issuer.ID).Scan(&handoff))
+
+	// A propagation whose view of the graph fails the first time it looks.
+	graph := &flakyGraph{real: r.s.Links}
+	propagations, err := kycchange.NewPropagations(r.s.App, r.s.Pool, graph, r.s.Policies, r.s.Platform,
+		"svc_router")
+	must(t, err)
+
+	if err := propagations.Change(ctx, outbox.Message{EventID: handoff}); err == nil {
+		t.Fatal("a resolution that failed reported no error")
+	}
+	propagation, state, _ := r.propagationOf(t, kycchange.ClassReissued)
+	if state != string(kycchange.PropagationAnalysing) {
+		t.Fatalf("the propagation is %s after its resolution failed", state)
+	}
+
+	// The same news again, with the graph readable.
+	must(t, propagations.Change(ctx, outbox.Message{EventID: handoff}))
+	_, state, _ = r.propagationOf(t, kycchange.ClassReissued)
+	if state != string(kycchange.PropagationTracking) {
+		t.Fatalf("the resumed propagation is %s", state)
+	}
+	// One propagation, one dependent considered once, one notice.
+	var propagationCount, dependents, notices int
+	must(t, r.s.Pool.QueryRow(ctx, `
+		SELECT count(*) FROM change_propagations WHERE lineage_id = $1 AND class = 'REISSUED'`,
+		r.lineage).Scan(&propagationCount))
+	must(t, r.s.Pool.QueryRow(ctx, `SELECT count(*) FROM propagation_dependents WHERE propagation_id = $1`,
+		propagation).Scan(&dependents))
+	must(t, r.s.Pool.QueryRow(ctx, `SELECT count(*) FROM change_notifications WHERE propagation_id = $1`,
+		propagation).Scan(&notices))
+	if propagationCount != 1 || dependents != 1 || notices != 1 {
+		t.Fatalf("%d propagations, %d dependents, %d notices", propagationCount, dependents, notices)
+	}
+}
+
+// flakyGraph is the reliance graph, unreadable once.
+type flakyGraph struct {
+	real   *reliance.Links
+	looked bool
+}
+
+func (g *flakyGraph) Dependents(ctx context.Context, issuer, lineage uuid.UUID) ([]reliance.Dependent, error) {
+	if !g.looked {
+		g.looked = true
+		return nil, errors.New("the router mapping could not be read")
+	}
+	return g.real.Dependents(ctx, issuer, lineage)
 }

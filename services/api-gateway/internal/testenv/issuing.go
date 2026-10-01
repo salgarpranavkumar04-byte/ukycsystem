@@ -14,6 +14,7 @@ import (
 	"ukyc/services/api-gateway/internal/crypto/keyprovider"
 	"ukyc/services/api-gateway/internal/crypto/signing"
 	"ukyc/services/api-gateway/internal/domain/credential"
+	"ukyc/services/api-gateway/internal/domain/kycchange"
 	"ukyc/services/api-gateway/internal/domain/policy"
 	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/kernel/applier"
@@ -206,16 +207,25 @@ func (s *Stack) IssuedBound(t testing.TB, tn IssuingTenant, person string) (cred
 	return s.issue(t, tn, session, block, person)
 }
 
-// Sign runs every issuance job of this stack that is not finished, as the
-// issuance worker does. A change asks for its successor and then waits for the
-// job; this is what makes the job run.
-func (s *Stack) Sign(t testing.TB) int {
+// Sign runs these tenants' unfinished issuance jobs, as the issuance worker
+// does. A change asks for its successor and then waits for the job; this is
+// what makes the job run.
+//
+// The tenants are required in all but name: a shared development database holds
+// other tests' jobs, and advancing one of those races with the test that owns
+// it — which looks like an invariant failing in a test that did nothing wrong.
+func (s *Stack) Sign(t testing.TB, tenants ...uuid.UUID) int {
 	t.Helper()
 	ctx := context.Background()
+	var filter any
+	if len(tenants) > 0 {
+		filter = tenants
+	}
 	rows, err := s.Pool.Query(ctx, `
 		SELECT issuance_job_id FROM issuance_jobs
 		 WHERE state NOT IN ('COMPLETED', 'FAILED', 'CANCELLED') AND created_at >= $1
-		 ORDER BY created_at`, s.startedAt)
+		   AND ($2::uuid[] IS NULL OR tenant_id = ANY($2::uuid[]))
+		 ORDER BY created_at`, s.startedAt, filter)
 	must(t, err)
 	var jobs []uuid.UUID
 	for rows.Next() {
@@ -247,6 +257,37 @@ func tenantOf(t testing.TB, s *Stack, jobID uuid.UUID) uuid.UUID {
 	must(t, s.Pool.QueryRow(context.Background(), `SELECT tenant_id FROM issuance_jobs WHERE issuance_job_id = $1`,
 		jobID).Scan(&tenant))
 	return tenant
+}
+
+// Change records a KYC change on an institution's own block and drives it as
+// far as it goes on its own, returning the change's id. What it does next —
+// re-issuance, the hand-off, the propagation — follows from Sign, Follow and
+// Propagate.
+func (s *Stack) Change(t testing.TB, tn IssuingTenant, block uuid.UUID, changeType, claim string,
+	with ...Document) uuid.UUID {
+	t.Helper()
+	ctx := context.Background()
+	person := "changed-" + uuid.NewString()[:8]
+	ch, err := s.Changes.Detect(ctx, kycchange.DetectRequest{
+		TenantID: tn.ID, InstitutionID: tn.InstitutionID, BlockID: block,
+		Source: kycchange.SourceCustomerRequest, ChangeType: changeType, Claims: []string{claim},
+		Principal: "prin_bank", CommandID: uuid.NewString(),
+	})
+	must(t, err)
+	if _, err := s.Changes.Advance(ctx, tn.ID, ch.ChangeID); err != nil {
+		must(t, err)
+	}
+	fresh, err := s.Changes.Read(ctx, tn.ID, ch.ChangeID)
+	must(t, err)
+	if fresh.SessionID == nil {
+		t.Fatalf("testenv: the change was refused (%s: %s)", fresh.State, fresh.Reason)
+	}
+	must(t, s.RunSession(t, tn.Tenant, person, *fresh.SessionID, with...))
+	// The change follows its own re-verification, which is what asks for the
+	// successor. Running the job and the hand-off is the caller's: Sign, then
+	// Follow again.
+	s.Follow(t, tn.ID)
+	return ch.ChangeID
 }
 
 // Agents is the set of institution agents this stack signs through.

@@ -436,8 +436,12 @@ func (s *Stack) Propagate(t testing.TB, tenants ...uuid.UUID) int {
 func (s *Stack) drain(t testing.TB, name string, handlers map[string]outbox.Handler, tenants []uuid.UUID,
 	boundary time.Time) int {
 	t.Helper()
+	// A worker logs a handler's failure and carries on, which is right in a
+	// deployment and invisible in a test: the log goes to the test, so what
+	// failed is in the output next to the assertion that failed because of it.
 	worker, err := outbox.NewWorker(s.Pool, outbox.Config{Name: "testenv-" + name + "-" + uuid.NewString()[:8],
-		Tenants: tenants, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}, handlers)
+		Tenants: tenants, Logger: slog.New(slog.NewTextHandler(testWriter{t}, &slog.HandlerOptions{
+			Level: slog.LevelWarn}))}, handlers)
 	must(t, err)
 	handled := 0
 	for range 50 {
@@ -445,11 +449,51 @@ func (s *Stack) drain(t testing.TB, name string, handlers map[string]outbox.Hand
 		must(t, err)
 		handled += n
 		if n == 0 || !s.queued(t, tenants, boundary) {
+			s.noHandlerFailed(t, name, handlers, tenants, boundary)
 			return handled
 		}
 	}
 	t.Fatal("testenv: the outbox did not drain")
 	return handled
+}
+
+// noHandlerFailed fails the test when a handler errored. A worker records the
+// failure, backs off and carries on — which is right in a deployment and wrong
+// in a test, where it looks exactly like work that was never queued.
+func (s *Stack) noHandlerFailed(t testing.TB, name string, handlers map[string]outbox.Handler,
+	tenants []uuid.UUID, boundary time.Time) {
+	t.Helper()
+	topics := make([]string, 0, len(handlers))
+	for topic := range handlers {
+		topics = append(topics, topic)
+	}
+	// attempts counts claims, not failures: a message is claimed once and
+	// attempted once. What says a handler failed is the error it recorded.
+	rows, err := s.Pool.Query(context.Background(), `
+		SELECT topic, attempts, last_error FROM outbox
+		 WHERE tenant_id = ANY($1) AND topic = ANY($2) AND created_at <= $3
+		   AND last_error IS NOT NULL AND last_error <> ''
+		 ORDER BY outbox_id`, tenants, topics, boundary)
+	must(t, err)
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			topic, failure string
+			attempts       int
+		)
+		must(t, rows.Scan(&topic, &attempts, &failure))
+		t.Errorf("testenv: the %s consumer failed on a %s message after %d attempts: %s",
+			name, topic, attempts, failure)
+	}
+	must(t, rows.Err())
+}
+
+// testWriter sends a worker's log to the test's own output.
+type testWriter struct{ t testing.TB }
+
+func (w testWriter) Write(p []byte) (int, error) {
+	w.t.Logf("%s", p)
+	return len(p), nil
 }
 
 // queued reports whether any message these tenants had queued by the boundary
@@ -554,6 +598,7 @@ func (s *Stack) Server(t testing.TB) *httptest.Server {
 		Blocks: s.Blocks, Checkpoints: s.Checkpoints, Source: s.Source,
 		Governance: s.Governance, Registry: s.Registry, Issuer: s.Issuer, Statuses: s.Statuses, Transfers: s.Transfers,
 		Deliveries: s.Deliveries, Notices: s.Notices, Links: s.Links, App: s.App, Changes: s.Changes,
+		Propagations: s.Propagations,
 	})
 	// Env "dev": the stack's server serves the development holder page, as a
 	// developer's own does.

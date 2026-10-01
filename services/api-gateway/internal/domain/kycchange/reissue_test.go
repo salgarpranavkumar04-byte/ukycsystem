@@ -73,7 +73,7 @@ func TestAChangeIssuesASuccessorAndRewritesNothing(t *testing.T) {
 		t.Fatalf("the change is %s (%s)", ch.State, ch.Reason)
 	}
 	// The issuance job runs, and the change follows the credential it produced.
-	w.s.Sign(t)
+	w.s.Sign(t, w.issuer.ID)
 	w.s.Follow(t, w.issuer.ID)
 
 	ch, err := w.s.Changes.Read(ctx, w.issuer.ID, ch.ChangeID)
@@ -115,7 +115,7 @@ func TestTheHandoffCarriesTheLineageAndNoValue(t *testing.T) {
 	ctx := context.Background()
 	w := newSigning(t)
 	ch := w.change(t, "DOCUMENT_CHANGE", "primary_ovd", testenv.OfType("PAN"))
-	w.s.Sign(t)
+	w.s.Sign(t, w.issuer.ID)
 	w.s.Follow(t, w.issuer.ID)
 
 	var payload map[string]any
@@ -159,7 +159,7 @@ func TestAMaterialChangeRevokesFirstAndSucceedsAfter(t *testing.T) {
 		t.Fatalf("the predecessor is %s (%s) before its successor exists", state, reason)
 	}
 
-	w.s.Sign(t)
+	w.s.Sign(t, w.issuer.ID)
 	w.s.Follow(t, w.issuer.ID)
 	var supersedes uuid.UUID
 	must(t, w.s.Pool.QueryRow(ctx, `SELECT supersedes FROM credentials WHERE block_id = $1 AND supersedes IS NOT NULL`,
@@ -232,7 +232,7 @@ func TestAFailedReissuanceIsTheIssuersToRetry(t *testing.T) {
 	if ch.State != kycchange.StateReissuancePending {
 		t.Fatalf("the change is %s (%s)", ch.State, ch.Reason)
 	}
-	w.s.Sign(t)
+	w.s.Sign(t, w.issuer.ID)
 	w.s.Follow(t, w.issuer.ID)
 	ch, err := w.s.Changes.Read(ctx, w.issuer.ID, ch.ChangeID)
 	must(t, err)
@@ -257,7 +257,7 @@ func TestAFailedReissuanceIsTheIssuersToRetry(t *testing.T) {
 	if ch.State != kycchange.StateReissuancePending {
 		t.Fatalf("the retried change is %s (%s)", ch.State, ch.Reason)
 	}
-	w.s.Sign(t)
+	w.s.Sign(t, w.issuer.ID)
 	w.s.Follow(t, w.issuer.ID)
 	ch, err = w.s.Changes.Read(ctx, w.issuer.ID, ch.ChangeID)
 	must(t, err)

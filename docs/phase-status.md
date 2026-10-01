@@ -8,9 +8,9 @@ review and retrospective in `docs/phase-1/sprint-1.5-plan.md`. **Sprint 1.6 (P1.
 P1.10 transfer) complete (2026-09-26)**, review, design pass and retrospective in
 `docs/phase-1/sprint-1.6-plan.md`. **Sprint 1.7 (P1.11 reuse onboarding and the reliance graph) complete
 (2026-09-29)**, review, design pass and retrospective in `docs/phase-1/sprint-1.7-plan.md`. **Sprint 1.8
-(P1.14 KYC change propagation) under way: batches 1–4 of 7 (the three machines and migration 000034; the
-issuer's change and its re-verification; re-issuance and the hand-off; the platform's impact analysis)
-committed**, plan and batch notes in `docs/phase-1/sprint-1.8-plan.md`. **P1.12 (liveness
+(P1.14 KYC change propagation) under way: batches 1–5 of 7 (the three machines and migration 000034; the
+issuer's change and its re-verification; re-issuance and the hand-off; the platform's impact analysis;
+the relier's inbox) committed**, plan and batch notes in `docs/phase-1/sprint-1.8-plan.md`. **P1.12 (liveness
 adapter) is held at the product owner's request until they give the current engine's path** (asked and
 answered 2026-09-29: start with P1.14).
 Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness adapter), ask the product owner
@@ -31,7 +31,7 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-16)
 Phase 1A — Core Onboarding Skeleton            COMPLETE (gate passed 2026-09-18)
 Phase 1B — Reusable Credential Core            IN PROGRESS — Sprints 1.4–1.7 done (P1.6–P1.11);
-                                               Sprint 1.8 (P1.14) batches 1–4 of 7 done; P1.12 held for the
+                                               Sprint 1.8 (P1.14) batches 1–5 of 7 done; P1.12 held for the
                                                engine path; then P1.13 and Gate 1B
 Phase 2 — Core Hardening                       LOCKED
 Phase 3 — AI/ML Platform                       LOCKED
@@ -459,6 +459,20 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         and finds nothing. Found and fixed a wiring clash from batch 3 (two consumers of one topic, the
         second replacing the first). 22 mutants, 21 killed; the survivor is recorded as a test.
         `verify.sh` green (856 + 42).
+  - [x] Batch 5 — the relier's inbox. Dispatch as writing the inbox (a pull, as notices are), the
+        acknowledgement window opening when the news becomes readable, `GET /api/v1/change-notifications`
+        in sequence order, the first read recording delivery, and `POST …/acknowledge` with an outcome and
+        a lineage position — only `APPLIED` moving `dependent_states`, under `GREATEST`. Found and fixed
+        two real gaps: a propagation that failed after its record was committed was never resumed, and the
+        test drain helper swallowed handler failures. 31 mutants, 18 killed, 5 masked by a second
+        mechanism, 2 carried to batch 6 (reachable only once a notice can expire). `verify.sh` green
+        (872 + 42).
+  - **Development database reset (2026-10-01, with the product owner's agreement):** the local Postgres
+        held 3.8M outbox rows, 4.7M audit records and 3.9M domain events from hundreds of test runs, and
+        the suite under `-race` had grown past forty minutes without finishing. Dropped, re-bootstrapped
+        from `scripts/db-bootstrap.sql` and re-migrated to version 35; the suite is back to about two
+        minutes. Worth repeating when it slows again — nothing in that database is anything but test
+        residue.
 
 ## Decisions Log
 
