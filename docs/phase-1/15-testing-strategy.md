@@ -218,12 +218,33 @@ Rows F13–F40 reference tests in the families above.
 | ID | Flow | Asserts |
 |---|---|---|
 | E2E-01 | Initial KYC → ACTIVE credential ([13 §36](13-end-to-end-flows.md#36-initial-kyc-sequence-diagram)) | States, evidence provenance, block version, credential verifies with verifier module only, audit chain valid |
-| E2E-02 | Reuse at Bank B → reliance link ([13 §37](13-end-to-end-flows.md#37-credential-transfer-sequence-diagram), [§38](13-end-to-end-flows.md#38-graph-traversal-sequence)) | All assertions A–F, materialisation, link, issuer blindness |
+| E2E-02 | Reuse at Bank B → reliance link ([13 §37](13-end-to-end-flows.md#37-credential-transfer-sequence-diagram), [§38](13-end-to-end-flows.md#38-graph-traversal-sequence)) | Assertions A–F below: materialisation, link, issuer blindness |
 | E2E-03 | Key compromise ([Flow D](13-end-to-end-flows.md#flow-d-key-compromise)) | SUSPECT classification, re-issue, notices, historical VALID |
 | E2E-04 | Holder mismatch ([Flow E](13-end-to-end-flows.md#flow-e-holder-mismatch)) | Terminal, no delivery, throttle |
 | E2E-05 | False link ([Flow F](13-end-to-end-flows.md#flow-f-false-identity-link)) | Three triggers, suspend, revoke, audit |
 | E2E-06 | CDD refresh with material change | Block version, credential revoked, notices |
 | E2E-07 | Consent withdrawal after delivery | Link `RETENTION_ONLY`, notice, no new delivery |
+
+#### 42.12.1 E2E-02 assertions A–F
+
+This row read "all assertions A–F" from the start and the package never said what A–F were. They are
+written out here, as built in Sprint 1.9, from §37 and §38 and the Gate 1B checklist. Each is a thing
+the flow must *establish*, not a state it must pass through, and each is asserted by name in the
+test.
+
+| | Assertion | What it rules out |
+|---|---|---|
+| **A** | **Bank B verifies for itself.** The credential verifies from its signed bytes, a trust-registry snapshot and a published status list alone, through the isolated verifier, with no access to any issuer table — and the transfer's own `CREDENTIAL_AUTHENTICITY` and `CREDENTIAL_VALIDITY` findings say the same. | Bank B taking the platform's word for it, or reliance that silently depends on the issuer being online |
+| **B** | **The consent is the text the holder was shown.** One `TRANSFER_DISCLOSURE` consent, its digest equal to the re-rendered page, granted only once the holder was verified, and consumed exactly once — by the authorization that released the claims. | An RP-asserted or RP-rendered consent; a consent reused for a second disclosure |
+| **C** | **One capture, two findings.** `LIVENESS` and `HOLDER_MATCH` share a single `capture_id`, and both are recorded *after* the credential was validated (invariant I3). | The split-capture attack, and taking a person's biometrics to test a credential that was never going to be accepted |
+| **D** | **Only what was asked for, re-checked, in Bank B's custody.** `delivered_claims` holds exactly the claims requested, consented and disclosable; the release passed the EP6 re-checks; the claims are sealed under Bank B's own key while the issuer's disclosures are untouched. | Over-disclosure, a delivery that outlives the grounds for it, and Bank B holding claims it cannot read without the platform |
+| **E** | **Bank B makes its own decision, and the reliance is one record of its own.** The delivery feeds an `ONBOARDING_REUSE` session that reaches `VERIFIED` under Bank B's own policy, activating Bank B's block, with exactly one reliance link carrying exactly one basis naming that transfer. | Reliance conjured from a delivery without Bank B deciding anything; duplicate links; a link with no provenance |
+| **F** | **Bank A learns nothing.** No record in the issuer's tenant — event, audit record, notice, link or consent — names the relier, its institution or its tenant; and the enumeration routes do not exist. | The issuer building a picture of who relies on it, which is the product's central promise |
+
+Enumeration is asserted where it belongs rather than twice: the forbidden-endpoint check
+(`internal/lintcheck`) proves no relationship, graph or neighbour route exists, and the BOLA suite
+proves a cross-tenant read is a 404 identical to a missing object. F here is the data half — that
+there is nothing in the issuer's tenant to enumerate in the first place.
 
 ### 42.13 Invariant Coverage
 

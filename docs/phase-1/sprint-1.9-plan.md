@@ -42,7 +42,7 @@ By the end of the sprint:
 | # | Serves | Batch |
 |---|---|---|
 | 1 | T-FR-06, 07, 11, 12; F1–F40 | ✅ **The remaining failure paths, and the matrix as a check.** The four unlabelled paths tested under their own ids against the strategy's stated outcome — including the parts that were *not* built, such as F6's alert and F7's block discard. Then `failurematrix`: a test that parses §39 and refuses a row whose named test does not exist |
-| 2 | E2E-02, T-GR-01 | **Reuse at Bank B.** The whole of Sprints 1.5–1.7 in one run: issuance, transfer, holder verification, consent, delivery, Bank B's own reuse onboarding, the reliance link — asserting each of the flow's assertions A–F, materialisation into Bank B's custody, and the issuer's blindness as a search of Bank A's tenant that comes up empty |
+| 2 | E2E-02, T-GR-01 | ✅ **Reuse at Bank B.** The whole of Sprints 1.5–1.7 in one run: issuance, transfer, holder verification, consent, delivery, Bank B's own reuse onboarding, the reliance link — asserting each of the flow's assertions A–F, materialisation into Bank B's custody, and the issuer's blindness as a search of Bank A's tenant that comes up empty |
 | 3 | E2E-03, F21, F22 | **Key compromise (Flow D).** A credential issued under a key later reported compromised: historical credentials outside the window stay `VALID`, those inside become `SUSPECT` by `log_seq`, reliers are noticed, the successor re-issued under a new key verifies, and a planned rotation changes none of it |
 | 4 | E2E-04, E2E-05, F24, F36 | **Holder mismatch and the false link.** A live holder who does not match the issuer's reference: terminal, no delivery, nothing disclosed, and the lineage throttle. Then a link challenged as false by each of its three triggers — the holder, the relier and the issuer's own revocation — suspended, revoked, and every step of it audited |
 | 5 | E2E-06, E2E-07, F30 | **The material change and the withdrawal.** A CDD refresh that changes something material: new block version, predecessor revoked, the relier noticed and the successor collected. Then a consent withdrawn after delivery: the link to `RETENTION_ONLY`, the notice routed, and the next delivery refused — with the record of what was already delivered left exactly as it was |
@@ -167,3 +167,57 @@ duplicated input, which is the same refusal the down migration raises. That roll
 showed something worth knowing: a down migration that deliberately refuses leaves golang-migrate's
 version marked *dirty* even though the schema is untouched, so the recovery is
 `migrate force -version 38`. Recorded in the migration.
+
+
+### Batch 2 — reuse at Bank B (E2E-02)
+
+**The row said "all assertions A–F" and the package never said what A–F were.** They are now written
+out in [`15 §42.12.1`](15-testing-strategy.md#42121-e2e-02-assertions-af), six things the flow must
+*establish* rather than six states it must pass through, derived from §37, §38 and the Gate 1B
+checklist. The test asserts each under its own letter, so a failure names which promise broke.
+
+The HTTP surface of this path is already driven out of process by `transfer.sh` and `reuse.sh` with
+real binaries. This test's reason to exist is that those are run by hand: it puts the whole flow —
+issuance, presentation, consent, one capture, authorization, delivery, Bank B's own reuse onboarding
+and the link — into `verify.sh`, so a change that breaks any part of it fails on the commit that
+makes it.
+
+**Proving the assertions bite.** Six mutants were aimed at it. The first two — a verifier that
+cannot read a status list, a match computed over its own capture — were killed, but *by the flow
+collapsing before the assertions ran*, which proves only that the path is connected. Four more were
+written to let the flow complete and break exactly one letter:
+
+| Mutant | Outcome |
+|---|---|
+| The delivery carries the credential without its transparency receipt | Killed by **A**: `INVALID [RECEIPT_MISSING]` |
+| The delivery carries a credential signature that is not the issuer's | Killed by **A**: `INVALID [SIGNATURE_INVALID]` |
+| Each finding is bound to a capture of its own | Killed by **C**, naming the two capture ids |
+| Every claim the credential carries is disclosable, not only those asked for | **Survived** |
+
+**The survivor is the batch's real finding, and it is not a test problem.** `sessionClaims` builds a
+block from `ovd.Claims` — document type, subject token, document number, issue and expiry dates, a
+photo digest — which carries **no name and no date of birth**. So every Phase 1B credential carries
+exactly one disclosable claim, however many `portable_claims` the policy permits. Over-disclosure was
+undetectable because there has never been anything to withhold.
+
+The selective-disclosure machinery is all there and unit-tested: per-claim salted commitments,
+per-claim assurance, the requested-claims intersection in `disclosable`, human text for `legal_name`
+in the relier's consent page, and `assemble.go` already mapping `legal_name` and `date_of_birth` into
+a credential. The only missing link is upstream — the signed-document stand-in does not produce
+them. **§37's minimality and the Gate 1B disclosure claim therefore rest on unit tests alone**, which
+is recorded as **R-23** rather than papered over.
+
+Assertion D is written so the gap cannot persist quietly: it asserts the claim set is a single claim
+and fails, with instructions, the day a credential carries more. That is the day minimal disclosure
+becomes testable and should be tested. Extending the stand-in is a decision for the product owner —
+it is a small change through an existing path, but it touches signed document fixtures and the
+drills' catalogue, and the mock ecosystem is Phase 4.
+
+**E and F were not mutated.** F is asserted as data — no event, audit record, notice, link,
+consent, delivery or transfer row in the issuer's tenant names the relier, searched as text so a name
+buried in a payload is found too — and the enumeration half is asserted where it belongs, in the
+forbidden-endpoint check and the BOLA suite, rather than twice. A mutant for either would have had to
+invent a leak rather than invert a decision, which proves less than the assertion already does.
+
+**Evidence.** `verify.sh` green: 892 + 43 (from 892 + 42). Both banks' and the platform's audit
+chains verify after the run.
