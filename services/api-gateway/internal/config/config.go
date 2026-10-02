@@ -46,6 +46,15 @@ type Config struct {
 	// "<institution_id>=<agent name>@<https url>,…". An institution without one
 	// cannot issue credentials.
 	InstitutionAgents string
+
+	// BaoAddress, BaoToken, BaoMount and BaoPrefix move key-encryption keys
+	// into OpenBao Transit (P2.1). Setting BAO_ADDR is what chooses it; with
+	// ENV=prod it is required, because the alternative is a directory of key
+	// files. BAO_TOKEN is read from the environment and never logged.
+	BaoAddress string
+	BaoToken   string
+	BaoMount   string
+	BaoPrefix  string
 }
 
 // Load reads configuration from environment variables.
@@ -88,5 +97,9 @@ func Load() (*Config, error) {
 		TrustRootPubkeys: os.Getenv("TRUST_ROOT_PUBKEYS"),
 
 		InstitutionAgents: os.Getenv("INSTITUTION_AGENTS"),
+		BaoAddress:        os.Getenv("BAO_ADDR"),
+		BaoToken:          os.Getenv("BAO_TOKEN"),
+		BaoMount:          os.Getenv("BAO_TRANSIT_MOUNT"),
+		BaoPrefix:         os.Getenv("BAO_KEY_PREFIX"),
 	}, nil
 }

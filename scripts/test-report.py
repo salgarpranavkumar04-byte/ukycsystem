@@ -27,6 +27,25 @@ ALLOWED_SKIPS = {
         "runs only as the subprocess of TestStubMatchesAFreshProcessAndTheGoldenFile",
 }
 
+# Tests that need software this machine may not have. verify.sh starts OpenBao
+# when `bao` is installed, so these run wherever they can; the allowance exists
+# for a machine without it, and names what to install rather than shrugging.
+#
+# The allowance is deliberately narrow — a package and a prefix, not a
+# wildcard — because "the key custody tests did not run" must never become
+# invisible.
+CONDITIONAL_SKIPS = [
+    ("internal/crypto/keyprovider", "TestTransit",
+     "needs OpenBao: brew install openbao, then scripts/bao-dev.sh"),
+]
+
+
+def conditional(package: str, test: str) -> str | None:
+    for pkg, prefix, reason in CONDITIONAL_SKIPS:
+        if package == pkg and test.startswith(prefix):
+            return reason
+    return None
+
 PREFIX = "ukyc/services/api-gateway/"
 
 
@@ -65,7 +84,7 @@ def main(paths: list[str]) -> int:
 
     failed = sorted(k for k, v in results.items() if v == "fail")
     skipped = sorted(k for k, v in results.items() if v == "skip" and "/" not in k[1])
-    unexpected = [k for k in skipped if k not in ALLOWED_SKIPS]
+    unexpected = [k for k in skipped if k not in ALLOWED_SKIPS and not conditional(*k)]
     failed_pkgs = sorted(p for p, v in packages.items() if v == "fail")
     top = [k for k in results if "/" not in k[1]]
 
@@ -85,8 +104,14 @@ def main(paths: list[str]) -> int:
           f"{sum(1 for k in top if results[k] == 'pass')} tests passed, {len(failed)} failed, {len(skipped)} skipped")
     for pkg, test in skipped:
         reason = ALLOWED_SKIPS.get((pkg, test))
+        label = "skip (allowed)"
+        if reason is None:
+            reason = conditional(pkg, test)
+            # A conditional skip is reported differently: it did not run, and
+            # saying so plainly is the point.
+            label = "SKIP (software missing)" if reason else "SKIP (not allowed)"
         why = reason or next((l.strip() for l in output[(pkg, test)] if "Skip" in l or "skip" in l), "no reason given")
-        print(f"  {'skip (allowed)' if reason else 'SKIP (not allowed)'}: {pkg} {test} — {why}")
+        print(f"  {label}: {pkg} {test} — {why}")
 
     if unexpected:
         print(f"\n{len(unexpected)} unexpected skip(s). A skipped test proves nothing: provide what it needs "

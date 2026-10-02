@@ -54,6 +54,16 @@ golangci-lint run --build-tags dev
 step "migrations are current"
 go run ./cmd/migrate up
 
+# Key custody is only evidence if it was exercised against the real thing, so
+# OpenBao is started here the way PostgreSQL is expected to be running: the
+# transit tests are the only proof that a data key is wrapped without the key
+# ever being read. Where `bao` is not installed they skip, and the skip is
+# allowed with that reason rather than silently passing.
+if command -v bao >/dev/null; then
+  step "OpenBao (transit, for the key-custody tests)"
+  eval "$("$root/scripts/bao-dev.sh")"
+fi
+
 # Both runs fail on a skipped test as well as a failed one: a test that skipped
 # for want of a database or a tool proves nothing (scripts/test-report.py).
 step "tests (race detector)"

@@ -71,6 +71,11 @@ PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     ("Stripe secret key", re.compile(r"\bsk_live_[0-9A-Za-z]{16,}\b"), "A Stripe secret key."),
     ("JSON Web Token", re.compile(r"\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\."),
      "A signed token, which may carry a credential."),
+    # OpenBao and Vault service, batch and recovery tokens. New in Phase 2
+    # (P2.1): the gateway now authenticates to OpenBao, and a token in the
+    # tree would open every institution's key-encryption keys at once.
+    ("OpenBao/Vault token", re.compile(r"\b(?:hv[sbr]\.|s\.)[A-Za-z0-9_\-]{24,}\b"),
+     "An OpenBao or Vault token. It opens the transit mount: keep it in the environment, never in the tree."),
 ]
 
 # A uKYC API key: ukyc_<env>_<prefix>_<secret>, base32. Only a secret with real
@@ -211,6 +216,8 @@ SELF_TEST = [
     ("password in a DSN", "postgres://ukyc_app:hunter2correcthorse@db.internal:5432/ukyc"),
     ("raw key material", "kek = " + "Zx9Kq2Lm7Rt4Vw8Yb3Nd6Pf1Hj5Sg0Ac2Ue7Ik4Oq9Wz6Xv3Bn8Tr5"),
     ("raw hex key", "seed: " + "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"),
+    ("OpenBao service token", "BAO_TOKEN=hvs." + "CAESIJ1qK9mX3nQ7wR2tY8uV4bN6pL0aZ5cE"),
+    ("OpenBao legacy token", "token: s." + "7h3Qk9Lm2Rt5Vw8Yb1Nd4Pf6Hj0Sg3Ac"),
 ]
 
 

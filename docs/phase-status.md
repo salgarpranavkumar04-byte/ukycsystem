@@ -631,9 +631,66 @@ security-critical decisions, no long-form sprint plans.
         — which is the point: a weight set that is wrong is refused when it is written rather than
         discovered when a model is trained on it.
       - Seven new negative cases in `TestMalformedPoliciesAreRefused`, each confirmed to run.
-- [ ] P2.1 OpenBao Transit custody — next.
-- [ ] P2.4 WebAuthn holder binding, P2.3 webhooks, P2.2 HPKE push, P2.5 step-up, P2.7 observability,
-      P2.9 Phase 1B's debts.
+- [x] **P2.1 OpenBao Transit custody.** OpenBao 2.0 installed natively (no Docker needed);
+      `scripts/bao-dev.sh` starts a development server, enables transit and prints the two variables
+      the tests need.
+      - **The key is never read.** `keyprovider.TransitProvider` wraps and unwraps a data key *inside*
+        OpenBao, so the gateway's process never holds the key that protects a customer's claims and a
+        dump of the machine yields nothing that opens them. Setting `BAO_ADDR` chooses it; **`ENV=prod`
+        now requires it**, so a production gateway cannot silently fall back to a directory of files.
+      - **The shared guard.** Authorization, the rate limit and the audit record are not the key
+        store's business, so they were extracted into `keyprovider/guard.go` and both providers use
+        them. A second provider carrying its own copy of the §22.7 purpose table would be a second
+        place for it to be wrong, and the two would drift the first time one changed. The extraction is
+        proved behaviour-preserving by the 30 existing keyring tests passing unchanged.
+      - **Derived keys, not transit's `associated_data`.** Probing OpenBao first showed that `rewrap`
+        **ignores** associated data: a rotation would have produced ciphertext nobody could ever open
+        again. Keys are therefore created *derived*, with the derivation context being the same tuple
+        the local keyring puts in its wrap AAD — data-key id, owner, purpose — which `rewrap` carries
+        correctly. The binding is then enforced by the key store rather than by us.
+      - **Nine mutants on key custody, all killed** — and the sweep earned its keep. Two survived at
+        first, and the reason was that two of my own test cases were **passing for the wrong reason**:
+        they moved the transit key name along with the field, so the *key* refused the unwrap and the
+        binding was never exercised. Fixing them exposed a real attack: an attacker who can rewrite a
+        stored row relabels it as their own institution's — which satisfies `ownKeysOnly`, because that
+        compares the authorization against the row — while leaving it pointed at the victim's key. The
+        key name cannot refuse that; it *is* the victim's key. Only the derivation binding does. Both
+        that and the purpose-relabelling variant are now asserted, with the presenter named per case.
+      - **A new secret shape.** The scanner gained an OpenBao/Vault token detector (14 detectors now,
+        from 12): a token in the tree would open every institution's key-encryption keys at once.
+        `BAO_TOKEN` is read from the environment and never logged or stringified.
+- [~] **P2.4 WebAuthn holder binding — the adapter.** `internal/devicekey` over `go-webauthn`
+      v0.18.2: begin/finish registration and assertion, kept free of the domain, the database and the
+      HTTP layer by its own depguard rule, for the same reason the verifier is — a protocol adapter
+      that can reach the domain stops being checkable on its own.
+      - **What a key is bound to.** A credential *lineage*, not a person. The platform has no
+        person-level identity by design and inventing one here would undo that. The key's identifier
+        never leaves the platform either: a relier is told the method held, not which key held it,
+        because a key id shared between reliers is exactly the cross-relier correlator the reliance
+        design spends its effort avoiding.
+      - **OD-25 as built.** User verification is *required* — the device must check the person, not
+        merely be present — and the result is checked again after the library returns. The biometric
+        capture may be skipped only on that basis.
+      - **A software authenticator for the tests** (`authenticator_test.go`): an ES256 key and enough
+        CTAP2 encoding to produce responses a real relying party accepts. `go-webauthn` ships no test
+        authenticator, and the happy path of an authentication mechanism cannot be left untested —
+        but the real value is that it makes the *attacks* testable.
+      - **Twelve tests**, including a full round trip, registration and assertion from another origin,
+        a replayed assertion, a counter that went backwards, both challenge expiries, and the
+        exclusion of an already-registered device.
+      - **8 mutants, 7 killed.** The sweep found the epic's most important gap: with *both* the
+        requested user verification and the explicit check removed, **every test still passed**,
+        because nothing exercised an assertion from a non-verifying device. That is the attack OD-25's
+        decision was about — a phone handed over unlocked would have passed as the holder. Now
+        asserted. The one survivor is the explicit check alone, which the library's own requirement
+        also catches; the pair is proved load-bearing because removing both *does* fail.
+      - **Tests that need software are no longer silently skipped.** `verify.sh` starts OpenBao when
+        `bao` is installed, and `test-report.py` grew a narrow conditional allowance that reports
+        `SKIP (software missing)` with what to install — so "the key-custody tests did not run" can
+        never become invisible. The dev variables are in `.env.example`; the token is never committed.
+- [ ] P2.4 remaining: storage for registered keys, the holder-channel routes, and the presentation
+      receipt bound to the holder's key rather than signed by the platform.
+- [ ] P2.3 webhooks, P2.2 HPKE push, P2.5 step-up, P2.7 observability, P2.9 Phase 1B's debts.
 
 ## Decisions Log
 

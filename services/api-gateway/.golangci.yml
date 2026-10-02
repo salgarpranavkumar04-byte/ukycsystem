@@ -31,6 +31,23 @@ linters:
             - pkg: github.com/redis/go-redis/v9
               desc: "verifier must not read caches; status data is passed in (ADR-011)"
 
+        # The device-key adapter is a protocol adapter: it turns WebAuthn
+        # objects into verdicts. Keeping it free of the domain and the database
+        # is what makes it checkable on its own, for the same reason the
+        # verifier is (P2.4, ADR-020).
+        devicekey-isolation:
+          files:
+            - "**/internal/devicekey/**"
+          deny:
+            - pkg: ukyc/services/api-gateway/internal/domain
+              desc: "the device-key adapter must not import domain packages (P2.4)"
+            - pkg: ukyc/services/api-gateway/internal/db
+              desc: "the device-key adapter must not touch the database; keys are passed in as values"
+            - pkg: github.com/jackc/pgx/v5
+              desc: "the device-key adapter must not touch the database; keys are passed in as values"
+            - pkg: ukyc/services/api-gateway/internal/httpapi
+              desc: "the device-key adapter must not import the HTTP layer"
+
         # The snapshot is the verifier's input: plain values, so it may import no
         # more than the verifier may (06 §21.5).
         snapshot-isolation:

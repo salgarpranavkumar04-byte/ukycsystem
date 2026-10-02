@@ -61,6 +61,17 @@ type Settings struct {
 	// Name identifies this instance on leases and as the outbox consumer.
 	Name string
 
+	// BaoAddress, when set, moves key-encryption keys into OpenBao Transit
+	// (P2.1): the key is never read, and wrapping is something OpenBao does.
+	// Empty means the development keyring of files, which refuses ENV=prod.
+	BaoAddress string
+	// BaoToken authenticates the gateway to OpenBao.
+	BaoToken string
+	// BaoMount and BaoPrefix locate this deployment's keys inside the mount;
+	// "transit" and "ukyc" when empty.
+	BaoMount  string
+	BaoPrefix string
+
 	// Providers and Routes add verification providers beyond the core document
 	// and duplicate checks. The gateway adds none until real adapters exist;
 	// the development entry point adds the stand-ins.
@@ -175,6 +186,10 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		s.Logger = slog.Default()
 	}
 
+	// The bootstrap provider reads the digest keyring and the platform's own
+	// keys, which stay on disk under SECRETS_PATH in both configurations:
+	// OpenBao holds the *data* key-encryption keys, which is where a
+	// customer's claims live.
 	bootstrap, err := keyprovider.NewLocalKeyring(s.SecretsPath, s.Env, refuse{})
 	if err != nil {
 		return nil, err
@@ -196,7 +211,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, err
 	}
-	keys, err := keyprovider.NewLocalKeyring(s.SecretsPath, s.Env, sink)
+	keys, err := s.keyProvider(sink)
 	if err != nil {
 		return nil, err
 	}
