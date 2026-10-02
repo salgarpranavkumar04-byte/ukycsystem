@@ -309,7 +309,18 @@ func (va *Validator) recheck(ctx context.Context, t transferRow) (recheckResult,
 	if err != nil || out.trigger != TriggerAuthorize {
 		return out, err
 	}
-	return out, va.authorizationSubject(ctx, t, &out)
+	if err := va.authorizationSubject(ctx, t, &out); err != nil {
+		return out, err
+	}
+	// What the holder's own device approved, if they have one. Absent is not a
+	// failure: OD-25 made a device key an addition to the holder check, so a
+	// holder who never enrolled one is verified the way Phase 1 verified them.
+	binding, err := va.svc.deviceBindingOf(ctx, t.id)
+	if err != nil {
+		return out, err
+	}
+	out.deviceBinding = binding
+	return out, nil
 }
 
 // credentialRecheck is the part of §15.7 about the credential itself: its
@@ -473,6 +484,12 @@ func (va *Validator) receipt(t transferRow, r recheckResult) (StoredReceipt, err
 		payload.DisclosedClaims = []string{}
 	}
 	payload.DeviceBinding = r.deviceBinding
+	if payload.DeviceBinding != nil &&
+		payload.DeviceBinding.BindingDigest == "" {
+		// Belt and braces: a binding with no digest is not a binding, and a
+		// relier cannot check it. Better no claim than an uncheckable one.
+		return StoredReceipt{}, errors.New("transfer: a device binding with no digest")
+	}
 	sig, err := signing.Sign(va.receipts, signing.CtxPresentationReceipt,
 		signing.Header{Typ: portable.PresentationReceiptHeaderType}, payload)
 	if err != nil {

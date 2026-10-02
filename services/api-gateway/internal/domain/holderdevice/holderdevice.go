@@ -124,6 +124,27 @@ func (k *Keys) For(ctx context.Context, lineageID uuid.UUID) ([]Registered, erro
 	return out, rows.Err()
 }
 
+// View is a key as the holder's own page shows it: that it exists, that the
+// person was verified, and when. Never the key itself.
+func (k *Keys) View(ctx context.Context, deviceKeyID uuid.UUID) (Registered, error) {
+	var r Registered
+	var count int64
+	err := k.db.QueryRow(ctx, `
+		SELECT device_key_id, credential_id, public_key, coalesce(aaguid, ''::bytea), sign_count,
+		       user_verified, transports, registered_at
+		  FROM holder_device_keys WHERE device_key_id = $1 AND tenant_id = $2`,
+		deviceKeyID, k.platform).Scan(&r.DeviceKeyID, &r.CredentialID, &r.PublicKey, &r.AAGUID,
+		&count, &r.UserVerified, &r.Transports, &r.RegisteredAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Registered{}, fsm.NotFound("device key %s does not exist", deviceKeyID)
+	}
+	if err != nil {
+		return Registered{}, fmt.Errorf("holderdevice: read the key: %w", err)
+	}
+	r.SignCount = uint32(count)
+	return r, nil
+}
+
 // authenticators is what the adapter takes.
 func authenticators(rs []Registered) []devicekey.Authenticator {
 	out := make([]devicekey.Authenticator, 0, len(rs))

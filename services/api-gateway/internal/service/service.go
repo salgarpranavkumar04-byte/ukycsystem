@@ -72,6 +72,13 @@ type Settings struct {
 	BaoMount  string
 	BaoPrefix string
 
+	// HolderRPID and HolderOrigins are the holder page's WebAuthn relying
+	// party: the registrable domain, and the origins allowed to use a passkey.
+	// Both empty turns device keys off — there is no sensible default, because
+	// a passkey registered against a guessed origin is one no browser will use.
+	HolderRPID    string
+	HolderOrigins []string
+
 	// Providers and Routes add verification providers beyond the core document
 	// and duplicate checks. The gateway adds none until real adapters exist;
 	// the development entry point adds the stand-ins.
@@ -532,13 +539,21 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if limiter == nil {
 		limiter = ratelimit.NewValkey(nil) // counts nothing, so redeems nothing
 	}
+	// The holder's device keys (P2.4). Built only when the holder page's origin
+	// is configured: WebAuthn is bound to an origin, and guessing one would
+	// produce passkeys no browser would ever use.
+	devices, err := s.deviceKeys(app, pool, platformTenant)
+	if err != nil {
+		return nil, err
+	}
+
 	svc := &Service{
 		API: api.New(api.Deps{
 			DB: pool, Orchestrator: orch, Consents: consents, Records: records,
 			Blocks: blocks, Checkpoints: checkpoints, Source: s.Source,
 			Governance: gov, Registry: trustLog, Issuer: issuer, Statuses: statuses, Transfers: transfers,
 			Deliveries: deliveries, Notices: notices, Links: links, App: app, Changes: changes,
-			Propagations: propagations,
+			Propagations: propagations, Devices: devices,
 		}),
 		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
 		Agents: agents, Receipts: receipts, Issuer: issuer, Statuses: statuses, Publisher: publisher,

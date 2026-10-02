@@ -1142,6 +1142,85 @@ paths:
         '200': { $ref: '#/components/responses/HolderTransfer' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/holder/sessions/current/device-keys:register:
+    post:
+      summary: >
+        The holder enrols a passkey for the credential they are presenting (scope VERIFIED_HOLDER).
+        Returns the WebAuthn creation options; the server-side half is kept and never sent.
+      description: >-
+        A device key is enrolled only after the holder has been verified by other means: it adds to
+        the holder check and does not replace it (OD-25). It is bound to the credential lineage and
+        not to a person, and its identifier never leaves the platform — a key id shared between
+        relying institutions would correlate them.
+      operationId: BeginDeviceRegistration
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
+      responses:
+        '201':
+          description: WebAuthn creation options, to hand to the browser
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceKeyOptions' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/device-keys:
+    post:
+      summary: The holder's authenticator answers the enrolment (scope VERIFIED_HOLDER)
+      description: >-
+        The key is stored only if the authenticator verified the person — a fingerprint, a face or a
+        PIN. A device that proves only possession is refused, because the exemption from a biometric
+        capture rests on that verification.
+      operationId: FinishDeviceRegistration
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceKeyResponse' }
+      responses:
+        '201':
+          description: The key is enrolled
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceKeyView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/device-assertions:challenge:
+    post:
+      summary: >
+        The holder asks what to sign to approve this presentation (scope SELECTED).
+      description: >-
+        The challenge *is* the binding: it is the digest of what the holder is approving, so a
+        signature made under it cannot be moved to another presentation. One challenge is live per
+        transfer, and asking again ends the last.
+      operationId: BeginDeviceAssertion
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
+      responses:
+        '201':
+          description: WebAuthn request options, to hand to the browser
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceKeyOptions' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/device-assertions:
+    post:
+      summary: The holder's device approves this presentation (scope SELECTED)
+      description: >-
+        A proof the platform cannot produce, because it has never held the key. The challenge is
+        single use whichever way the answer goes: answered wrongly it is still answered, and leaving
+        it live would allow unlimited attempts against the one challenge that is the replay
+        protection.
+      operationId: FinishDeviceAssertion
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceKeyResponse' }
+      responses:
+        '200': { $ref: '#/components/responses/HolderTransfer' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/holder/sessions/current/consent:revoke:
     post:
       summary: The holder takes back a granted consent before it is used (scope VERIFIED_HOLDER)
@@ -1448,6 +1527,41 @@ components:
       properties:
         signed: { description: The JCS signing object, type: object }
         sig: { description: base64url, type: string }
+    DeviceKeyOptions:
+      type: object
+      additionalProperties: false
+      required: [options]
+      properties:
+        options:
+          type: object
+          additionalProperties: true
+          description: >-
+            The WebAuthn options, exactly as the browser's navigator.credentials call expects. The
+            server-side half of the challenge is kept by the platform and is not in here.
+
+    DeviceKeyResponse:
+      type: object
+      additionalProperties: false
+      required: [response]
+      properties:
+        response:
+          type: object
+          additionalProperties: true
+          description: The authenticator's own response, passed through unchanged.
+
+    DeviceKeyView:
+      type: object
+      additionalProperties: false
+      required: [device_key_id, user_verified, registered_at]
+      properties:
+        device_key_id: { type: string, format: uuid }
+        user_verified:
+          type: boolean
+          description: >-
+            Whether the authenticator checked the person rather than merely being present. Always
+            true for a stored key; a device that proves only possession is refused.
+        registered_at: { type: string, format: date-time }
+
     CaptureChallengeView:
       description: >
         A challenge, shown once. The page displays the visual code during the capture and asks for the

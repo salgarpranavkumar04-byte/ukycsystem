@@ -182,6 +182,11 @@ type PresentationReceiptPayload struct {
 	DeviceBinding *DeviceBinding `json:"device_binding,omitempty"`
 }
 
+// HolderBindingDeviceKey is the binding method a holder's own passkey gives
+// (ADR-020). It sits beside ISSUER_ENROLLED_FACE_1TO1 rather than replacing
+// it: OD-25 decided a device key adds to the holder check.
+const HolderBindingDeviceKey = "HOLDER_DEVICE_KEY"
+
 // DeviceBinding is what the receipt says about the holder's device key.
 //
 // It deliberately does not name the key. A key identifier shared between

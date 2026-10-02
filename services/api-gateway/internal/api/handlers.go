@@ -14,6 +14,7 @@ import (
 	"ukyc/services/api-gateway/internal/crypto/keyprovider"
 	"ukyc/services/api-gateway/internal/domain/consent"
 	"ukyc/services/api-gateway/internal/domain/credential"
+	"ukyc/services/api-gateway/internal/domain/holderdevice"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/kycchange"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
@@ -83,6 +84,10 @@ type Deps struct {
 	// Propagations is the inbox of what the institutions it relied on changed.
 	Changes      *kycchange.Changes
 	Propagations *kycchange.Propagations
+	// Devices are the holders' own device keys (P2.4). Nil on a deployment
+	// that does not offer them, where the four device routes answer
+	// DEPENDENCY_UNAVAILABLE rather than pretending.
+	Devices *holderdevice.Keys
 }
 
 // Handlers implements the generated server interface, except the health check.

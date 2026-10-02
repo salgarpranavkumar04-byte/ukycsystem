@@ -44,6 +44,10 @@ const (
 	ReasonTrustDataStale      = "TRUST_DATA_STALE"
 	ReasonRevoked             = "CREDENTIAL_REVOKED"
 	ReasonExpiredCredential   = "CREDENTIAL_EXPIRED"
+	// ReasonNoSelection and ReasonBindingMismatch belong to the device binding
+	// (P2.4): nothing to bind to yet, and a proof of another presentation.
+	ReasonNoSelection     = "NO_CREDENTIAL_SELECTED"
+	ReasonBindingMismatch = "DEVICE_BINDING_MISMATCH"
 )
 
 // registryReader is the verifier's pool: what the snapshot provider reads the

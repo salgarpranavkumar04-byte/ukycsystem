@@ -1750,6 +1750,27 @@ type DeliveryViewHolderVerificationLiveness string
 // DeliveryViewHolderVerificationProviderClass defines model for DeliveryView.HolderVerification.ProviderClass.
 type DeliveryViewHolderVerificationProviderClass string
 
+// DeviceKeyOptions defines model for DeviceKeyOptions.
+type DeviceKeyOptions struct {
+	// Options The WebAuthn options, exactly as the browser's navigator.credentials call expects. The server-side half of the challenge is kept by the platform and is not in here.
+	Options map[string]interface{} `json:"options"`
+}
+
+// DeviceKeyResponse defines model for DeviceKeyResponse.
+type DeviceKeyResponse struct {
+	// Response The authenticator's own response, passed through unchanged.
+	Response map[string]interface{} `json:"response"`
+}
+
+// DeviceKeyView defines model for DeviceKeyView.
+type DeviceKeyView struct {
+	DeviceKeyId  openapi_types.UUID `json:"device_key_id"`
+	RegisteredAt time.Time          `json:"registered_at"`
+
+	// UserVerified Whether the authenticator checked the person rather than merely being present. Always true for a stored key; a device that proves only possession is refused.
+	UserVerified bool `json:"user_verified"`
+}
+
 // ErrorResponse Shared error model for every non-2xx response (roadmap §76).
 // `details` never carries personal data; it carries reason codes and
 // identifiers only.
@@ -2863,6 +2884,50 @@ type SelectCredentialParams struct {
 	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
 }
 
+// FinishDeviceAssertionParams defines parameters for FinishDeviceAssertion.
+type FinishDeviceAssertionParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XUKYCHolderCSRF The csrf_token of the holder's own view, sent back on every change. The gateway checks it before the handler runs, so a cross-site request carrying only the cookie is refused (§23.4, B5).
+	XUKYCHolderCSRF HolderCSRF `json:"X-UKYC-Holder-CSRF"`
+
+	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
+	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
+}
+
+// BeginDeviceAssertionParams defines parameters for BeginDeviceAssertion.
+type BeginDeviceAssertionParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XUKYCHolderCSRF The csrf_token of the holder's own view, sent back on every change. The gateway checks it before the handler runs, so a cross-site request carrying only the cookie is refused (§23.4, B5).
+	XUKYCHolderCSRF HolderCSRF `json:"X-UKYC-Holder-CSRF"`
+
+	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
+	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
+}
+
+// FinishDeviceRegistrationParams defines parameters for FinishDeviceRegistration.
+type FinishDeviceRegistrationParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XUKYCHolderCSRF The csrf_token of the holder's own view, sent back on every change. The gateway checks it before the handler runs, so a cross-site request carrying only the cookie is refused (§23.4, B5).
+	XUKYCHolderCSRF HolderCSRF `json:"X-UKYC-Holder-CSRF"`
+
+	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
+	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
+}
+
+// BeginDeviceRegistrationParams defines parameters for BeginDeviceRegistration.
+type BeginDeviceRegistrationParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XUKYCHolderCSRF The csrf_token of the holder's own view, sent back on every change. The gateway checks it before the handler runs, so a cross-site request carrying only the cookie is refused (§23.4, B5).
+	XUKYCHolderCSRF HolderCSRF `json:"X-UKYC-Holder-CSRF"`
+
+	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
+	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
+}
+
 // CreateKycChangeParams defines parameters for CreateKycChange.
 type CreateKycChangeParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
@@ -3055,6 +3120,12 @@ type DecideConsentJSONRequestBody = ConsentDecision
 // SelectCredentialJSONRequestBody defines body for SelectCredential for application/json ContentType.
 type SelectCredentialJSONRequestBody = ShareCodeRedemption
 
+// FinishDeviceAssertionJSONRequestBody defines body for FinishDeviceAssertion for application/json ContentType.
+type FinishDeviceAssertionJSONRequestBody = DeviceKeyResponse
+
+// FinishDeviceRegistrationJSONRequestBody defines body for FinishDeviceRegistration for application/json ContentType.
+type FinishDeviceRegistrationJSONRequestBody = DeviceKeyResponse
+
 // CreateKycChangeJSONRequestBody defines body for CreateKycChange for application/json ContentType.
 type CreateKycChangeJSONRequestBody = KycChangeRequest
 
@@ -3228,6 +3299,18 @@ type ServerInterface interface {
 	// SelectCredential The holder redeems the issuer's share code, selecting its credential (scope ENGAGED)
 	// (POST /api/v1/holder/sessions/current/credential-selection)
 	SelectCredential(w http.ResponseWriter, r *http.Request, params SelectCredentialParams)
+	// FinishDeviceAssertion The holder's device approves this presentation (scope SELECTED)
+	// (POST /api/v1/holder/sessions/current/device-assertions)
+	FinishDeviceAssertion(w http.ResponseWriter, r *http.Request, params FinishDeviceAssertionParams)
+	// BeginDeviceAssertion The holder asks what to sign to approve this presentation (scope SELECTED).
+	// (POST /api/v1/holder/sessions/current/device-assertions:challenge)
+	BeginDeviceAssertion(w http.ResponseWriter, r *http.Request, params BeginDeviceAssertionParams)
+	// FinishDeviceRegistration The holder's authenticator answers the enrolment (scope VERIFIED_HOLDER)
+	// (POST /api/v1/holder/sessions/current/device-keys)
+	FinishDeviceRegistration(w http.ResponseWriter, r *http.Request, params FinishDeviceRegistrationParams)
+	// BeginDeviceRegistration The holder enrols a passkey for the credential they are presenting (scope VERIFIED_HOLDER). Returns the WebAuthn creation options; the server-side half is kept and never sent.
+	// (POST /api/v1/holder/sessions/current/device-keys:register)
+	BeginDeviceRegistration(w http.ResponseWriter, r *http.Request, params BeginDeviceRegistrationParams)
 	// GetIdentityBlock Block state, current version and claim names; never claim values
 	// (GET /api/v1/identity-blocks/{block_id})
 	GetIdentityBlock(w http.ResponseWriter, r *http.Request, blockId BlockId)
@@ -5361,6 +5444,338 @@ func (siw *ServerInterfaceWrapper) SelectCredential(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// FinishDeviceAssertion operation middleware
+func (siw *ServerInterfaceWrapper) FinishDeviceAssertion(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FinishDeviceAssertionParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-UKYC-Holder-CSRF" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-UKYC-Holder-CSRF")]; found {
+		var XUKYCHolderCSRF HolderCSRF
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-UKYC-Holder-CSRF", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-UKYC-Holder-CSRF", valueList[0], &XUKYCHolderCSRF, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+			return
+		}
+
+		params.XUKYCHolderCSRF = XUKYCHolderCSRF
+
+	} else {
+		err := fmt.Errorf("Header parameter X-UKYC-Holder-CSRF is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+		return
+	}
+
+	{
+		var cookie *http.Cookie
+
+		if cookie, err = r.Cookie("ukyc_holder"); err == nil {
+			var value HolderSession
+			err = runtime.BindStyledParameterWithOptions("simple", "ukyc_holder", cookie.Value, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ukyc_holder", Err: err})
+				return
+			}
+			params.UkycHolder = &value
+
+		}
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FinishDeviceAssertion(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BeginDeviceAssertion operation middleware
+func (siw *ServerInterfaceWrapper) BeginDeviceAssertion(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params BeginDeviceAssertionParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-UKYC-Holder-CSRF" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-UKYC-Holder-CSRF")]; found {
+		var XUKYCHolderCSRF HolderCSRF
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-UKYC-Holder-CSRF", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-UKYC-Holder-CSRF", valueList[0], &XUKYCHolderCSRF, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+			return
+		}
+
+		params.XUKYCHolderCSRF = XUKYCHolderCSRF
+
+	} else {
+		err := fmt.Errorf("Header parameter X-UKYC-Holder-CSRF is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+		return
+	}
+
+	{
+		var cookie *http.Cookie
+
+		if cookie, err = r.Cookie("ukyc_holder"); err == nil {
+			var value HolderSession
+			err = runtime.BindStyledParameterWithOptions("simple", "ukyc_holder", cookie.Value, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ukyc_holder", Err: err})
+				return
+			}
+			params.UkycHolder = &value
+
+		}
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BeginDeviceAssertion(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FinishDeviceRegistration operation middleware
+func (siw *ServerInterfaceWrapper) FinishDeviceRegistration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FinishDeviceRegistrationParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-UKYC-Holder-CSRF" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-UKYC-Holder-CSRF")]; found {
+		var XUKYCHolderCSRF HolderCSRF
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-UKYC-Holder-CSRF", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-UKYC-Holder-CSRF", valueList[0], &XUKYCHolderCSRF, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+			return
+		}
+
+		params.XUKYCHolderCSRF = XUKYCHolderCSRF
+
+	} else {
+		err := fmt.Errorf("Header parameter X-UKYC-Holder-CSRF is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+		return
+	}
+
+	{
+		var cookie *http.Cookie
+
+		if cookie, err = r.Cookie("ukyc_holder"); err == nil {
+			var value HolderSession
+			err = runtime.BindStyledParameterWithOptions("simple", "ukyc_holder", cookie.Value, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ukyc_holder", Err: err})
+				return
+			}
+			params.UkycHolder = &value
+
+		}
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FinishDeviceRegistration(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BeginDeviceRegistration operation middleware
+func (siw *ServerInterfaceWrapper) BeginDeviceRegistration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params BeginDeviceRegistrationParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-UKYC-Holder-CSRF" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-UKYC-Holder-CSRF")]; found {
+		var XUKYCHolderCSRF HolderCSRF
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-UKYC-Holder-CSRF", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-UKYC-Holder-CSRF", valueList[0], &XUKYCHolderCSRF, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+			return
+		}
+
+		params.XUKYCHolderCSRF = XUKYCHolderCSRF
+
+	} else {
+		err := fmt.Errorf("Header parameter X-UKYC-Holder-CSRF is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+		return
+	}
+
+	{
+		var cookie *http.Cookie
+
+		if cookie, err = r.Cookie("ukyc_holder"); err == nil {
+			var value HolderSession
+			err = runtime.BindStyledParameterWithOptions("simple", "ukyc_holder", cookie.Value, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ukyc_holder", Err: err})
+				return
+			}
+			params.UkycHolder = &value
+
+		}
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BeginDeviceRegistration(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetIdentityBlock operation middleware
 func (siw *ServerInterfaceWrapper) GetIdentityBlock(w http.ResponseWriter, r *http.Request) {
 
@@ -7112,6 +7527,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/consent:withdraw", wrapper.WithdrawConsent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/challenges", wrapper.IssueChallenge)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/captures", wrapper.SubmitHolderCapture)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/device-keys:register", wrapper.BeginDeviceRegistration)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/device-keys", wrapper.FinishDeviceRegistration)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/device-assertions:challenge", wrapper.BeginDeviceAssertion)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/device-assertions", wrapper.FinishDeviceAssertion)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/consent:revoke", wrapper.RevokeConsent)
 
 	return m
@@ -8701,6 +9120,164 @@ func (response SelectCredentialdefaultJSONResponse) VisitSelectCredentialRespons
 	return err
 }
 
+type FinishDeviceAssertionRequestObject struct {
+	Params FinishDeviceAssertionParams
+	Body   *FinishDeviceAssertionJSONRequestBody
+}
+
+type FinishDeviceAssertionResponseObject interface {
+	VisitFinishDeviceAssertionResponse(w http.ResponseWriter) error
+}
+
+type FinishDeviceAssertion200JSONResponse struct{ HolderTransferJSONResponse }
+
+func (response FinishDeviceAssertion200JSONResponse) VisitFinishDeviceAssertionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishDeviceAssertiondefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response FinishDeviceAssertiondefaultJSONResponse) VisitFinishDeviceAssertionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BeginDeviceAssertionRequestObject struct {
+	Params BeginDeviceAssertionParams
+}
+
+type BeginDeviceAssertionResponseObject interface {
+	VisitBeginDeviceAssertionResponse(w http.ResponseWriter) error
+}
+
+type BeginDeviceAssertion201JSONResponse DeviceKeyOptions
+
+func (response BeginDeviceAssertion201JSONResponse) VisitBeginDeviceAssertionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BeginDeviceAssertiondefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response BeginDeviceAssertiondefaultJSONResponse) VisitBeginDeviceAssertionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishDeviceRegistrationRequestObject struct {
+	Params FinishDeviceRegistrationParams
+	Body   *FinishDeviceRegistrationJSONRequestBody
+}
+
+type FinishDeviceRegistrationResponseObject interface {
+	VisitFinishDeviceRegistrationResponse(w http.ResponseWriter) error
+}
+
+type FinishDeviceRegistration201JSONResponse DeviceKeyView
+
+func (response FinishDeviceRegistration201JSONResponse) VisitFinishDeviceRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishDeviceRegistrationdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response FinishDeviceRegistrationdefaultJSONResponse) VisitFinishDeviceRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BeginDeviceRegistrationRequestObject struct {
+	Params BeginDeviceRegistrationParams
+}
+
+type BeginDeviceRegistrationResponseObject interface {
+	VisitBeginDeviceRegistrationResponse(w http.ResponseWriter) error
+}
+
+type BeginDeviceRegistration201JSONResponse DeviceKeyOptions
+
+func (response BeginDeviceRegistration201JSONResponse) VisitBeginDeviceRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BeginDeviceRegistrationdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response BeginDeviceRegistrationdefaultJSONResponse) VisitBeginDeviceRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetIdentityBlockRequestObject struct {
 	BlockId BlockId `json:"block_id"`
 }
@@ -10261,6 +10838,18 @@ type StrictServerInterface interface {
 	// SelectCredential The holder redeems the issuer's share code, selecting its credential (scope ENGAGED)
 	// (POST /api/v1/holder/sessions/current/credential-selection)
 	SelectCredential(ctx context.Context, request SelectCredentialRequestObject) (SelectCredentialResponseObject, error)
+	// FinishDeviceAssertion The holder's device approves this presentation (scope SELECTED)
+	// (POST /api/v1/holder/sessions/current/device-assertions)
+	FinishDeviceAssertion(ctx context.Context, request FinishDeviceAssertionRequestObject) (FinishDeviceAssertionResponseObject, error)
+	// BeginDeviceAssertion The holder asks what to sign to approve this presentation (scope SELECTED).
+	// (POST /api/v1/holder/sessions/current/device-assertions:challenge)
+	BeginDeviceAssertion(ctx context.Context, request BeginDeviceAssertionRequestObject) (BeginDeviceAssertionResponseObject, error)
+	// FinishDeviceRegistration The holder's authenticator answers the enrolment (scope VERIFIED_HOLDER)
+	// (POST /api/v1/holder/sessions/current/device-keys)
+	FinishDeviceRegistration(ctx context.Context, request FinishDeviceRegistrationRequestObject) (FinishDeviceRegistrationResponseObject, error)
+	// BeginDeviceRegistration The holder enrols a passkey for the credential they are presenting (scope VERIFIED_HOLDER). Returns the WebAuthn creation options; the server-side half is kept and never sent.
+	// (POST /api/v1/holder/sessions/current/device-keys:register)
+	BeginDeviceRegistration(ctx context.Context, request BeginDeviceRegistrationRequestObject) (BeginDeviceRegistrationResponseObject, error)
 	// GetIdentityBlock Block state, current version and claim names; never claim values
 	// (GET /api/v1/identity-blocks/{block_id})
 	GetIdentityBlock(ctx context.Context, request GetIdentityBlockRequestObject) (GetIdentityBlockResponseObject, error)
@@ -11578,6 +12167,124 @@ func (sh *strictHandler) SelectCredential(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SelectCredentialResponseObject); ok {
 		if err := validResponse.VisitSelectCredentialResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// FinishDeviceAssertion operation middleware
+func (sh *strictHandler) FinishDeviceAssertion(w http.ResponseWriter, r *http.Request, params FinishDeviceAssertionParams) {
+	var request FinishDeviceAssertionRequestObject
+
+	request.Params = params
+
+	var body FinishDeviceAssertionJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.FinishDeviceAssertion(ctx, request.(FinishDeviceAssertionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "FinishDeviceAssertion")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(FinishDeviceAssertionResponseObject); ok {
+		if err := validResponse.VisitFinishDeviceAssertionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BeginDeviceAssertion operation middleware
+func (sh *strictHandler) BeginDeviceAssertion(w http.ResponseWriter, r *http.Request, params BeginDeviceAssertionParams) {
+	var request BeginDeviceAssertionRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.BeginDeviceAssertion(ctx, request.(BeginDeviceAssertionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BeginDeviceAssertion")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(BeginDeviceAssertionResponseObject); ok {
+		if err := validResponse.VisitBeginDeviceAssertionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// FinishDeviceRegistration operation middleware
+func (sh *strictHandler) FinishDeviceRegistration(w http.ResponseWriter, r *http.Request, params FinishDeviceRegistrationParams) {
+	var request FinishDeviceRegistrationRequestObject
+
+	request.Params = params
+
+	var body FinishDeviceRegistrationJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.FinishDeviceRegistration(ctx, request.(FinishDeviceRegistrationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "FinishDeviceRegistration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(FinishDeviceRegistrationResponseObject); ok {
+		if err := validResponse.VisitFinishDeviceRegistrationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BeginDeviceRegistration operation middleware
+func (sh *strictHandler) BeginDeviceRegistration(w http.ResponseWriter, r *http.Request, params BeginDeviceRegistrationParams) {
+	var request BeginDeviceRegistrationRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.BeginDeviceRegistration(ctx, request.(BeginDeviceRegistrationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BeginDeviceRegistration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(BeginDeviceRegistrationResponseObject); ok {
+		if err := validResponse.VisitBeginDeviceRegistrationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

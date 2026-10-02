@@ -724,12 +724,33 @@ security-critical decisions, no long-form sprint plans.
       `PresentationReceiptPayload` gained `DeviceBinding`, which names the method and whether the
       person was verified and **not** the key's identifier — a key id shared between reliers would be
       the cross-relier correlator the reliance design works to avoid.
-- [ ] **P2.4 remaining: the holder-channel route.** Nothing populates the receipt's binding yet,
-      because a holder has no way to answer a challenge over HTTP. That is stated in the code at both
-      ends rather than left to be discovered: the field is absent rather than empty, so a relier
-      reading a receipt is never shown a binding that nothing stands behind. Adding the route is
-      plumbing over a mechanism that is built and tested; it does not change what the mechanism
-      claims.
+- [x] **P2.4 complete — the holder channel, and the receipt.** Four routes in the contract
+      (`device-keys:register`, `device-keys`, `device-assertions:challenge`, `device-assertions`),
+      regenerated through oapi-codegen, in the route protection table — so the BOLA suite, which is
+      generated from that table, covers them without being told to. Enrolment needs a verified
+      holder; a proof is given at `SELECTED`, before the capture.
+      - **What the holder approves is the disclosure**, not the platform's bookkeeping: these claims,
+        from this credential, to this institution, for this purpose, under this request nonce. That
+        is the right thing for a person to be asked, and it has a second virtue — **every field of
+        it is in the receipt**, so a relier recomputes the digest from the receipt's own fields and
+        compares. Nothing in that check trusts the platform. Asserted by rebuilding it in the test.
+      - Migration 000040 records the proof against the transfer, with a constraint that all four
+        columns are present or none — a proof with no binding proves nothing in particular, and a
+        binding with no proof is a claim nobody made — and another that a device which proved only
+        possession can never be stored as a holder binding.
+      - `RecordDeviceProof` **checks the binding before storing it**, in constant time: a proof of
+        something is not a proof of this, and the platform must not be able to attach a proof of one
+        disclosure to another. Refused with `DEVICE_BINDING_MISMATCH`.
+      - A presentation with no device carries **no** binding rather than an empty one, so a relier is
+        never shown a claim nothing stands behind. Both asserted.
+      - Device keys are off until `HOLDER_RP_ID` and the holder origins are configured, because
+        WebAuthn is bound to an origin and a guessed one produces passkeys no browser will use. The
+        four routes answer `DEPENDENCY_UNAVAILABLE` until then rather than pretending.
+
+**What this changes.** The honest answer to "what stops uKYC itself from impersonating a customer?"
+was "the audit chain makes it detectable". For a holder with a device key it is now: the platform can
+forge its own record, but not a signature from a key it has never held — and not move such a
+signature to another presentation, because the thing being approved *is* the challenge.
 - [ ] P2.3 webhooks, P2.2 HPKE push, P2.5 step-up, P2.7 observability, P2.9 Phase 1B's debts.
 
 ## Decisions Log

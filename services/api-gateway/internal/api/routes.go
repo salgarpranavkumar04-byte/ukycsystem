@@ -142,9 +142,21 @@ var Routes = map[string]RouteSpec{
 	"GET /api/v1/holder/sessions/current/consent":               {Holder: transfer.ScopeSelected},
 	"POST /api/v1/holder/sessions/current/consent":              {Holder: transfer.ScopeSelected, Idempotent: true},
 	"POST /api/v1/holder/sessions/current/challenges":           {Holder: transfer.ScopeSelected, Idempotent: true},
-	"POST /api/v1/holder/sessions/current/captures":             {Holder: transfer.ScopeSelected, Idempotent: true},
-	"POST /api/v1/holder/sessions/current/consent:revoke":       {Holder: transfer.ScopeVerifiedHolder, Idempotent: true},
-	"POST /api/v1/holder/sessions/current/consent:withdraw":     {Holder: transfer.ScopeVerifiedHolder, Idempotent: true},
+	// The holder's own device keys (P2.4). Enrolment needs a verified holder —
+	// a device key adds to the holder check and does not replace it (OD-25) —
+	// while a proof is given at SELECTED, before the capture, because what it
+	// approves is the disclosure.
+	"POST /api/v1/holder/sessions/current/device-keys:register": {Holder: transfer.ScopeVerifiedHolder,
+		Idempotent: true},
+	"POST /api/v1/holder/sessions/current/device-keys": {Holder: transfer.ScopeVerifiedHolder,
+		Idempotent: true},
+	"POST /api/v1/holder/sessions/current/device-assertions:challenge": {Holder: transfer.ScopeSelected,
+		Idempotent: true},
+	"POST /api/v1/holder/sessions/current/device-assertions": {Holder: transfer.ScopeSelected,
+		Idempotent: true},
+	"POST /api/v1/holder/sessions/current/captures":         {Holder: transfer.ScopeSelected, Idempotent: true},
+	"POST /api/v1/holder/sessions/current/consent:revoke":   {Holder: transfer.ScopeVerifiedHolder, Idempotent: true},
+	"POST /api/v1/holder/sessions/current/consent:withdraw": {Holder: transfer.ScopeVerifiedHolder, Idempotent: true},
 	// The holder's own history, and the one thing they can do about it.
 	"GET /api/v1/holder/sessions/current/consents": {Holder: transfer.ScopeVerifiedHolder},
 	"POST /api/v1/holder/reliance-challenges":      {Holder: transfer.ScopeVerifiedHolder, Idempotent: true},
