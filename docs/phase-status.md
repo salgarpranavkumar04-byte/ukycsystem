@@ -569,6 +569,28 @@ Bank B and nothing written before is rewritten; when a key is compromised the da
 window of log positions and history survives it; when the holder withdraws, the reliance ends and what was
 already delivered stays. Open items are listed in the gate record rather than left to be discovered.
 
+## Phase 2 — Planning Status
+
+**Phase 2 implementation is LOCKED until Gate 1B is accepted.** The planning package is written so no
+time is lost waiting: `docs/phase-2/README.md`, `requirements-architecture.md` and `backlog.md`
+(nine epics, 28 features, a draft Gate 2 checklist). This follows the precedent of Phase 1, whose whole
+package was written while Phase 0's gate was open and implemented only after acceptance.
+
+- [x] Phase 2 requirements and architecture — nine epics, each with what it touches, what must hold
+      afterwards, and the decision it needs. Four roadmap bullets are already **done in Phase 1** and
+      recorded as such so they are not rebuilt: secrets hygiene, the PII-scrubbing log boundary,
+      correctness-level rate limiting, and envelope encryption at rest.
+- [x] Phase 2 backlog and draft Gate 2 checklist.
+- [ ] Open decisions **OD-23** (OpenBao namespace or key paths), **OD-24** (webhook signing key
+      purpose), **OD-25** (does a device key replace or add to the holder's biometric check — it changes
+      §18.2's outcome matrix), **OD-26** (extend the signed-document stand-in so minimal disclosure can
+      be shown end to end, or accept unit-test evidence — R-23). Each is needed before its own epic, not
+      all up front.
+- [ ] Sprint 2.1 plan — written once the gate is accepted. Proposed first sprint: P2.7 observability,
+      P2.8 scoring properties and the test-suite split, because all three touch everything lightly, none
+      waits on an open decision, and tracing should land before the epics that would otherwise be
+      instrumented twice.
+
 ## Decisions Log
 
 - **Code host:** GitHub, private repository, throughout development. GitHub Actions for CI.
