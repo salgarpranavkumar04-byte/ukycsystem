@@ -314,6 +314,8 @@ func TestAnUnconfiguredProviderExhaustsRatherThanLooping(t *testing.T) {
 
 // ---------------------------------------------------------------- crash and late results
 
+// T-FR-11 (F11): a worker that dies holding a lease leaves the attempt TIMED_OUT
+// and a replacement that a live worker completes, with no operator involved.
 func TestAWorkerCrashIsRecoveredByTheSweeper(t *testing.T) {
 	// A worker claims a check and dies. Without the sweeper the check would sit
 	// IN_PROGRESS forever and its session would never advance.
@@ -367,6 +369,8 @@ func TestTheSweeperLeavesLiveLeasesAlone(t *testing.T) {
 	}
 }
 
+// T-FR-12 (F12): a provider answering after the check is terminal is discarded
+// and recorded as LATE_RESULT_DISCARDED, never written as a finding.
 func TestALateResultIsDiscardedAndAudited(t *testing.T) {
 	// The provider answers after the lease expired and the sweeper already
 	// replaced the attempt. Accepting it would give one subject two findings

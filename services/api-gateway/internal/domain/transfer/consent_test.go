@@ -297,6 +297,7 @@ func (w world) waitUntilOver(t *testing.T, transferID uuid.UUID) {
 
 // §30.14 row 13: declining ends the transfer, with its reason, and nothing is
 // sent. The relier is told only that the holder did not complete.
+// T-TR-01 (F28): the holder declines, and the transfer ends at CONSENT_DENIED.
 func TestTheHolderDeclinesAndTheTransferEnds(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)

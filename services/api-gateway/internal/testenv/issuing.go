@@ -199,6 +199,30 @@ func (s *Stack) Issued(t testing.TB, tn IssuingTenant, person string) (credentia
 	return s.issue(t, tn, session, block, person)
 }
 
+// IssuedBoundExpiringIn issues a bound credential whose validity ends after d
+// rather than after the policy's lifetime, by bringing the block's CDD date
+// forward before the credential is assembled.
+//
+// §14.4 takes the shortest of the policy's lifetime, the block's CDD date and
+// every document's expiry, so this is the issuer's own lever and not a forged
+// credential: what is signed is what the rule produces.
+//
+// It exists because expiry is otherwise unreachable. Issuance refuses a
+// credential that would already be expired (ReasonValidityEmpty), and the
+// shortest lifetime the policy schema admits is a day — while the verifier will
+// not judge anything on a trust snapshot older than ten minutes. A credential
+// that expires within that window is the only way to see F18 happen.
+func (s *Stack) IssuedBoundExpiringIn(t testing.TB, tn IssuingTenant, person string, d time.Duration) (credentialID, blockID uuid.UUID) {
+	t.Helper()
+	session, block := s.Enrolled(t, tn.Tenant, person)
+	if _, err := s.Pool.Exec(context.Background(),
+		`UPDATE identity_blocks SET cdd_due_at = now() + $2::interval WHERE block_id = $1`,
+		block, d.String()); err != nil {
+		t.Fatalf("testenv: bring the CDD date forward: %v", err)
+	}
+	return s.issue(t, tn, session, block, person)
+}
+
 // IssuedBound is Issued for a holder who consented to reuse enrollment: the
 // credential is bound to their reference, and can be presented.
 func (s *Stack) IssuedBound(t testing.TB, tn IssuingTenant, person string) (credentialID, blockID uuid.UUID) {

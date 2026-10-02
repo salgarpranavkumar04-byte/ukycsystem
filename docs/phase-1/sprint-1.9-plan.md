@@ -1,0 +1,169 @@
+# Sprint 1.9 Plan — Failure Suite, End-to-End Runs and Gate 1B (P1.13)
+
+_Status: IN PROGRESS (opened 2026-10-02). Phase 1B, sixth and final sprint. Branch
+`feature/phase-1b-sprint-1.9-gate-1b`, stacked on the Sprint 1.8 branch until that merges._
+
+**P1.12 (the liveness engine adapter) is out of Phase 1B entirely.** The product owner decided on
+2026-10-02: _"the liveness we will integrate at last."_ It moves to the end of the roadmap, after Phase 6.
+Gate 1B is therefore assessed with the labelled stand-in provider as the shipped provider — which is what
+every control in the design already assumes, since `provider_class` is carried as evidence and
+`UNVALIDATED_MODEL` results are blocked outside dev and test. The two Gate 1B rows that name the adapter
+are recorded as **deferred with a phase**, not as passed; see "Gate 1B and the liveness deferral" below.
+
+## Sprint Goal
+
+Phase 1B is finished when the system has been *driven*, not merely unit-tested: when every failure the
+design names has a test that fails for the stated reason, when the six flows the design draws have been
+run end to end against the real pipeline, when every threat row has been walked against the code that is
+supposed to answer it, and when what the documents claim is what the repository does.
+
+By the end of the sprint:
+
+- The four failure paths that were built but never labelled — a scoring engine that errors, a manual
+  review that runs out of time, a worker that dies holding a lease, and a provider that answers after
+  nobody is listening — are tested under their own identifiers against the outcome the strategy states.
+- **F1–F40 is a checked claim, not a table.** A test reads the failure matrix out of the design and
+  asserts that every row names a test identifier that exists in the source. A row whose test is missing
+  fails the build; a row deliberately out of Phase 1 says so in the matrix itself.
+- **E2E-02…07 run the flows the design draws**, in process, against the real domain: reuse at Bank B,
+  a compromised issuer key, a holder who is not the holder, a link challenged as false, a material CDD
+  change, and a consent withdrawn after delivery. Each asserts the flow's own named assertions, not just
+  a happy ending.
+- **All 45 TH rows are walked against implemented code** and marked implemented, partial or deferred,
+  each with the file and test that justifies the mark. Partial and deferred rows name the phase that
+  finishes them. No row is marked implemented on the strength of a design paragraph alone.
+- The Phase 1B documents say what the code does. Where they diverge, the document is corrected or the
+  divergence is recorded as a decision with its reason.
+- `docs/phase-1/gate-1b-record.md` holds the evidence for every checklist item, including the items that
+  are deferred and why — ready for the product owner's acceptance.
+
+## Batches
+
+| # | Serves | Batch |
+|---|---|---|
+| 1 | T-FR-06, 07, 11, 12; F1–F40 | ✅ **The remaining failure paths, and the matrix as a check.** The four unlabelled paths tested under their own ids against the strategy's stated outcome — including the parts that were *not* built, such as F6's alert and F7's block discard. Then `failurematrix`: a test that parses §39 and refuses a row whose named test does not exist |
+| 2 | E2E-02, T-GR-01 | **Reuse at Bank B.** The whole of Sprints 1.5–1.7 in one run: issuance, transfer, holder verification, consent, delivery, Bank B's own reuse onboarding, the reliance link — asserting each of the flow's assertions A–F, materialisation into Bank B's custody, and the issuer's blindness as a search of Bank A's tenant that comes up empty |
+| 3 | E2E-03, F21, F22 | **Key compromise (Flow D).** A credential issued under a key later reported compromised: historical credentials outside the window stay `VALID`, those inside become `SUSPECT` by `log_seq`, reliers are noticed, the successor re-issued under a new key verifies, and a planned rotation changes none of it |
+| 4 | E2E-04, E2E-05, F24, F36 | **Holder mismatch and the false link.** A live holder who does not match the issuer's reference: terminal, no delivery, nothing disclosed, and the lineage throttle. Then a link challenged as false by each of its three triggers — the holder, the relier and the issuer's own revocation — suspended, revoked, and every step of it audited |
+| 5 | E2E-06, E2E-07, F30 | **The material change and the withdrawal.** A CDD refresh that changes something material: new block version, predecessor revoked, the relier noticed and the successor collected. Then a consent withdrawn after delivery: the link to `RETENTION_ONLY`, the notice routed, and the next delivery refused — with the record of what was already delivered left exactly as it was |
+| 6 | TH-01…TH-45 | **The threat walk-through.** Every threat row read against the code that answers it, marked with its evidence. Gaps found here are either closed in this batch or recorded as a risk with a phase. The privacy claims (§41) walked the same way: classification, retention, the disclosure matrix and linkability |
+| 7 | Gate 1B | **Docs as built, the gate record, the review.** Every Phase 1B document reconciled with the code; the full suite, all five drills and the mutation checks run as evidence; `gate-1b-record.md` written with one evidence line per checklist item; sprint review, the pass against the design, and the retrospective |
+
+**Practical notes.**
+
+- **Batch 1 is not a labelling exercise.** Three of the four paths have working machinery and a test that
+  exercises it from the inside; what they lack is the *stated outcome*. F6 says `MANUAL_REVIEW` **and an
+  alert**; F7 says the session `EXPIRED` **and the block `DISCARDED`**; F11 says a new attempt follows the
+  timeout automatically. Each claim is asserted separately, and where the machinery does not actually do
+  it, the machinery is what changes.
+- **The matrix check reads the design, not a copy of it.** `failurematrix` parses the `| F… |` rows out of
+  `13-end-to-end-flows.md` and resolves the last column against test identifiers in the Go source. This
+  makes the design file load-bearing: deleting a test or renaming an id breaks the build, and a new
+  failure mode cannot be added to the design without a test. Rows that name a phase instead of a test
+  (`Phase 0 test`, `Flow D`) are resolved to the flow or suite they point at, and rows that are out of
+  scope must say so explicitly rather than be silently absent.
+- **The E2E tests are the real pipeline, in process.** They build the service the way `internal/service`
+  does, with the stand-in providers and both banks' agents, and drive it through its own API and consumers
+  — no shortcut into the domain, no hand-written state. They are `//go:build dev` like the existing E2E
+  suite, and they run in `verify.sh`. The drills remain the out-of-process check with real binaries;
+  these are the in-process check that runs on every change.
+- **Batch 6 is a review, so it may find work.** A threat row that the code does not answer is the point of
+  doing it. Anything found is either fixed in the batch or written into
+  `17-risk-register-and-quality-assessment.md` with an owner phase — never quietly marked partial.
+
+## Gate 1B and the liveness deferral
+
+Two checklist rows name the liveness adapter:
+
+- _"Liveness adapter passes conformance against the stand-in; engine results always `UNVALIDATED_MODEL`
+  and blocked outside dev/test."_
+- _"G-02: licence blocker for InsightFace weights recorded; no real biometric data processed."_
+
+With P1.12 deferred to the end of the roadmap, the sprint delivers the half of these that does not need
+the engine, and records the half that does:
+
+| Row | Treatment at Gate 1B |
+|---|---|
+| Adapter conformance | **Deferred to P1.12 (end of roadmap).** The platform side of Provider Contract v1 exists and is tested (Sprint 1.6 batch 6): one challenge, one capture, liveness then 1:1 match, the §18.2 outcome matrix. What is deferred is the HTTP adapter to the real engine and its conformance run |
+| `provider_class` labelling and the dev-only block | **Asserted at this gate.** Every evidence record carries its provider class; a stand-in refuses to run outside dev; a non-`VALIDATED` class cannot satisfy a hard gate outside dev. This is tested now because it is what makes the deferral safe |
+| G-02 licence blocker | **Recorded now.** The InsightFace weights' non-commercial licence stays a documented deployment blocker in `05-liveness-engine-integration.md`; no real biometric data is processed anywhere in Phase 1B, which is asserted, not asserted-by-absence |
+
+This is a deliberate, recorded deviation from the roadmap's epic order, taken on the product owner's
+instruction. It is the only Phase 1B item carried past the gate.
+
+
+---
+
+## Batch notes
+
+### Batch 1 — the remaining failure paths, and the matrix as a check
+
+**The check came first, and it was right to.** `internal/designcheck` reads the `| F… |` rows out of
+§39 and resolves the last column against test identifiers in the source. Run against the repository
+as it stood, it named **25 of 40 rows whose test could not be found** — and the first instinct, that
+25 failure modes were untested, was wrong. Twenty-three had a test that asserted exactly what the
+row claims and had simply never been labelled with its identifier; the whole T-TR series was in that
+state, because Sprint 1.6 wrote the behaviour without the ids. Those are now labelled, each in the
+doc comment of the test that covers it, so the document's claim is checked rather than asserted.
+
+Three further checks keep the table honest: the rows must run F1..F40 without a gap, so a row cannot
+be deleted from the middle unnoticed; every `T-FR-*` the testing strategy's §42 names must appear in
+the matrix, so the two documents cannot drift; and a row whose coverage is deliberately not a Go
+test in this module must be *recorded* with its reason rather than silently absent — F38 (PostgreSQL
+unavailable) is the only one, covered by Phase 0's `/healthz` test.
+
+**Two rows were genuinely untested, and both found real defects.**
+
+**F18, a credential presented after its validity (T-TR-05).** `CREDENTIAL_EXPIRED` existed as a
+state, a reason code and a line of code, and nothing had ever reached it. Reaching it meant
+confronting why: §14.4 refuses to issue a credential that is already expired, so expiry cannot be
+arranged, only waited for — and the shortest life the policy schema admits is a day, while the
+verifier will not judge anything on a trust snapshot older than ten minutes. The test gives the
+credential a short life through the issuer's *own* rule (§14.4 takes the shortest of the policy's
+lifetime and the block's CDD date) and then asks for it on a verifier clock past the window and past
+§14.4's sixty-second skew tolerance — still inside the snapshot and status-list bounds, so the only
+thing wrong with the presentation is that the credential's life is over. `ValidatorOptions` gained
+the clock the verifier has always carried for this purpose, defaulted to `time.Now` and never set by
+the gateway.
+
+Worth recording for the threat walk-through in batch 6: because the status list is checked *before*
+validity, a stale snapshot makes an expired credential `INCONCLUSIVE` rather than
+`CREDENTIAL_EXPIRED`. That is failing closed, and correct, but it means expiry is not a verdict the
+platform can give while its own trust data is stale.
+
+**F6, a scoring engine that fails (T-FR-06).** This one found a defect three layers deep. The
+intended behaviour held: an engine that errors, panics, runs past its deadline or returns a score
+outside its own bounds becomes an ERRORED `ScoreResult` rather than a Go error, the session routes
+to `MANUAL_REVIEW` under rule `R3_SCORING_ERRORED`, the `SCORE_ERRORED` audit record is there for an
+operator to alert on, and the block stays `PROVISIONAL`. But **§39's stated recovery for F6 — "fix
+engine; rescore" — could not be performed**, for two independent reasons:
+
+- `RequestRescore` requires new evidence since the current score. That guard is right: it stops a
+  reviewer re-rolling the same evidence until the engine returns a number they prefer. But when the
+  *engine* was what failed there is no new evidence, and the customer did nothing wrong.
+- Underneath it, `Scorer.RecordIn` and the database's `score_results_input_unique` index both
+  deduplicate a result on `(session, input_hash, model_version)`. The index's own comment states the
+  assumption: "the same input scored by the same model is the same result". That is true of a score
+  and of a `MISSING_FEATURE`; it is false of `ENGINE_FAILED` and `TIMEOUT`, which describe the
+  engine at a moment and not the input. So even with the guard relaxed, the broken engine's verdict
+  stayed the permanent answer for that input.
+
+The fix is the distinction the code was missing: `scoring.EngineFaultReasons()` names the three
+reasons that are *not* a function of the input. Those are idempotent on the command alone — a
+redelivered message still writes nothing new — while a genuinely new attempt may record a different
+result. Migration `000038` narrows the unique index to match; its down migration refuses rather than
+choosing which of two results to discard, and says so with a clear message. Both halves are
+asserted, in the scoring store and through the orchestrator.
+
+The session was never *stuck*: a reviewer could always have resolved it by hand. What was broken was
+the automated path back, for a failure that was not the customer's.
+
+**Evidence.** `verify.sh` green: 892 + 42 tests (from 886 + 42). Seven mutants aimed at this batch's
+decisions — removing the engine-fault exclusion, dropping the replay clause, shrinking
+`EngineFaultReasons`, widening the re-score exemption to any ERRORED result, removing it entirely,
+and making the validator ignore its clock — all seven killed. The migration was mutated in the live
+database by restoring §000011's index definition: **Postgres itself refused it**, naming the
+duplicated input, which is the same refusal the down migration raises. That rollback attempt also
+showed something worth knowing: a down migration that deliberately refuses leaves golang-migrate's
+version marked *dirty* even though the schema is untouched, so the recovery is
+`migrate force -version 38`. Recorded in the migration.

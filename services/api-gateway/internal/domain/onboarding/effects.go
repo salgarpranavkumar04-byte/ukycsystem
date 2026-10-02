@@ -15,6 +15,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
 	"ukyc/services/api-gateway/internal/domain/reuse"
+	"ukyc/services/api-gateway/internal/domain/scoring"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
@@ -382,8 +383,19 @@ func (o *Orchestrator) RequestCheck(ctx context.Context, tenantID, sessionID uui
 	return err
 }
 
-// RequestRescore sends a reviewed session back to scoring, once new evidence
-// has been recorded since its current score.
+// RequestRescore sends a reviewed session back to scoring.
+//
+// It needs new evidence since the current score, so that a reviewer cannot
+// re-roll the same evidence until the engine returns a number they prefer.
+//
+// A result that ERRORED because the *engine* failed is the exception: §27.5's
+// recovery for F6 is to fix the engine and score again. Requiring new evidence
+// there would mean a broken engine permanently denied a session its automated
+// decision, for something the customer did not do.
+//
+// An ERRORED result whose reason is the input's own fault — a missing feature —
+// is not exempt: that one does need new evidence, and without the distinction a
+// reviewer could re-roll an incomplete session until it scored.
 func (o *Orchestrator) RequestRescore(ctx context.Context, tenantID, sessionID uuid.UUID, reviewerID, commandID string) (Step, error) {
 	s, err := o.load(ctx, o.DB, tenantID, sessionID)
 	if err != nil {
@@ -403,11 +415,15 @@ func (o *Orchestrator) RequestRescore(ctx context.Context, tenantID, sessionID u
 			Guard: func(ctx context.Context, tx pgx.Tx, _ applier.Snapshot[verification.State]) error {
 				var fresh bool
 				if err := tx.QueryRow(ctx, `
-					SELECT EXISTS (
+					SELECT coalesce((SELECT state = 'ERRORED' AND reason_codes && $2
+					                   FROM score_results
+					                  WHERE session_id = $1 AND state <> 'SUPERSEDED'), false)
+					    OR EXISTS (
 					  SELECT 1 FROM evidence e
 					   WHERE e.session_id = $1 AND e.state = 'ACTIVE'
 					     AND e.recorded_at > (SELECT generated_at FROM score_results
-					                           WHERE session_id = $1 AND state <> 'SUPERSEDED'))`, s.id).Scan(&fresh); err != nil {
+					                           WHERE session_id = $1 AND state <> 'SUPERSEDED'))`,
+					s.id, scoring.EngineFaultReasons()).Scan(&fresh); err != nil {
 					return fmt.Errorf("onboarding: look for new evidence: %w", err)
 				}
 				if !fresh {

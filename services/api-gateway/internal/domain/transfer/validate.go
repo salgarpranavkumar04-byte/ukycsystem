@@ -73,9 +73,21 @@ type ValidatorOptions struct {
 	Attempts   int
 	RetryAfter time.Duration
 	Lease      time.Duration
+	// Now is the clock the verifier judges validity and snapshot freshness by.
+	// It defaults to time.Now, and the gateway never sets it.
+	//
+	// It is here because validity is the one verdict that changes with nothing
+	// but time: §14.4 refuses to issue a credential that is already expired, so
+	// the expiry path (F18) cannot be reached by arranging data, only by asking
+	// later. The verifier has carried its own clock from the start for this
+	// reason; this passes it through.
+	Now func() time.Time
 }
 
 func (o *ValidatorOptions) defaults() {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
 	if o.Attempts == 0 {
 		o.Attempts = 3
 	}
@@ -119,7 +131,7 @@ func NewValidator(svc *Service, registryDB registryReader, registryID string, ro
 	if err != nil {
 		return nil, err
 	}
-	v, err := verifier.New(verifier.Config{Environment: opts.Env, Version: "ukyc-verifier-v1"})
+	v, err := verifier.New(verifier.Config{Environment: opts.Env, Version: "ukyc-verifier-v1", Now: opts.Now})
 	if err != nil {
 		return nil, err
 	}

@@ -60,6 +60,25 @@ const (
 // ReasonOtherSession refuses a re-score naming another session's result.
 const ReasonOtherSession = "SCORE_RESULT_OTHER_SESSION"
 
+// EngineFaultReasons are the ERRORED reasons that say the *engine* failed, as
+// opposed to the input being wrong.
+//
+// The difference decides whether a result may be recorded twice for one input.
+// Scoring is deterministic, so an input scored again under the same model gives
+// the same answer and a second row would be noise — which is why results are
+// deduplicated on the input hash. An engine fault breaks that reasoning: it is
+// not a property of the input at all, and the same input scored again by a
+// working engine legitimately gives a real score. Deduplicating those would
+// make a broken engine's verdict permanent for that input, which is F6's stated
+// recovery ("fix engine; rescore") made impossible.
+//
+// Every other ERRORED reason — a missing feature, an out-of-range value, an
+// invalid schema — is the input's own fault and will fail again identically, so
+// those stay deduplicated.
+func EngineFaultReasons() []string {
+	return []string{ReasonEngineFailed, ReasonEngineTimeout, ReasonModelVersionUnavailable}
+}
+
 // MaxPPM is the ceiling of every feature value and confidence.
 const MaxPPM = 1_000_000
 

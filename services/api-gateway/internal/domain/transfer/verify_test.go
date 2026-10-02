@@ -181,6 +181,10 @@ func (w world) evidenceTypes(t *testing.T, transferID uuid.UUID) []string {
 // that shows a live person who is not the holder ends it too. Either way the
 // consent the holder gave is revoked with the transfer, and the relier is told
 // only that holder verification was not passed.
+// T-TR-02 (F23): a liveness FAIL ends the transfer at LIVENESS_FAILED.
+// T-TR-03 (F24): a live holder who is not the holder ends at HOLDER_MISMATCH.
+// T-TR-13 (F26): a split capture — the match computed over other frames — fails
+// HG-CAPTURE as a capture-integrity failure, not as a mismatch.
 func TestTheOutcomeMatrixEndsATransferAtItsFirstFailure(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
@@ -268,6 +272,8 @@ func TestTheOutcomeMatrixEndsATransferAtItsFirstFailure(t *testing.T) {
 // treated as a pass or a fail. The holder tries again, and after three
 // attempts the transfer is INCONCLUSIVE — not failed, because nothing was
 // proved either way.
+// T-TR-12 (F25): an UNKNOWN holder result is retried to the cap and then
+// INCONCLUSIVE; the relier is told nothing it could read as a verdict.
 func TestAnUnknownResultIsRetriedAndThenInconclusive(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
@@ -368,6 +374,8 @@ func TestACaptureThatDoesNotAnswerTheChallengeIsRejected(t *testing.T) {
 // A challenge stands only while it stands: asking for another puts the
 // previous one beyond use, and one that is not answered in time cannot be
 // answered late (§30.21).
+// T-TR-14 (F27): a replayed or expired challenge is refused; the transfer stays
+// where it was until its own TTL.
 func TestOnlyTheNewestChallengeCanBeAnswered(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
@@ -479,6 +487,7 @@ func TestTheIssuerSeesItsReferenceOpenedAndNotWhoAsked(t *testing.T) {
 // locked for a day, across every relier — the person whose credential it is
 // is not being verified, and whoever is trying should stop. It is a platform
 // throttle: the credential's status is untouched, and no relier is told.
+// T-TR-03 (F24): the lineage throttle that follows repeated holder mismatches.
 func TestALineageThatKeepsFailingIsLocked(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t, func(o *transfer.Options) { o.LineageFailures = 2 })

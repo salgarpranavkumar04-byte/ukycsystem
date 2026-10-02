@@ -102,7 +102,7 @@ compatible, versioned fields ([12 §34](12-api-contract.md#34-api-contract)).
 | `model_version` | string | e.g. `score-stub-v0` |
 | `scoring_config_version` | string | Weights / config version (none for stub) |
 | `feature_schema_version` | string | — |
-| `input_hash` | base64url | `HMAC-SHA-256(scoring_audit_key, JCS(ScoringInput))`, keyed so low-entropy inputs cannot be recovered |
+| `input_hash` | base64url | `HMAC-SHA-256(scoring_audit_key, JCS(ScoringInput))`, keyed so low-entropy inputs cannot be recovered. It is also the natural key a result is deduplicated on — with one exception, an engine fault, which is not a statement about the input at all: see [`10 §30.18`](10-state-machines.md#3018-scoreresult) |
 | `reason_codes[]` | string[] | — |
 | `engine_build_digest` | string | Binary or build hash |
 | `generated_at` | timestamp | PostgreSQL `now()` |

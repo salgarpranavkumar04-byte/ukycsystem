@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -152,6 +153,8 @@ func TestAChosenCredentialIsVerifiedThenValidated(t *testing.T) {
 
 // T-TR-04, -05, -06: what the credential's own state ends the transfer for,
 // each with its terminal, its reason and its evidence — and no consent.
+// T-TR-06 (F19): a revoked credential ends the transfer at CREDENTIAL_REVOKED,
+// and a suspended or compromise-window one at CREDENTIAL_INVALID.
 func TestValidationStopsAtWhatTheCredentialIs(t *testing.T) {
 	ctx := context.Background()
 	for name, c := range map[string]struct {
@@ -257,6 +260,10 @@ func TestValidationRefusesForgeriesAndOtherEnvironments(t *testing.T) {
 // §30.14 rows 7 and 11: trust data that cannot be read is not a verdict. It is
 // retried, and only then INCONCLUSIVE — first with no checkpoint to verify
 // against, then with no published list to read.
+// T-TR-10 (F16): trust data that cannot be verified — no checkpoint — is retried
+// and then INCONCLUSIVE, never a verdict.
+// T-TR-11 (F20): the same for a status list that has never been published or has
+// gone stale past its freshness bound.
 func TestUnknownTrustDataIsRetriedThenInconclusive(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
@@ -360,4 +367,83 @@ func TestTheVerifiersPoolReadsOnlyTheRegistry(t *testing.T) {
 			t.Errorf("the verifier's pool read %s", table)
 		}
 	}
+}
+
+// T-TR-05 (F18): a credential whose validity has passed ends the transfer at
+// CREDENTIAL_EXPIRED, with its own reason code and its own evidence.
+//
+// Expiry is the one verdict that turns on nothing but time, so it is the one
+// that cannot be arranged: §14.4 refuses to issue a credential that is already
+// expired. The credential here is given a short life through the issuer's own
+// rule — the block's CDD date — and is then asked for later than it was meant
+// to be used, on the verifier's own clock.
+//
+// The relier learns `CREDENTIAL_EXPIRED` and nothing else: not whether the
+// credential was revoked, not whether the person exists, not what the issuer
+// holds. The holder is asked for nothing, because there is no point.
+func TestAnExpiredCredentialEndsTheTransfer(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+
+	// Short enough that the verifier's snapshot is still fresh when the
+	// credential is not: §20.4 V3 will not judge on a checkpoint over ten
+	// minutes old, and a verdict of "expired" on stale trust data would be no
+	// verdict at all.
+	const life = 2 * time.Minute
+	cred, _ := w.s.IssuedBoundExpiringIn(t, w.issuer, "expiring-"+uuid.NewString()[:8], life)
+
+	r, err := w.ask(transfer.RequestInput{})
+	must(t, err)
+	sess := w.engage(t, r.RequestCode.QR)
+	must(t, w.svc.Select(ctx, transfer.SelectInput{
+		Holder: sess.Holder, Code: w.share(t, cred).Code.QR, CommandID: uuid.NewString()}))
+	w.trusted(t)
+
+	// Inside its life it validates, so the only difference below is the hour.
+	fresh, err := credential.Load(ctx, w.s.Pool, w.issuer.ID, cred)
+	must(t, err)
+	if !fresh.ValidUntil.After(time.Now()) || fresh.ValidUntil.After(time.Now().Add(life+time.Minute)) {
+		t.Fatalf("the credential is valid until %s; the test needs a life of about %s", fresh.ValidUntil, life)
+	}
+
+	// Past the window *and* past §14.4's 60-second skew tolerance, but still
+	// inside §20.4's ten-minute snapshot bound and §25.2's fifteen-minute
+	// status-list bound — so the only thing wrong with this presentation is
+	// that the credential's life is over.
+	later := w.validatorAt(t, fresh.ValidUntil.Add(90*time.Second))
+	must(t, later.Validate(ctx, r.TransferID))
+
+	if got := w.state(t, r.TransferID); got != "CREDENTIAL_EXPIRED" {
+		t.Fatalf("after its validity the transfer is %s, want CREDENTIAL_EXPIRED", got)
+	}
+	var reason string
+	var consentID *uuid.UUID
+	must(t, w.s.Pool.QueryRow(ctx, `SELECT terminal_reason_code, consent_id FROM credential_transfer_sessions
+		 WHERE transfer_session_id = $1`, r.TransferID).Scan(&reason, &consentID))
+	if reason != transfer.ReasonExpiredCredential {
+		t.Fatalf("reason %s, want %s", reason, transfer.ReasonExpiredCredential)
+	}
+	// No consent was drafted: the holder is never shown a page for a
+	// credential that cannot be disclosed.
+	if consentID != nil {
+		t.Fatalf("a consent %s was drafted for an expired credential", consentID)
+	}
+	ev := w.evidence(t, r.TransferID)
+	last := ev[len(ev)-1]
+	if last.result != "FAIL" || last.typ != "CREDENTIAL_VALIDITY" || len(last.reasons) == 0 ||
+		last.reasons[0] != transfer.ReasonExpiredCredential {
+		t.Fatalf("the evidence behind it: %+v", last)
+	}
+}
+
+// validatorAt builds a validator whose verifier judges validity as at a given
+// instant. Only a test sets this; the gateway's validator uses the real clock.
+func (w world) validatorAt(t *testing.T, at time.Time) *transfer.Validator {
+	t.Helper()
+	pool, err := dbVerifierPool(t, w.s)
+	must(t, err)
+	v, err := transfer.NewValidator(w.svc, pool, w.s.Registry.RegistryID(), w.s.Roots, w.s.Checks, w.s.Policies,
+		transfer.ValidatorOptions{Env: "dev", Name: "as-at-" + at.Format(time.RFC3339), Now: func() time.Time { return at }})
+	must(t, err)
+	return v
 }

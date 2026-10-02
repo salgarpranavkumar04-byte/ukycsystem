@@ -160,6 +160,9 @@ func TestARelierRetrievesWhatItWasAuthorizedToReceive(t *testing.T) {
 // already materialised stays in the relier's custody — no one reaches into
 // another institution's records — but an open delivery is revoked with its
 // authorization, and nothing more is handed over.
+// T-TR-16 (F30): a consent withdrawn after authorization but before retrieval
+// revokes the delivery and the authorization, and leaves what was already
+// delivered exactly as it was.
 func TestWithdrawingAConsentStopsWhatHasNotBeenDelivered(t *testing.T) {
 	ctx := context.Background()
 	t.Run("before the relier retrieves", func(t *testing.T) {
@@ -220,6 +223,7 @@ func TestWithdrawingAConsentStopsWhatHasNotBeenDelivered(t *testing.T) {
 // §30.16 row 3 and §30.17 row 3: what a relier does not retrieve in time is
 // over. A late retrieval is refused and expires it; a sweep does the same for
 // one nobody comes back for.
+// T-TR-18 (F33): a relier that never retrieves loses the delivery to its TTL.
 func TestADeliveryNotRetrievedInTimeExpires(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
@@ -263,6 +267,8 @@ func TestADeliveryNotRetrievedInTimeExpires(t *testing.T) {
 
 // A delivery belongs to the institution it was authorized for. Another relier
 // does not find it, and is told nothing about it.
+// T-AZ-04 (F34): a retrieval by an institution that is not the audience is a 404,
+// and the delivery is untouched.
 func TestOnlyTheAudienceRetrievesADelivery(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)

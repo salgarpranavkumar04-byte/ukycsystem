@@ -275,6 +275,8 @@ func TestLowQualityAndSpoofAreDistinguished(t *testing.T) {
 
 // ---------------------------------------------------------------- signed responses
 
+// T-LV-06 (F40): a provider response whose signature does not verify becomes
+// UNKNOWN(RESPONSE_SIGNATURE_INVALID), never a finding.
 func TestAResponseThatFailsVerificationIsUnknownNotAFinding(t *testing.T) {
 	// Verified against a key the responder did not use, as if the response had
 	// been forged or the provider's key replaced.
