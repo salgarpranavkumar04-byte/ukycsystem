@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"ukyc/services/api-gateway/internal/devicekey"
+	"ukyc/services/api-gateway/internal/devicekey/softauth"
 )
 
 const (
@@ -31,7 +32,7 @@ func lineage() []byte { return []byte("lineage-ref-0123456789abcdef") }
 // platform cannot produce, because it has never held the key.
 func TestAHolderEnrolsADeviceKeyAndLaterProvesIt(t *testing.T) {
 	a := adapter(t)
-	auth := newAuthenticator(t)
+	auth := softauth.New(t)
 
 	reg, err := a.BeginRegistration(lineage(), "holder", nil)
 	if err != nil {
@@ -45,7 +46,7 @@ func TestAHolderEnrolsADeviceKeyAndLaterProvesIt(t *testing.T) {
 		t.Fatalf("the browser options carry server state: %s", reg.Options)
 	}
 
-	stored, err := a.FinishRegistration(reg, auth.register(reg.Options, origin, rpID))
+	stored, err := a.FinishRegistration(reg, auth.Register(reg.Options, origin, rpID))
 	if err != nil {
 		t.Fatalf("FinishRegistration: %v", err)
 	}
@@ -56,7 +57,7 @@ func TestAHolderEnrolsADeviceKeyAndLaterProvesIt(t *testing.T) {
 		t.Fatal("the stored key does not record that the person was verified")
 	}
 	// What is stored is the public half: it authenticates nobody on its own.
-	private, err := auth.key.Bytes()
+	private, err := auth.Key.Bytes()
 	if err != nil {
 		t.Fatalf("encode private key: %v", err)
 	}
@@ -69,7 +70,7 @@ func TestAHolderEnrolsADeviceKeyAndLaterProvesIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BeginAssertion: %v", err)
 	}
-	got, err := a.FinishAssertion(ass, keys, auth.assert(ass.Options, origin, rpID, lineage()))
+	got, err := a.FinishAssertion(ass, keys, auth.Assert(ass.Options, origin, rpID, lineage()))
 	if err != nil {
 		t.Fatalf("FinishAssertion: %v", err)
 	}
@@ -88,12 +89,12 @@ func TestAHolderEnrolsADeviceKeyAndLaterProvesIt(t *testing.T) {
 // a cloned consent page from collecting one and using it (TH-43).
 func TestAnAssertionFromAnotherOriginIsRefused(t *testing.T) {
 	a := adapter(t)
-	auth := newAuthenticator(t)
+	auth := softauth.New(t)
 	reg, err := a.BeginRegistration(lineage(), "holder", nil)
 	if err != nil {
 		t.Fatalf("BeginRegistration: %v", err)
 	}
-	stored, err := a.FinishRegistration(reg, auth.register(reg.Options, origin, rpID))
+	stored, err := a.FinishRegistration(reg, auth.Register(reg.Options, origin, rpID))
 	if err != nil {
 		t.Fatalf("FinishRegistration: %v", err)
 	}
@@ -102,7 +103,7 @@ func TestAnAssertionFromAnotherOriginIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BeginAssertion: %v", err)
 	}
-	if _, err := a.FinishAssertion(ass, keys, auth.assert(ass.Options, "http://localhost:9999", rpID, lineage())); err == nil {
+	if _, err := a.FinishAssertion(ass, keys, auth.Assert(ass.Options, "http://localhost:9999", rpID, lineage())); err == nil {
 		t.Fatal("an assertion from another origin was accepted")
 	}
 }
@@ -110,12 +111,12 @@ func TestAnAssertionFromAnotherOriginIsRefused(t *testing.T) {
 // Registration from another origin is refused for the same reason.
 func TestRegistrationFromAnotherOriginIsRefused(t *testing.T) {
 	a := adapter(t)
-	auth := newAuthenticator(t)
+	auth := softauth.New(t)
 	reg, err := a.BeginRegistration(lineage(), "holder", nil)
 	if err != nil {
 		t.Fatalf("BeginRegistration: %v", err)
 	}
-	if _, err := a.FinishRegistration(reg, auth.register(reg.Options, "https://evil.example", rpID)); err == nil {
+	if _, err := a.FinishRegistration(reg, auth.Register(reg.Options, "https://evil.example", rpID)); err == nil {
 		t.Fatal("a registration from another origin was accepted")
 	}
 }
@@ -126,14 +127,14 @@ func TestRegistrationFromAnotherOriginIsRefused(t *testing.T) {
 // stored with a flag nobody checks.
 func TestAnAuthenticatorThatDidNotVerifyThePersonIsRefused(t *testing.T) {
 	a := adapter(t)
-	auth := newAuthenticator(t)
-	auth.verified = false
+	auth := softauth.New(t)
+	auth.Verified = false
 
 	reg, err := a.BeginRegistration(lineage(), "holder", nil)
 	if err != nil {
 		t.Fatalf("BeginRegistration: %v", err)
 	}
-	_, err = a.FinishRegistration(reg, auth.register(reg.Options, origin, rpID))
+	_, err = a.FinishRegistration(reg, auth.Register(reg.Options, origin, rpID))
 	if err == nil {
 		t.Fatal("a key that proves only possession was registered")
 	}
@@ -152,23 +153,23 @@ func TestAnAuthenticatorThatDidNotVerifyThePersonIsRefused(t *testing.T) {
 // assertion from a non-verifying device.
 func TestAnAssertionFromADeviceThatDidNotVerifyThePersonIsRefused(t *testing.T) {
 	a := adapter(t)
-	auth := newAuthenticator(t)
+	auth := softauth.New(t)
 
 	// Registered properly, with the person verified.
 	reg, _ := a.BeginRegistration(lineage(), "holder", nil)
-	stored, err := a.FinishRegistration(reg, auth.register(reg.Options, origin, rpID))
+	stored, err := a.FinishRegistration(reg, auth.Register(reg.Options, origin, rpID))
 	if err != nil {
 		t.Fatalf("FinishRegistration: %v", err)
 	}
 	keys := []devicekey.Authenticator{stored}
 
 	// And now asserting as a device that only proves it is present.
-	auth.verified = false
+	auth.Verified = false
 	ass, err := a.BeginAssertion(lineage(), keys)
 	if err != nil {
 		t.Fatalf("BeginAssertion: %v", err)
 	}
-	if _, err := a.FinishAssertion(ass, keys, auth.assert(ass.Options, origin, rpID, lineage())); err == nil {
+	if _, err := a.FinishAssertion(ass, keys, auth.Assert(ass.Options, origin, rpID, lineage())); err == nil {
 		t.Fatal("an assertion that proved possession only was accepted; " +
 			"a stolen unlocked device would pass as the holder")
 	}
@@ -185,12 +186,12 @@ func TestAnExpiredChallengeIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	auth := newAuthenticator(t)
+	auth := softauth.New(t)
 	reg, err := a.BeginRegistration(lineage(), "holder", nil)
 	if err != nil {
 		t.Fatalf("BeginRegistration: %v", err)
 	}
-	response := auth.register(reg.Options, origin, rpID)
+	response := auth.Register(reg.Options, origin, rpID)
 	clock = clock.Add(2 * time.Minute)
 	if _, err := a.FinishRegistration(reg, response); err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Fatalf("an expired registration challenge was accepted: %v", err)
@@ -210,9 +211,9 @@ func TestAnExpiredAssertionChallengeIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	auth := newAuthenticator(t)
+	auth := softauth.New(t)
 	reg, _ := a.BeginRegistration(lineage(), "holder", nil)
-	stored, err := a.FinishRegistration(reg, auth.register(reg.Options, origin, rpID))
+	stored, err := a.FinishRegistration(reg, auth.Register(reg.Options, origin, rpID))
 	if err != nil {
 		t.Fatalf("FinishRegistration: %v", err)
 	}
@@ -221,7 +222,7 @@ func TestAnExpiredAssertionChallengeIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BeginAssertion: %v", err)
 	}
-	response := auth.assert(ass.Options, origin, rpID, lineage())
+	response := auth.Assert(ass.Options, origin, rpID, lineage())
 	clock = clock.Add(2 * time.Minute)
 	if _, err := a.FinishAssertion(ass, keys, response); err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Fatalf("an expired assertion challenge was accepted: %v", err)
@@ -232,15 +233,15 @@ func TestAnExpiredAssertionChallengeIsRefused(t *testing.T) {
 // binds the challenge to the session and the counter moves.
 func TestAnAssertionCannotBeReplayed(t *testing.T) {
 	a := adapter(t)
-	auth := newAuthenticator(t)
+	auth := softauth.New(t)
 	reg, _ := a.BeginRegistration(lineage(), "holder", nil)
-	stored, err := a.FinishRegistration(reg, auth.register(reg.Options, origin, rpID))
+	stored, err := a.FinishRegistration(reg, auth.Register(reg.Options, origin, rpID))
 	if err != nil {
 		t.Fatalf("FinishRegistration: %v", err)
 	}
 	keys := []devicekey.Authenticator{stored}
 	ass, _ := a.BeginAssertion(lineage(), keys)
-	response := auth.assert(ass.Options, origin, rpID, lineage())
+	response := auth.Assert(ass.Options, origin, rpID, lineage())
 	first, err := a.FinishAssertion(ass, keys, response)
 	if err != nil {
 		t.Fatalf("FinishAssertion: %v", err)
@@ -257,9 +258,9 @@ func TestAnAssertionCannotBeReplayed(t *testing.T) {
 // refused rather than noted: there is nothing safe to do with it.
 func TestACounterThatWentBackwardsIsRefused(t *testing.T) {
 	a := adapter(t)
-	auth := newAuthenticator(t)
+	auth := softauth.New(t)
 	reg, _ := a.BeginRegistration(lineage(), "holder", nil)
-	stored, err := a.FinishRegistration(reg, auth.register(reg.Options, origin, rpID))
+	stored, err := a.FinishRegistration(reg, auth.Register(reg.Options, origin, rpID))
 	if err != nil {
 		t.Fatalf("FinishRegistration: %v", err)
 	}
@@ -268,7 +269,7 @@ func TestACounterThatWentBackwardsIsRefused(t *testing.T) {
 	keys := []devicekey.Authenticator{stored}
 	keys[0].SignCount = 9000
 	ass, _ := a.BeginAssertion(lineage(), keys)
-	if _, err := a.FinishAssertion(ass, keys, auth.assert(ass.Options, origin, rpID, lineage())); err == nil {
+	if _, err := a.FinishAssertion(ass, keys, auth.Assert(ass.Options, origin, rpID, lineage())); err == nil {
 		t.Fatal("an authenticator whose counter went backwards was accepted")
 	}
 }
@@ -302,9 +303,9 @@ func TestAnInsecureOriginIsRefused(t *testing.T) {
 // platform would be unable to say which key answered.
 func TestADeviceAlreadyRegisteredIsExcluded(t *testing.T) {
 	a := adapter(t)
-	auth := newAuthenticator(t)
+	auth := softauth.New(t)
 	reg, _ := a.BeginRegistration(lineage(), "holder", nil)
-	stored, err := a.FinishRegistration(reg, auth.register(reg.Options, origin, rpID))
+	stored, err := a.FinishRegistration(reg, auth.Register(reg.Options, origin, rpID))
 	if err != nil {
 		t.Fatalf("FinishRegistration: %v", err)
 	}
@@ -312,7 +313,7 @@ func TestADeviceAlreadyRegisteredIsExcluded(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BeginRegistration: %v", err)
 	}
-	if !strings.Contains(string(again.Options), b64(stored.CredentialID)) {
+	if !strings.Contains(string(again.Options), softauth.B64(stored.CredentialID)) {
 		t.Fatalf("the registered key is not excluded from a second enrolment: %s", again.Options)
 	}
 }

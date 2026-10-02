@@ -688,8 +688,34 @@ security-critical decisions, no long-form sprint plans.
         `bao` is installed, and `test-report.py` grew a narrow conditional allowance that reports
         `SKIP (software missing)` with what to install — so "the key-custody tests did not run" can
         never become invisible. The dev variables are in `.env.example`; the token is never committed.
-- [ ] P2.4 remaining: storage for registered keys, the holder-channel routes, and the presentation
-      receipt bound to the holder's key rather than signed by the platform.
+- [x] **P2.4 storage and lifecycle.** `internal/domain/holderdevice` and migration 000039
+      (`holder_device_keys`, `holder_device_challenges`), in the platform's own tenant — the holder
+      channel is the platform's, and no institution has business reading which devices a person
+      holds, least of all the issuer, which must not learn a presentation happened at all.
+      - **Two registered machines**, because the schema parity check was right to object: a device
+        key is `ACTIVE → REVOKED` and a challenge is `ISSUED → REDEEMED | EXPIRED`, and in this
+        system a state change writes its transition, its event and its audit record in one
+        transaction. Registering a machine and then driving it with bare `UPDATE`s would have *looked*
+        conformant while skipping the audit — so enrolment, revocation, issuing and redeeming all go
+        through the applier. A holder's device being revoked is exactly the kind of act someone will
+        later need to account for.
+      - **The constraint naming convention turned out to be load-bearing.** `<table>_<column>_known`
+        is reserved for constraints generated from a machine, so the challenge's `kind` enum was
+        renamed to `_kind_is_one_of`: it is a kind, not a state.
+      - **A challenge is single use whichever way the answer goes.** The redemption commits before
+        the answer is judged, because leaving it live after a wrong answer would give an attacker
+        unlimited attempts against one challenge — which is the replay protection it exists to
+        provide. Asserted, along with: a new challenge retires the previous one, a registration
+        challenge cannot be answered as a proof of an existing key, and a revoked device proves
+        nothing while its record stays.
+      - **Revocation takes the caller's command id**, like every other operation here, so the caller
+        decides what a retry is: the same act twice is idempotent, a different one is refused because
+        revoked is terminal. Both asserted. The applier's dedupe found this — the first version
+        derived the id from the key and silently deduped a genuinely new revocation.
+      - A device registered for one lineage cannot prove another, and cannot be enrolled twice.
+        30 tests green across the adapter, the store and the parity suite.
+- [ ] P2.4 remaining: the holder-channel routes, and the presentation receipt bound to the holder's
+      key rather than signed by the platform.
 - [ ] P2.3 webhooks, P2.2 HPKE push, P2.5 step-up, P2.7 observability, P2.9 Phase 1B's debts.
 
 ## Decisions Log

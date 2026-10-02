@@ -18,6 +18,7 @@ import (
 	_ "ukyc/services/api-gateway/internal/domain/biometricref"
 	_ "ukyc/services/api-gateway/internal/domain/consent"
 	_ "ukyc/services/api-gateway/internal/domain/credential"
+	_ "ukyc/services/api-gateway/internal/domain/holderdevice"
 	_ "ukyc/services/api-gateway/internal/domain/identityblock"
 	_ "ukyc/services/api-gateway/internal/domain/institution"
 	_ "ukyc/services/api-gateway/internal/domain/kycchange"
