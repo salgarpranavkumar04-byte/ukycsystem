@@ -91,6 +91,17 @@ func (s *Stack) IssuingTenant(t testing.TB, requireHolderBinding bool, opts ...I
 func (s *Stack) RegisterKey(t testing.TB, institutionID uuid.UUID, admin *signing.LocalSigner, purpose signing.Purpose, version int,
 	predecessor *signing.LocalSigner) *signing.LocalSigner {
 	t.Helper()
+	key, err := s.TryRegisterKey(t, institutionID, admin, purpose, version, predecessor)
+	must(t, err)
+	return key
+}
+
+// TryRegisterKey is RegisterKey for a registration that is meant to be
+// refused: it returns the registry's error rather than ending the test. A
+// compromised key vouching for its successor is the case that needs it.
+func (s *Stack) TryRegisterKey(t testing.TB, institutionID uuid.UUID, admin *signing.LocalSigner, purpose signing.Purpose,
+	version int, predecessor *signing.LocalSigner) (*signing.LocalSigner, error) {
+	t.Helper()
 	ctx := context.Background()
 	key := LocalKey(t, fmt.Sprintf("%s.%s.v%d", institutionID, purpose, version), purpose)
 	nonce, _, err := s.Governance.IssueKeyNonce(ctx, institutionID, uuid.NewString())
@@ -119,9 +130,10 @@ func (s *Stack) RegisterKey(t testing.TB, institutionID uuid.UUID, admin *signin
 		req.ContinuitySignature, err = predecessor.Sign(cont)
 		must(t, err)
 	}
-	_, _, err = s.Governance.RegisterKey(ctx, req)
-	must(t, err)
-	return key
+	if _, _, err := s.Governance.RegisterKey(ctx, req); err != nil {
+		return nil, err
+	}
+	return key, nil
 }
 
 // ActivateKey is governance approving a registered key.

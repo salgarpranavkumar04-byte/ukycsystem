@@ -43,7 +43,7 @@ By the end of the sprint:
 |---|---|---|
 | 1 | T-FR-06, 07, 11, 12; F1–F40 | ✅ **The remaining failure paths, and the matrix as a check.** The four unlabelled paths tested under their own ids against the strategy's stated outcome — including the parts that were *not* built, such as F6's alert and F7's block discard. Then `failurematrix`: a test that parses §39 and refuses a row whose named test does not exist |
 | 2 | E2E-02, T-GR-01 | ✅ **Reuse at Bank B.** The whole of Sprints 1.5–1.7 in one run: issuance, transfer, holder verification, consent, delivery, Bank B's own reuse onboarding, the reliance link — asserting each of the flow's assertions A–F, materialisation into Bank B's custody, and the issuer's blindness as a search of Bank A's tenant that comes up empty |
-| 3 | E2E-03, F21, F22 | **Key compromise (Flow D).** A credential issued under a key later reported compromised: historical credentials outside the window stay `VALID`, those inside become `SUSPECT` by `log_seq`, reliers are noticed, the successor re-issued under a new key verifies, and a planned rotation changes none of it |
+| 3 | E2E-03, F21, F22 | ✅ **Key compromise (Flow D).** A credential issued under a key later reported compromised: historical credentials outside the window stay `VALID`, those inside become `SUSPECT` by `log_seq`, reliers are noticed, the successor re-issued under a new key verifies, and a planned rotation changes none of it |
 | 4 | E2E-04, E2E-05, F24, F36 | **Holder mismatch and the false link.** A live holder who does not match the issuer's reference: terminal, no delivery, nothing disclosed, and the lineage throttle. Then a link challenged as false by each of its three triggers — the holder, the relier and the issuer's own revocation — suspended, revoked, and every step of it audited |
 | 5 | E2E-06, E2E-07, F30 | **The material change and the withdrawal.** A CDD refresh that changes something material: new block version, predecessor revoked, the relier noticed and the successor collected. Then a consent withdrawn after delivery: the link to `RETENTION_ONLY`, the notice routed, and the next delivery refused — with the record of what was already delivered left exactly as it was |
 | 6 | TH-01…TH-45 | **The threat walk-through.** Every threat row read against the code that answers it, marked with its evidence. Gaps found here are either closed in this batch or recorded as a risk with a phase. The privacy claims (§41) walked the same way: classification, retention, the disclosure matrix and linkability |
@@ -221,3 +221,42 @@ invent a leak rather than invert a decision, which proves less than the assertio
 
 **Evidence.** `verify.sh` green: 892 + 43 (from 892 + 42). Both banks' and the platform's audit
 chains verify after the run.
+
+
+### Batch 3 — key compromise (E2E-03, Flow D)
+
+The point of recording *when* a key went bad is that it divides what the key signed in two. A bank
+that relied on a credential last year did nothing wrong, and treating every compromise as an
+avalanche would make the window pointless. So the test issues two credentials under one key, puts the
+window between them, and checks that the line holds in all three places it has to: the verifier's
+verdict, the reliance the platform suspends, and the notice each relier is sent.
+
+**What the run established.** The earlier credential verifies `VALID` before, during and after the
+incident — including after a revocation, an emergency registration, an activation and two
+checkpoints. The later one becomes `INVALID (COMPROMISE_WINDOW)`. Only the later reliance is
+suspended; the earlier link stays `ACTIVE`. Bank A then issues under a fresh key and that credential
+verifies, signed by the new key and not the old one.
+
+**Two things the design said and the run made concrete.**
+
+- **A compromised key cannot vouch for its successor.** The first attempt at recovery registered a
+  replacement with a continuity signature from the key being replaced, as an ordinary rotation does,
+  and the registry refused it: `CONTINUITY_SIGNATURE_INVALID`. That is correct and worth having in
+  the test — continuity from a key somebody else may hold is worth nothing — and it is precisely why
+  Flow D calls this an *emergency* registration standing on proof of possession and the admin
+  co-signature alone, with a governance delay modelled against it (§26.2). The refusal is now
+  asserted, through a new `testenv.TryRegisterKey` that returns the registry's error instead of
+  ending the test.
+- **Both reliers are told, each with its own class.** The first draft asserted that only the suspect
+  link gets a notice. It does not, and should not: every reliance on that issuer is told, and the
+  notice carries `IN_SUSPECT_WINDOW` or `OUTSIDE_SUSPECT_WINDOW` so the relier can tell "yours is in
+  question" from "yours is not" — while only the first is acted on. The test now asserts both
+  classes, which is a stronger statement than the one it started with.
+
+**Mutation.** Three mutants on the window and notice rules, all killed — and E2E-03 killed the two
+window mutants itself (ignoring the window entirely, and moving the boundary from `>=` to `>`),
+rather than leaning on the unit test that also catches them. The third, announcing an orderly
+retirement as a compromise, survived E2E-03 and is killed by `TestOnlyACompromiseConcernsReliers`;
+recorded here because the scope of a sweep is part of what a kill means.
+
+**Evidence.** `verify.sh` green: 892 + 44.
