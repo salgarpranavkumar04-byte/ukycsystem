@@ -45,7 +45,7 @@ By the end of the sprint:
 | 2 | E2E-02, T-GR-01 | ✅ **Reuse at Bank B.** The whole of Sprints 1.5–1.7 in one run: issuance, transfer, holder verification, consent, delivery, Bank B's own reuse onboarding, the reliance link — asserting each of the flow's assertions A–F, materialisation into Bank B's custody, and the issuer's blindness as a search of Bank A's tenant that comes up empty |
 | 3 | E2E-03, F21, F22 | ✅ **Key compromise (Flow D).** A credential issued under a key later reported compromised: historical credentials outside the window stay `VALID`, those inside become `SUSPECT` by `log_seq`, reliers are noticed, the successor re-issued under a new key verifies, and a planned rotation changes none of it |
 | 4 | E2E-04, E2E-05, F24, F36 | ✅ **Holder mismatch and the false link.** A live holder who does not match the issuer's reference: terminal, no delivery, nothing disclosed, and the lineage throttle. Then a link challenged as false by each of its three triggers — the holder, the relier and the issuer's own revocation — suspended, revoked, and every step of it audited |
-| 5 | E2E-06, E2E-07, F30 | **The material change and the withdrawal.** A CDD refresh that changes something material: new block version, predecessor revoked, the relier noticed and the successor collected. Then a consent withdrawn after delivery: the link to `RETENTION_ONLY`, the notice routed, and the next delivery refused — with the record of what was already delivered left exactly as it was |
+| 5 | E2E-06, E2E-07, F30 | ✅ **The material change and the withdrawal.** A CDD refresh that changes something material: new block version, predecessor revoked, the relier noticed and the successor collected. Then a consent withdrawn after delivery: the link to `RETENTION_ONLY`, the notice routed, and the next delivery refused — with the record of what was already delivered left exactly as it was |
 | 6 | TH-01…TH-45 | **The threat walk-through.** Every threat row read against the code that answers it, marked with its evidence. Gaps found here are either closed in this batch or recorded as a risk with a phase. The privacy claims (§41) walked the same way: classification, retention, the disclosure matrix and linkability |
 | 7 | Gate 1B | **Docs as built, the gate record, the review.** Every Phase 1B document reconciled with the code; the full suite, all five drills and the mutation checks run as evidence; `gate-1b-record.md` written with one evidence line per checklist item; sprint review, the pass against the design, and the retrospective |
 
@@ -308,3 +308,39 @@ writes two, a holder able to challenge any link rather than their own lineage's,
 throttle that never closes.
 
 **Evidence.** `verify.sh` green: 892 + 46.
+
+
+### Batch 5 — the material change and the withdrawal (E2E-06, E2E-07)
+
+These two are the same machinery pointed in opposite directions, which is why they belong in one
+batch: one makes news reach a relier, the other makes it stop.
+
+**E2E-06.** The hard part of a change is not issuing a new credential — it is that the old one was
+*true* when it was issued and Bank B made a real decision on it, and neither fact may be edited. So
+the run captures the predecessor's signed bytes and Bank B's decision *before* the change and
+compares after: the predecessor's bytes are the same bytes, and the decision still says what it said.
+Between those two reads, Bank A appends a block version, revokes the predecessor because the change
+was material, and issues a successor one place further along the lineage; the platform works out who
+relied; Bank B collects the successor under the holder's standing permission, **verifies it itself**
+(signature, receipt, and that it names a predecessor at all), acknowledges `APPLIED`, and is recorded
+at the successor's position. Bank A's audit trail names neither the relier nor the link.
+
+**E2E-07 asserts both halves of what withdrawal means**, because either alone would be the wrong
+promise. What is already delivered cannot be unsent, and pretending otherwise would be a lie: Bank
+B's delivered claims are still there, in Bank B's custody, under Bank B's key. What withdrawal *does*
+mean is that the reliance stops — `RETENTION_ONLY` with a retention date, de-routed, and Bank B told.
+Then the issuer changes the customer's details and re-issues, and **nothing reaches Bank B**.
+
+**One assertion was written against the design and corrected to the as-built behaviour.** The first
+draft expected the propagation to record the withdrawn reliance as a dependent it had passed over,
+with a reason. It does not: withdrawal removes the link from the routing table the platform resolves
+a lineage through, so it is not a dependent that was skipped — it is not a dependent at all. Sprint
+1.8 recorded that deviation deliberately as the stronger property (§G.1), and the test now asserts
+it: no dependent row, no active route. What makes the silence accountable is the link's own history
+and the notice Bank B received, which are asserted too — the reliance ended for a stated reason, on
+the record, in the relier's own tenant.
+
+**Mutation.** One mutant aimed at the property these two tests are really about — a withdrawn
+reliance keeping its routing, so updates still reach it — killed by E2E-07 and E2E-05 together. The
+change-propagation internals under test here were swept with 109 mutants in Sprint 1.8; this batch
+adds the end-to-end path over them rather than re-testing them, and the sweep is scoped accordingly.
