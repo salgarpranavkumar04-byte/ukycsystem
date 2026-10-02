@@ -346,10 +346,19 @@ check "the router's own mapping is the platform's, and active" db_is \
 
 echo "== the holder sees who received their credential"
 HISTORY=$(holder "$JAR" GET /api/v1/holder/sessions/current/consents)
+# Select by type, not by position. A presentation drafts two consents — the
+# disclosure the holder answers, and the standing UPDATE_DELIVERY permission
+# beside it (18 §G.3) — and the newest sorts first, which is the standing one.
+disclosure() { jq -r ".consents[] | select(.type == \"TRANSFER_DISCLOSURE\") | $1" <<< "$HISTORY"; }
+standing() { jq -r ".consents[] | select(.type == \"UPDATE_DELIVERY\") | $1" <<< "$HISTORY"; }
 check "the holder's own consent history names Bank B by name" test \
-  "$(jq -r '.consents[0].recipient' <<< "$HISTORY")" = "Drill bank-b"
+  "$(disclosure .recipient)" = "Drill bank-b"
 check "... and the link it produced" bash -c \
-  "[ -n '$LINK' ] && [ \"$(jq -r '.consents[0].link_id' <<< "$HISTORY")\" = '$LINK' ]"
+  "[ -n '$LINK' ] && [ \"$(disclosure .link_id)\" = '$LINK' ]"
+check "... and the standing update permission beside it" test \
+  "$(standing .recipient)" = "Drill bank-b"
+check "... which names no link, because no reliance rests on it" test \
+  "$(standing .link_id)" = null
 
 echo "== the holder says it was not them"
 challenge() { # challenge <link id>: the HTTP status

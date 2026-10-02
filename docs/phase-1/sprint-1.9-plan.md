@@ -464,6 +464,30 @@ the one it replaced.
   configuration, TH-14's institution-held approval, TH-16's governance quorum, TH-17's epoch KEKs,
   TH-19's abusive-revocation detection, TH-21's reviewer read quotas, and splitting the test suite.
 
+### The drills, and what running them found
+
+The Definition of Done claimed all five drills green, so they were run rather than assumed — and one
+failed. **The reuse drill's check that the holder's consent history names the link their credential
+produced had been broken since Sprint 1.8, and nobody had noticed because the drill was not re-run
+in that sprint.**
+
+The cause is not a defect. Sprint 1.8 added the standing `UPDATE_DELIVERY` permission, drafted
+*beside* the disclosure consent (§G.3), so a presentation now leaves **two** consent rows for one
+transfer. The history orders by consent id descending, so the newest sorts first — and that is the
+standing permission, which has no reliance resting on it and therefore no link. The drill was reading
+`consents[0]`.
+
+The behaviour is right: a holder should see both things they were asked about, and should be able to
+see that the standing permission is not tied to a reliance. The *drill* was stale. It now selects by
+`type` rather than by position, and gained two checks it never had — that the standing permission
+appears in the holder's own history, and that it names no link. The reuse drill is 57 checks, up from
+55.
+
+**Worth carrying forward:** a drill that is not re-run is a test that has stopped running. Sprint
+1.8 added a consent row to a shared projection and re-ran only the drill it was writing. The cheap
+guard is to run all five drills in the batch that closes a sprint, which is now what the Definition
+of Done requires rather than suggests.
+
 ## Definition of Done
 
 - [x] Remaining failure paths tested under their own identifiers (T-FR-06, 07, 11, 12)
@@ -473,5 +497,6 @@ the one it replaced.
 - [x] Privacy claims (§41) walked; divergences corrected in the document
 - [x] Phase 1B documents corrected to as-built; every deviation recorded with its reason
 - [x] `gate-1b-record.md` written with one evidence line per checklist item, and what is open
-- [x] `verify.sh` green; all five drills green
+- [x] `verify.sh` green (894 + 48); all five drills green: trust-registry 25, issuance 23,
+      transfer 32, reuse **57**, change 92
 - [ ] **Product owner's explicit acceptance of Gate 1B** — the one item this sprint cannot close itself

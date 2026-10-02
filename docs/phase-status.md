@@ -553,7 +553,12 @@ unreachable until a provider yields a claim that can change without changing ide
         and were partial. The privacy claims were walked too: **§41.7's retention schedule names
         configuration that does not exist**, and now says so.
   - [x] Batch 7 — `gate-1b-record.md`, the documents corrected to as-built, the sprint review and the
-        retrospective.
+        retrospective. The five drills were run rather than assumed, and one failed: the reuse drill's
+        check on the holder's consent history had been stale since Sprint 1.8, which added the standing
+        `UPDATE_DELIVERY` consent beside the disclosure — two consent rows per transfer, the newest
+        first, and the drill was reading `consents[0]`. The behaviour is right and the drill was not;
+        it now selects by type and covers the standing permission, 57 checks. All five green:
+        trust-registry 25, issuance 23, transfer 32, reuse 57, change 92.
 
 **Sprint 1.9 complete (2026-10-02).** Phase 1B is built. What this gate establishes: a person verified
 once by Bank A can be accepted by Bank B without being verified again from scratch — the holder consenting
