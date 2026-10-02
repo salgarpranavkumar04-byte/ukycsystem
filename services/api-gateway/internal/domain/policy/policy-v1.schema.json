@@ -370,6 +370,19 @@
             "use_score": {
               "description": "Policy v1 decides from gates and evidence only (\u00a727.7).",
               "const": false
+            },
+            "weights": {
+              "description": "Feature weights in parts per million, summing to 1000000. Integers, for the same reason feature values are: a float has more than one encoding, and NaN or infinity must be unrepresentable rather than merely rejected. Validated at load and consumed by no engine in Phase 2.",
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000
+              },
+              "propertyNames": {
+                "pattern": "^[a-z][a-z0-9_]*$"
+              }
             }
           }
         },
@@ -389,6 +402,20 @@
             "four_eyes": {
               "type": "boolean"
             }
+          }
+        },
+        "precedence": {
+          "description": "Outcomes ranked strictest first, for when two rules fire and disagree (P2.6). Absent, outcomes rank by severity, which is what policy v1 did. It must rank every outcome: a partial ranking leaves a conflict to be settled by accident.",
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "REJECTED",
+              "MANUAL_REVIEW",
+              "VERIFIED"
+            ]
           }
         }
       }

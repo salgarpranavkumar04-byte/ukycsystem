@@ -11,9 +11,9 @@ P1.10 transfer) complete (2026-09-26)**, review, design pass and retrospective i
 propagation) complete (2026-10-02)**, review, design pass and retrospective in
 `docs/phase-1/sprint-1.8-plan.md`. **Sprint 1.9 (P1.13 failure suite, end-to-end runs, threat
 walk-through and Gate 1B) complete (2026-10-02)** — plan, review and retrospective in
-`docs/phase-1/sprint-1.9-plan.md`. **Gate 1B evidence is complete and awaits the product owner's
-explicit acceptance:** `docs/phase-1/gate-1b-record.md`, eleven items — nine met, one partial by the
-liveness decision, acceptance outstanding.
+`docs/phase-1/sprint-1.9-plan.md`. **Gate 1B PASSED 2026-10-02** by the product owner's explicit
+acceptance ("gate 1B accepted, continue with phase 2"): `docs/phase-1/gate-1b-record.md`, eleven items —
+ten met, one partial by the liveness decision. **Phase 2 is UNLOCKED and in progress.**
 **P1.12 (the liveness adapter) is deferred to the very end of the roadmap, after Phase 6**, by the
 product owner's decision of 2026-10-02 ("the liveness we will integrate at last"). Gate 1B is
 assessed with the labelled stand-in as the shipped provider; the two checklist rows that name the
@@ -35,11 +35,9 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 ```
 Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-16)
 Phase 1A — Core Onboarding Skeleton            COMPLETE (gate passed 2026-09-18)
-Phase 1B — Reusable Credential Core            BUILT — Sprints 1.4–1.9 done
-                                               (P1.6–P1.11, P1.13, P1.14).
-                                               Gate 1B evidence complete, awaiting
-                                               acceptance. P1.12 deferred to after Phase 6
-Phase 2 — Core Hardening                       LOCKED
+Phase 1B — Reusable Credential Core            COMPLETE (gate passed 2026-10-02)
+                                               P1.12 deferred to after Phase 6
+Phase 2 — Core Hardening                       IN PROGRESS (from 2026-10-02)
 Phase 3 — AI/ML Platform                       LOCKED
 Phase 4 — Mock Ecosystem                       LOCKED
 Phase 5 — Trust Mesh + Consortium Ledger       LOCKED
@@ -571,8 +569,7 @@ already delivered stays. Open items are listed in the gate record rather than le
 
 ## Phase 2 — Planning Status
 
-**Phase 2 implementation is LOCKED until Gate 1B is accepted.** The planning package is written so no
-time is lost waiting: `docs/phase-2/README.md`, `requirements-architecture.md` and `backlog.md`
+**Phase 2 is UNLOCKED — Gate 1B passed 2026-10-02 — and in progress.** The planning package: `docs/phase-2/README.md`, `requirements-architecture.md` and `backlog.md`
 (nine epics, 28 features, a draft Gate 2 checklist). This follows the precedent of Phase 1, whose whole
 package was written while Phase 0's gate was open and implemented only after acceptance.
 
@@ -590,6 +587,53 @@ package was written while Phase 0's gate was open and implemented only after acc
       P2.8 scoring properties and the test-suite split, because all three touch everything lightly, none
       waits on an open decision, and tracing should land before the epics that would otherwise be
       instrumented twice.
+
+## Phase 2 — Implementation Progress
+
+Branch `feature/phase-2-sprint-2.1-hardening`. Run under the compressed discipline recorded in the
+Decisions Log: `scripts/check.sh` per batch, `verify.sh` once a day, mutation only on
+security-critical decisions, no long-form sprint plans.
+
+- [x] **The test-suite split.** `scripts/check.sh` is the per-batch check: the packages that actually
+      changed (detected from `git status`, or named, or `--all`), gofmt, vet, and tests without the
+      race detector. **Two packages in 1.7 seconds**, against `verify.sh`'s ten-plus minutes — and
+      217 tests across the six packages that decide under a policy in well under a minute. It says
+      plainly that it is not `verify.sh`, which stays the gate and still runs before a commit that
+      closes a day's work. Done first because it pays back every batch after it.
+- [x] **P2.8 scoring properties.** Seven properties, stated against `score-stub-v0` so they hold a
+      real engine to account in Phase 3 rather than being written to fit it:
+      - **No score overrules a hard gate** — asserted over every hard gate, every non-PASS result and
+        a perfect score of 1000. If a number could overrule a hard gate, every other control would be
+        advisory.
+      - **No engine output escapes the contract** — the general form of "penalties respect their
+        caps". Nine ways an engine can misbehave (score above the ceiling, negative, GENERATED with
+        no number, another model's version, another schema, ERRORED carrying a score, ERRORED with no
+        reason, a status that is not a status, nothing at all) all become ERRORED with a reason. The
+        engine is the part most likely to be replaced or got wrong, so it is not trusted.
+      - Every engine failure becomes a result, not an error; every decision carries a rule and its
+        reasons; deciding twice gives the same answer; the stub stays in bounds over 300 randomised
+        inputs; and **no float can enter a feature value** — integers in parts per million make NaN
+        and infinity unrepresentable rather than merely rejected.
+- [x] **P2.6 policy engine v2.**
+      - **Configurable outcome precedence.** When two signals disagree, policy v1 always took the
+        severest — so a customer whose liveness was blurry (`LOW_QUALITY` → REJECTED) was rejected
+        even though another check was merely unavailable (`PROVIDER_UNAVAILABLE` → MANUAL_REVIEW). An
+        institution may reasonably prefer the opposite, and now says so. A declared precedence must
+        rank **every** outcome: a partial ranking leaves a conflict to be settled by accident.
+        Absent, behaviour is exactly policy v1's, and the test asserts both directions — a
+        configurable precedence that cannot change the outcome is not configurable.
+      - **Weight validation at load.** Weights are parts per million summing to 1,000,000 — integers
+        for the same reason feature values are, which also makes a NaN or infinite weight
+        unrepresentable. A weight on a feature the schema does not have, a negative or fractional
+        weight, or a set that does not sum to one is **refused at load**, so the gateway does not
+        start on it. `scoring.SchemaFor` lets the policy validate against a model's schema without
+        importing an engine. Nothing scores with the weights yet — §27.7 forbids giving the stub any
+        — which is the point: a weight set that is wrong is refused when it is written rather than
+        discovered when a model is trained on it.
+      - Seven new negative cases in `TestMalformedPoliciesAreRefused`, each confirmed to run.
+- [ ] P2.1 OpenBao Transit custody — next.
+- [ ] P2.4 WebAuthn holder binding, P2.3 webhooks, P2.2 HPKE push, P2.5 step-up, P2.7 observability,
+      P2.9 Phase 1B's debts.
 
 ## Decisions Log
 
@@ -638,6 +682,33 @@ package was written while Phase 0's gate was open and implemented only after acc
 - **Gate 1A accepted (2026-09-18, product owner):** "continue with phase 1B (1A completed)". Phase 1B starts
   with P1.6. The signing agent and `trustctl` stay inside the api-gateway module as separate binaries (they
   share internal crypto packages); the process and secrets-mount separation is what the design requires.
+- **Gate 1B PASSED (2026-10-02, product owner):** "gate 1B accepted, continue with phase 2." Phase 1B is
+  complete; Phase 2 is unlocked. Record: `docs/phase-1/gate-1b-record.md`.
+- **Phase 2 run under compressed discipline (2026-10-02, product owner: "do wat evere needed"),** to fit
+  a 5–6 working-day target for a client/investor prototype. Agreed trade-offs, recorded so the cost is
+  visible rather than silent:
+  - `verify.sh` runs **once a day** rather than once a batch; a new `scripts/check.sh` gives a
+    sub-minute per-batch check. Breaks are therefore found later, bundled with other changes.
+  - Mutation testing only on **security-critical** decisions: cryptography, authorization, key custody
+    and holder binding. Elsewhere a passing test is taken at its word, which Sprint 1.9 showed is a
+    real risk (its one surviving mutant found that minimal disclosure had never been demonstrated).
+  - No long-form sprint plans or design-pass write-ups; **`docs/phase-status.md` stays current**,
+    because that is what lets any later session pick up accurate state.
+  - Epics are built in order of how crucial they are, so that if the 5–6 days run out, what is missing
+    is HPKE push, step-up and policy v2 rather than holder binding or key custody.
+- **Open decisions taken as defaults under the same instruction (2026-10-02), reversible and recorded so
+  the product owner can object:**
+  - **OD-23 — OpenBao layout:** one mount with per-institution key paths and policies, not namespaces.
+    Namespaces are a heavier operation for no gain at the trust boundary this system actually claims.
+  - **OD-24 — webhook signing:** a new `webhook_signing` key purpose rather than reusing the platform's
+    `presentation_binding` key. One key, one meaning.
+  - **OD-25 — device keys and biometrics:** a device key **adds to** the holder check rather than
+    replacing it; the biometric capture may be skipped only when the passkey required on-device user
+    verification. Replacing it outright would let a stolen unlocked phone present a credential, and for
+    KYC the presence of a *person* is the point. This keeps §18.2's outcome matrix intact.
+  - **OD-26 — minimal disclosure (R-23):** deferred to Phase 4 with the mock ecosystem. Extending the
+    signed-document stand-in touches signed fixtures and the drill catalogue, which is not a 5-day
+    change; R-23 stands recorded, and E2E-02's assertion D still fails the day a credential grows.
 - **Liveness deferred to last (2026-10-02, product owner):** "the liveness we will integrate at last."
   P1.12 (Liveness Provider Contract v1 adapter and conformance) moves out of Phase 1B to the end of the
   roadmap, after Phase 6. Gate 1B is assessed with the labelled stand-in as the shipped provider — which
