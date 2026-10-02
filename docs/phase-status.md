@@ -714,8 +714,22 @@ security-critical decisions, no long-form sprint plans.
         derived the id from the key and silently deduped a genuinely new revocation.
       - A device registered for one lineage cannot prove another, and cannot be enrolled twice.
         30 tests green across the adapter, the store and the parity suite.
-- [ ] P2.4 remaining: the holder-channel routes, and the presentation receipt bound to the holder's
-      key rather than signed by the platform.
+- [x] **P2.4 the binding mechanism.** A proof can be bound to one presentation:
+      `BeginAssertionBoundTo` makes the thing being approved *be* the challenge the device signs.
+      WebAuthn signs its own structure and not an arbitrary payload, so a receipt cannot be handed to
+      an authenticator — but making the receipt's digest the challenge achieves the same end, and a
+      signature produced under that challenge is a signature over that receipt and no other.
+      Asserted both ways: a proof carries the binding it approved, and a proof of one presentation is
+      refused for another. A binding shorter than a digest is refused rather than padded.
+      `PresentationReceiptPayload` gained `DeviceBinding`, which names the method and whether the
+      person was verified and **not** the key's identifier — a key id shared between reliers would be
+      the cross-relier correlator the reliance design works to avoid.
+- [ ] **P2.4 remaining: the holder-channel route.** Nothing populates the receipt's binding yet,
+      because a holder has no way to answer a challenge over HTTP. That is stated in the code at both
+      ends rather than left to be discovered: the field is absent rather than empty, so a relier
+      reading a receipt is never shown a binding that nothing stands behind. Adding the route is
+      plumbing over a mechanism that is built and tested; it does not change what the mechanism
+      claims.
 - [ ] P2.3 webhooks, P2.2 HPKE push, P2.5 step-up, P2.7 observability, P2.9 Phase 1B's debts.
 
 ## Decisions Log

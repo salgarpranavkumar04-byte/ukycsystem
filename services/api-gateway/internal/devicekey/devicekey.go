@@ -33,6 +33,7 @@
 package devicekey
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -247,6 +248,34 @@ func (a *Adapter) FinishRegistration(ch Challenge, response []byte) (Authenticat
 
 // BeginAssertion asks a registered device to prove it is present.
 func (a *Adapter) BeginAssertion(lineageRef []byte, registered []Authenticator) (Challenge, error) {
+	return a.beginAssertion(lineageRef, registered, nil)
+}
+
+// BeginAssertionBoundTo asks the device to prove it is present *and* that it
+// approved one particular thing.
+//
+// WebAuthn signs its own structure, not an arbitrary payload, so a receipt
+// cannot be handed to an authenticator to sign. What can be done is to make
+// the binding the challenge: the device signs over the challenge it was given,
+// so a signature produced under this challenge is a signature over that
+// binding and no other.
+//
+// This is what turns "the platform recorded that a presentation happened" into
+// "the holder's own device approved *this* presentation". The platform can
+// still forge its own record; it cannot forge this, because it has never held
+// the key.
+//
+// binding is a digest. It must be a digest rather than the payload itself:
+// authenticators bound the challenge's length, and a digest also keeps the
+// payload — which names the audience and the claims — off the holder's device.
+func (a *Adapter) BeginAssertionBoundTo(lineageRef []byte, registered []Authenticator, binding []byte) (Challenge, error) {
+	if len(binding) < 32 {
+		return Challenge{}, errors.New("devicekey: a binding must be at least a 32-byte digest")
+	}
+	return a.beginAssertion(lineageRef, registered, binding)
+}
+
+func (a *Adapter) beginAssertion(lineageRef []byte, registered []Authenticator, binding []byte) (Challenge, error) {
 	if len(registered) == 0 {
 		return Challenge{}, ErrNotRegistered
 	}
@@ -254,12 +283,30 @@ func (a *Adapter) BeginAssertion(lineageRef []byte, registered []Authenticator) 
 	for _, r := range registered {
 		u.credentials = append(u.credentials, r.credential())
 	}
-	options, session, err := a.web.BeginLogin(u,
-		webauthn.WithUserVerification(protocol.VerificationRequired))
+	opts := []webauthn.LoginOption{webauthn.WithUserVerification(protocol.VerificationRequired)}
+	if binding != nil {
+		opts = append(opts, webauthn.WithChallenge(binding))
+	}
+	options, session, err := a.web.BeginLogin(u, opts...)
 	if err != nil {
 		return Challenge{}, fmt.Errorf("devicekey: begin assertion: %w", err)
 	}
 	return a.challenge(options, session)
+}
+
+// Bound reports the binding a challenge was issued for, so a caller can check
+// that the thing it is about to record is the thing the holder approved.
+func (ch Challenge) Bound() ([]byte, error) {
+	session, err := decodeSession(ch.Session)
+	if err != nil {
+		return nil, err
+	}
+	// The library stores it base64url-encoded, as it travels to the browser.
+	decoded, err := base64.RawURLEncoding.DecodeString(session.Challenge)
+	if err != nil {
+		return nil, fmt.Errorf("devicekey: the stored challenge is not base64url: %w", err)
+	}
+	return decoded, nil
 }
 
 // Assertion is what a successful proof established.

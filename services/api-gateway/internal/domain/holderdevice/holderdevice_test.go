@@ -2,6 +2,7 @@ package holderdevice_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"os"
 	"testing"
@@ -355,4 +356,74 @@ func reasonOf(err error) string {
 		return e.Reason
 	}
 	return err.Error()
+}
+
+// A bound proof is a proof of *this* presentation.
+//
+// This is the whole point of P2.4: the platform can forge its own record of a
+// presentation, but it cannot forge a signature from a key it has never held —
+// and because the binding is the challenge, that signature cannot be moved to
+// a different presentation either.
+func TestAProofIsBoundToOnePresentation(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	auth := softauth.New(t)
+	w.enrol(auth)
+
+	receipt := sha256.Sum256([]byte("the receipt for presentation A"))
+	options, err := w.keys.ChallengeFor(ctx, w.transfer, w.lineage, receipt[:])
+	if err != nil {
+		t.Fatalf("ChallengeFor: %v", err)
+	}
+	proof, err := w.keys.Prove(ctx, w.transfer, w.lineage, auth.Assert(options, origin, rpID, w.lineage[:]))
+	if err != nil {
+		t.Fatalf("Prove: %v", err)
+	}
+	// What the device signed is what the caller must record against.
+	if string(proof.Binding) != string(receipt[:]) {
+		t.Fatalf("the proof is bound to %x, not to the receipt %x", proof.Binding, receipt[:])
+	}
+	if !proof.UserVerified {
+		t.Fatal("the proof does not say the person was verified")
+	}
+}
+
+// A proof for one presentation cannot be presented as a proof of another: the
+// binding is the challenge, so the signature does not verify under a different
+// one.
+func TestAProofCannotBeMovedToAnotherPresentation(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	auth := softauth.New(t)
+	w.enrol(auth)
+
+	first := sha256.Sum256([]byte("the receipt for presentation A"))
+	options, err := w.keys.ChallengeFor(ctx, w.transfer, w.lineage, first[:])
+	if err != nil {
+		t.Fatalf("ChallengeFor: %v", err)
+	}
+	answer := auth.Assert(options, origin, rpID, w.lineage[:])
+
+	// A second presentation issues its own challenge, which retires the first.
+	second := sha256.Sum256([]byte("the receipt for presentation B"))
+	if _, err := w.keys.ChallengeFor(ctx, w.transfer, w.lineage, second[:]); err != nil {
+		t.Fatalf("ChallengeFor again: %v", err)
+	}
+	// The holder's answer to A is refused for B.
+	if _, err := w.keys.Prove(ctx, w.transfer, w.lineage, answer); err == nil {
+		t.Fatal("a proof of one presentation was accepted as a proof of another")
+	}
+}
+
+// A binding must be a digest. Anything shorter is refused rather than padded:
+// a short challenge is a guessable one.
+func TestABindingMustBeADigest(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	auth := softauth.New(t)
+	w.enrol(auth)
+
+	if _, err := w.keys.ChallengeFor(ctx, w.transfer, w.lineage, []byte("short")); err == nil {
+		t.Fatal("a short binding was accepted as a challenge")
+	}
 }

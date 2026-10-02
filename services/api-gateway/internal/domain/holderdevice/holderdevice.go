@@ -216,7 +216,11 @@ type Proof struct {
 	// UserVerified says the device checked the person this time, not merely
 	// that it was present.
 	UserVerified bool
-	At           time.Time
+	// Binding is what the device signed over. A caller recording a receipt
+	// must check it against the receipt it is about to write: a proof of
+	// *something* is not a proof of this.
+	Binding []byte
+	At      time.Time
 }
 
 // Challenge asks a registered device to prove it is present. ErrNotRegistered
@@ -231,6 +235,30 @@ func (k *Keys) Challenge(ctx context.Context, transferID, lineageID uuid.UUID) (
 		return nil, fsm.PreconditionFailed(ReasonNoDeviceKey, "this credential has no registered device")
 	}
 	ch, err := k.adapter.BeginAssertion(lineageRef(lineageID), authenticators(registered))
+	if err != nil {
+		return nil, err
+	}
+	if err := k.store(ctx, transferID, KindAssertion, ch); err != nil {
+		return nil, err
+	}
+	return ch.Options, nil
+}
+
+// ChallengeFor asks the device to approve one particular presentation: the
+// binding digest becomes the challenge it signs, so the proof cannot be moved
+// to another presentation.
+//
+// This is the difference between a platform that records that something
+// happened and a holder who approved it.
+func (k *Keys) ChallengeFor(ctx context.Context, transferID, lineageID uuid.UUID, binding []byte) ([]byte, error) {
+	registered, err := k.For(ctx, lineageID)
+	if err != nil {
+		return nil, err
+	}
+	if len(registered) == 0 {
+		return nil, fsm.PreconditionFailed(ReasonNoDeviceKey, "this credential has no registered device")
+	}
+	ch, err := k.adapter.BeginAssertionBoundTo(lineageRef(lineageID), authenticators(registered), binding)
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +312,12 @@ func (k *Keys) Prove(ctx context.Context, transferID, lineageID uuid.UUID, respo
 		return Proof{}, fsm.PreconditionFailed(ReasonChallengeExpired,
 			"this proof does not advance the device's counter")
 	}
-	return Proof{DeviceKeyID: which, UserVerified: assertion.UserVerified, At: assertion.At}, nil
+	binding, err := ch.Bound()
+	if err != nil {
+		return Proof{}, err
+	}
+	return Proof{DeviceKeyID: which, UserVerified: assertion.UserVerified,
+		Binding: binding, At: assertion.At}, nil
 }
 
 // Revoke ends a device key: a holder who lost a phone, or an institution
