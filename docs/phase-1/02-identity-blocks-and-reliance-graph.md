@@ -202,6 +202,12 @@ flowchart LR
 | `KeyRevoked(COMPROMISED)` affecting the lineage's receipts | `ISSUER_KEY_COMPROMISE_NOTICE` (+ whether in SUSPECT window) | Link → `SUSPENDED` if in window |
 | Credential reaches `valid_until` | none (the relier knows `reliance_valid_until`) | Link → `EXPIRED` by sweeper |
 
+One notice does **not** come from an upstream event, and so does not belong in the table above:
+
+| Event | Notice to the relier | Action |
+|---|---|---|
+| The holder challenges a reliance on the credential they hold (Flow F, trigger 1) | `RELIANCE_CHALLENGED_BY_HOLDER`, `reason_class = HOLDER_CHALLENGE` | Link → `SUSPENDED(CHALLENGED)` in the same unit as the notice. Only the relier is told; the issuer learns nothing, because who relied on its credential is still none of its business. Added in Sprint 1.9 — the suspension existed and the notice did not, so a relier could stop being able to rely on a link without being told |
+
 - **Mechanism.** The router writes `reliance_notices` rows in the relier's tenant within the same transaction
   as consuming the issuer's outbox event. Reliers pull notices via API (webhooks are Phase 2).
 - **Blindness.** The issuer's transaction never reads link rows or receives counts. Routing runs as a

@@ -221,7 +221,7 @@ Rows F13–F40 reference tests in the families above.
 | E2E-02 | Reuse at Bank B → reliance link ([13 §37](13-end-to-end-flows.md#37-credential-transfer-sequence-diagram), [§38](13-end-to-end-flows.md#38-graph-traversal-sequence)) | Assertions A–F below: materialisation, link, issuer blindness |
 | E2E-03 | Key compromise ([Flow D](13-end-to-end-flows.md#flow-d-key-compromise)) | SUSPECT classification, re-issue, notices, historical VALID |
 | E2E-04 | Holder mismatch ([Flow E](13-end-to-end-flows.md#flow-e-holder-mismatch)) | Terminal, no delivery, throttle |
-| E2E-05 | False link ([Flow F](13-end-to-end-flows.md#flow-f-false-identity-link)) | Three triggers, suspend, revoke, audit |
+| E2E-05 | False link ([Flow F](13-end-to-end-flows.md#flow-f-false-identity-link)) | Two of Flow F's three triggers (holder challenge, issuer revocation), the basis available to investigate, revoke with `FALSE_LINK_CONFIRMED`, reinstate when cleared, de-routing, the link's append-only history and the issuer's blindness. **Trigger 3 — invalidated evidence opening a review of the links whose basis consumed it — is not built: see R-23's neighbour R-24** |
 | E2E-06 | CDD refresh with material change | Block version, credential revoked, notices |
 | E2E-07 | Consent withdrawal after delivery | Link `RETENTION_ONLY`, notice, no new delivery |
 

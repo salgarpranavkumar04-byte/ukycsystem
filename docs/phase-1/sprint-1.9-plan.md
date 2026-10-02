@@ -44,7 +44,7 @@ By the end of the sprint:
 | 1 | T-FR-06, 07, 11, 12; F1–F40 | ✅ **The remaining failure paths, and the matrix as a check.** The four unlabelled paths tested under their own ids against the strategy's stated outcome — including the parts that were *not* built, such as F6's alert and F7's block discard. Then `failurematrix`: a test that parses §39 and refuses a row whose named test does not exist |
 | 2 | E2E-02, T-GR-01 | ✅ **Reuse at Bank B.** The whole of Sprints 1.5–1.7 in one run: issuance, transfer, holder verification, consent, delivery, Bank B's own reuse onboarding, the reliance link — asserting each of the flow's assertions A–F, materialisation into Bank B's custody, and the issuer's blindness as a search of Bank A's tenant that comes up empty |
 | 3 | E2E-03, F21, F22 | ✅ **Key compromise (Flow D).** A credential issued under a key later reported compromised: historical credentials outside the window stay `VALID`, those inside become `SUSPECT` by `log_seq`, reliers are noticed, the successor re-issued under a new key verifies, and a planned rotation changes none of it |
-| 4 | E2E-04, E2E-05, F24, F36 | **Holder mismatch and the false link.** A live holder who does not match the issuer's reference: terminal, no delivery, nothing disclosed, and the lineage throttle. Then a link challenged as false by each of its three triggers — the holder, the relier and the issuer's own revocation — suspended, revoked, and every step of it audited |
+| 4 | E2E-04, E2E-05, F24, F36 | ✅ **Holder mismatch and the false link.** A live holder who does not match the issuer's reference: terminal, no delivery, nothing disclosed, and the lineage throttle. Then a link challenged as false by each of its three triggers — the holder, the relier and the issuer's own revocation — suspended, revoked, and every step of it audited |
 | 5 | E2E-06, E2E-07, F30 | **The material change and the withdrawal.** A CDD refresh that changes something material: new block version, predecessor revoked, the relier noticed and the successor collected. Then a consent withdrawn after delivery: the link to `RETENTION_ONLY`, the notice routed, and the next delivery refused — with the record of what was already delivered left exactly as it was |
 | 6 | TH-01…TH-45 | **The threat walk-through.** Every threat row read against the code that answers it, marked with its evidence. Gaps found here are either closed in this batch or recorded as a risk with a phase. The privacy claims (§41) walked the same way: classification, retention, the disclosure matrix and linkability |
 | 7 | Gate 1B | **Docs as built, the gate record, the review.** Every Phase 1B document reconciled with the code; the full suite, all five drills and the mutation checks run as evidence; `gate-1b-record.md` written with one evidence line per checklist item; sprint review, the pass against the design, and the retrospective |
@@ -260,3 +260,51 @@ retirement as a compromise, survived E2E-03 and is killed by `TestOnlyACompromis
 recorded here because the scope of a sweep is part of what a kill means.
 
 **Evidence.** `verify.sh` green: 892 + 44.
+
+
+### Batch 4 — the holder mismatch and the false link (E2E-04, E2E-05)
+
+**E2E-04 is the attack the single-capture design exists to stop.** The credential is genuine and
+unrevoked, the person at the camera is really there and really alive, and they are simply not the
+person the credential is about — a phished share code, or one handed over under pressure. The run
+asserts liveness `PASS` and holder match `FAIL` on *one* capture, because only that pairing
+distinguishes a live impostor from a photograph; then that no authorization, delivery, delivered
+claim or reliance exists; that the consent is spent rather than left open for a second attempt to
+ride on; and that **the credential is untouched**, because the person it belongs to did nothing
+wrong.
+
+The relier is told exactly `NOT_COMPLETED / HOLDER_VERIFICATION_NOT_PASSED` — the same words it gets
+for a holder who walked away — and is not told the credential was good, that the person was live, or
+that the face did not match. Any of those would turn a failed presentation into a probing oracle.
+Then five failures close the lineage, each a whole fresh presentation, because the throttle is on the
+lineage and not on a session an attacker controls; and the lock still does not change the
+credential's status.
+
+**E2E-05 found a real gap in Flow F's first trigger.** A holder challenging a reliance suspended the
+link correctly — and told the relier nothing. The relier could discover it only by looking. Since the
+suspension lands in the relier's own tenant and the notice table was already there, this is now
+written in the same unit as the suspension: `RELIANCE_CHALLENGED_BY_HOLDER` with class
+`HOLDER_CHALLENGE`, sourced from the suspension's own event so a replayed challenge writes one notice
+rather than two. The issuer is still told nothing. Recorded in [`02 §8.4`](02-identity-blocks-and-reliance-graph.md)
+as the one notice that does not come from an upstream event.
+
+**Flow F's third trigger does not exist, and is recorded rather than simulated (R-24).** Evidence can
+be `INVALIDATED` as a state, but nothing invokes it: no operation invalidates a finding and nothing
+consumes the event. So when a provider is found spoofable there is no path from that discovery to the
+reliances whose basis consumed the finding — although `reliance_link_basis` names every evidence id
+and the query is trivial. The machine's own doc already states the intended behaviour ("opens review
+tasks for whatever consumed it… not a cascade"), so what is missing is the operation and the review
+task. E2E-05's claim in the strategy is corrected to the two triggers that exist.
+
+**The history is asserted as a sequence, not a count.** The first draft counted link events and
+guessed five; there are four, and a count would have passed for the wrong reasons. Each link's
+events are now matched exactly — `ACTIVE→SUSPENDED CHALLENGED HOLDER`, `SUSPENDED→ACTIVE CHALLENGED
+RELIER`, `ACTIVE→SUSPENDED UPSTREAM_REVOKED SERVICE`, `SUSPENDED→REVOKED FALSE_LINK_CONFIRMED
+RELIER` — which pins the actor kind of every step as well as the reason.
+
+**Mutation.** Four mutants, all killed, and E2E-04 and E2E-05 each killed theirs directly: a
+challenge that tells the relier nothing, a notice written outside the suspension's unit so a replay
+writes two, a holder able to challenge any link rather than their own lineage's, and a lineage
+throttle that never closes.
+
+**Evidence.** `verify.sh` green: 892 + 46.

@@ -44,6 +44,12 @@ const (
 	NoticeUpstreamReinstated = "UPSTREAM_CREDENTIAL_REINSTATED"
 	NoticeUpstreamSuperseded = "UPSTREAM_CREDENTIAL_SUPERSEDED"
 	NoticeKeyCompromise      = "ISSUER_KEY_COMPROMISE_NOTICE"
+	// NoticeHolderChallenged is the one notice that does not come from the
+	// router: the holder of the credential a reliance rests on has said the
+	// reliance is not theirs (Flow F, trigger 1). The relier is told because
+	// it is the one that must stop relying and open a case; the issuer is not,
+	// because who relied on its credential is still none of its business.
+	NoticeHolderChallenged = "RELIANCE_CHALLENGED_BY_HOLDER"
 )
 
 // Reason classes a notice carries. They are classes, not the issuer's own
@@ -56,6 +62,7 @@ const (
 	ClassIssuerOperation = "ISSUER_OPERATION"
 	ClassInSuspectWindow = "IN_SUSPECT_WINDOW"
 	ClassOutsideWindow   = "OUTSIDE_SUSPECT_WINDOW"
+	ClassHolderChallenge = "HOLDER_CHALLENGE"
 )
 
 // The subject a notice is about, in the recipient's own vocabulary.
