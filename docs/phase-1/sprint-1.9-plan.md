@@ -1,6 +1,6 @@
 # Sprint 1.9 Plan — Failure Suite, End-to-End Runs and Gate 1B (P1.13)
 
-_Status: IN PROGRESS (opened 2026-10-02). Phase 1B, sixth and final sprint. Branch
+_Status: COMPLETE (2026-10-02). Phase 1B, sixth and final sprint. Branch
 `feature/phase-1b-sprint-1.9-gate-1b`, stacked on the Sprint 1.8 branch until that merges._
 
 **P1.12 (the liveness engine adapter) is out of Phase 1B entirely.** The product owner decided on
@@ -46,8 +46,8 @@ By the end of the sprint:
 | 3 | E2E-03, F21, F22 | ✅ **Key compromise (Flow D).** A credential issued under a key later reported compromised: historical credentials outside the window stay `VALID`, those inside become `SUSPECT` by `log_seq`, reliers are noticed, the successor re-issued under a new key verifies, and a planned rotation changes none of it |
 | 4 | E2E-04, E2E-05, F24, F36 | ✅ **Holder mismatch and the false link.** A live holder who does not match the issuer's reference: terminal, no delivery, nothing disclosed, and the lineage throttle. Then a link challenged as false by each of its three triggers — the holder, the relier and the issuer's own revocation — suspended, revoked, and every step of it audited |
 | 5 | E2E-06, E2E-07, F30 | ✅ **The material change and the withdrawal.** A CDD refresh that changes something material: new block version, predecessor revoked, the relier noticed and the successor collected. Then a consent withdrawn after delivery: the link to `RETENTION_ONLY`, the notice routed, and the next delivery refused — with the record of what was already delivered left exactly as it was |
-| 6 | TH-01…TH-45 | **The threat walk-through.** Every threat row read against the code that answers it, marked with its evidence. Gaps found here are either closed in this batch or recorded as a risk with a phase. The privacy claims (§41) walked the same way: classification, retention, the disclosure matrix and linkability |
-| 7 | Gate 1B | **Docs as built, the gate record, the review.** Every Phase 1B document reconciled with the code; the full suite, all five drills and the mutation checks run as evidence; `gate-1b-record.md` written with one evidence line per checklist item; sprint review, the pass against the design, and the retrospective |
+| 6 | TH-01…TH-45 | ✅ **The threat walk-through.** Every threat row read against the code that answers it, marked with its evidence. Gaps found here are either closed in this batch or recorded as a risk with a phase. The privacy claims (§41) walked the same way: classification, retention, the disclosure matrix and linkability |
+| 7 | Gate 1B | ✅ **Docs as built, the gate record, the review.** Every Phase 1B document reconciled with the code; the full suite, all five drills and the mutation checks run as evidence; `gate-1b-record.md` written with one evidence line per checklist item; sprint review, the pass against the design, and the retrospective |
 
 **Practical notes.**
 
@@ -344,3 +344,134 @@ the record, in the relier's own tenant.
 reliance keeping its routing, so updates still reach it — killed by E2E-07 and E2E-05 together. The
 change-propagation internals under test here were swept with 109 mutants in Sprint 1.8; this batch
 adds the end-to-end path over them rather than re-testing them, and the sweep is scoped accordingly.
+
+
+### Batch 6 — the threat walk-through (TH-01…TH-45)
+
+Every one of the 45 threat rows is now read against the code that is supposed to answer it and marked
+in [`14 §40.4`](14-threat-and-privacy-model.md), with the file or test that justifies the mark. The
+rule the walk followed: **no row is marked implemented on the strength of a design paragraph**, and a
+control whose evidence is labelled `STAND_IN` is a control in form only, so it is `PARTIAL`.
+
+**31 implemented, 14 partial, none silently deferred.** Every partial row names what is missing and
+the phase that finishes it.
+
+**Two rows the walk-through changed.** TH-01 (fake identity) and TH-19 (malicious issuer) read as
+implemented in the design and are partial as built — the customer-upload review path went to Phase 4
+by product-owner decision, and nothing detects an issuer revoking at abusive scale. Both are marked
+and noted rather than left to read as done.
+
+**TH-04 and TH-05 are why this phase's output is not a production system**, and always were: a
+challenge-bound capture, a server nonce, an on-screen code, timing and duplicate-digest rejection are
+all built and tested, and there is no validated presentation-attack detection behind them. `HG-PROV`
+refusing a `STAND_IN` or `UNVALIDATED_MODEL` finding outside dev is what makes that deferral safe
+rather than silent, so it is asserted at this gate even though the adapter is not.
+
+**The walk-through is checked, not just written.** `designcheck/threatwalk_test.go` fails if a threat
+has no mark, if a mark names a threat that does not exist, if a row is marked twice, if a `PARTIAL` or
+`DEFERRED` row names no phase, or if a test the walk-through cites has been renamed away. Both checks
+were verified by breaking them: removing TH-22's row and renaming a cited test each produced the
+intended failure.
+
+**The privacy claims were walked the same way**, and §41.7 was the one that did not hold. The
+retention *mechanism* is built and tested — purge by key destruction, legal hold, the `PURGE_PENDING`
+retry, the reliance retention date — but `retain_rejected` and `retention_period`, which the schedule
+names, **are not configuration that exists**: no policy key, no scheduler. §44.2 already defers the
+retention scheduler to Phase 2; §41.7 now says so rather than reading as behaviour. §41.6's biometric
+rules hold in full, and §41.5's accepted linkability risks are restated as still accepted and still
+unmitigated — because an accepted risk that stops being restated stops being accepted and starts
+being forgotten.
+
+
+### Batch 7 — docs as built, the gate record, the review
+
+[`gate-1b-record.md`](gate-1b-record.md) states, item by item, what the evidence is and what is
+missing: **eleven items, nine met, one partial by an explicit decision, and the product owner's
+acceptance outstanding.** It also lists what is open and why, so nothing has to be discovered later.
+
+Documents corrected to as-built in this sprint, each because the code and the document disagreed:
+
+| Document | Correction |
+|---|---|
+| `13 §39` | The failure matrix is now a checked claim: a row whose named test does not exist breaks the build |
+| `15 §42.12.1` | E2E-02's assertions A–F **defined**. The row had referenced them from the start and the package never said what they were |
+| `15 §42.12` | E2E-05's claim reduced from "three triggers" to the two that exist, pointing at R-24 for the third |
+| `02 §8.4` | The holder-challenge notice recorded as the one notice that does not come from an upstream event |
+| `10 §30.18` | The engine-fault exception to the score result's natural key, with its reasoning and the migration that enforces it |
+| `09` | Cross-reference to the above, where `input_hash` is described as the natural key |
+| `14 §40.4` | The whole threat walk-through — new |
+| `14 §41.7` | Says plainly that the retention schedule is intended defaults, not behaviour |
+| `17` | R-23 (minimal disclosure unverified end to end) and R-24 (Flow F's third trigger) |
+
+## Sprint Review
+
+**The sprint's job was to find out whether the documents were true.** They mostly were. Where they
+were not, the gap was usually not a missing feature but a claim nobody could check — which is the
+failure mode a test-and-review sprint exists to catch.
+
+What it found, in order of how much it mattered:
+
+1. **A broken scoring engine's verdict was permanent for that input.** Both `Scorer.RecordIn` and the
+   database's unique index deduplicated a result on the input hash, which is right for a score and
+   wrong for `ENGINE_FAILED` — so §39's own recovery for F6 could not be performed. Fixed at the
+   source, with migration 000038 and the distinction written into `10 §30.18`.
+2. **Minimal disclosure has never been demonstrated.** No Phase 1B credential can carry more than one
+   claim, so the requested-claims intersection has never had anything to withhold. The machinery is
+   built; the evidence is unit tests only (R-23).
+3. **A holder's challenge told the relier nothing.** The link was suspended in the relier's own
+   tenant and no notice was written, so a relier could stop being able to rely on a link and find out
+   only by looking. Built.
+4. **Flow F's third trigger does not exist** — evidence has an `INVALIDATED` state nothing invokes
+   (R-24).
+5. **A credential presented after its validity had never been tested**, because expiry cannot be
+   arranged and the shortest policy lifetime is a day. Now tested on the verifier's own clock.
+6. **Two threat rows read as implemented and were partial** (TH-01, TH-19).
+7. **§41.7's retention schedule names configuration that does not exist.**
+
+**Three things about the method earned their place.** Making the documents load-bearing found items 1,
+2 and 5 — the matrix check named 25 unresolved rows in its first run, and two of them were real.
+Mutating *production* code against the new E2E tests found item 2, which no amount of reading would
+have: the test passed, and the mutant proved it was passing for the wrong reason. And writing each
+assertion against what the design *claims* rather than what the code does found items 3, 4, 6 and 7 —
+four times an assertion failed, and four times the question "is the test wrong or is the system
+wrong?" had to be answered honestly rather than by adjusting the test.
+
+It was answered both ways. Twice the system was wrong and was changed (the score dedupe, the
+challenge notice). Four times the test was wrong and the behaviour was better than the design: a
+compromise notices every relier with its own class rather than only the suspect one; a de-routed
+reliance is not a dependent at all rather than one passed over; the lineage cap is five, not three;
+and there are four link events, not five. Each of those corrections made the assertion stronger than
+the one it replaced.
+
+## Retrospective
+
+- **What went well.** Checking documents mechanically is cheap and finds things reading does not. Two
+  tests — the failure matrix and the threat walk-through — now fail the build when a document's claim
+  about the code stops being true, which is the only way those claims survive a year of changes.
+- **What went well.** Mutating production code against a new end-to-end test, rather than against the
+  unit tests, is what distinguishes "the flow is connected" from "the assertion means something". The
+  first two mutants in batch 2 were killed by the flow collapsing, which proved nothing; the ones
+  that mattered were the four written to let the flow complete.
+- **What to change.** `verify.sh` has grown past ten minutes and the E2E suite is the reason — each
+  test drives a whole multi-bank flow with real crypto. Before Phase 2 it is worth splitting the dev
+  suite so a batch can be checked in under a minute and the full run saved for the commit.
+- **What to change.** Four assertions in this sprint were written from the design and corrected to
+  the as-built behaviour. That is the process working, but each cost a cycle. Reading the relevant
+  sprint plan's design-pass table *first* would have caught at least two of them — the de-routing
+  deviation was recorded in Sprint 1.8 and I asserted against the design anyway.
+- **Carried into Phase 2.** R-23 (extend the stand-in so minimal disclosure can be shown, or accept
+  unit-test evidence), R-24 (evidence invalidation and its review task), §41.7's retention
+  configuration, TH-14's institution-held approval, TH-16's governance quorum, TH-17's epoch KEKs,
+  TH-19's abusive-revocation detection, TH-21's reviewer read quotas, and splitting the test suite.
+
+## Definition of Done
+
+- [x] Remaining failure paths tested under their own identifiers (T-FR-06, 07, 11, 12)
+- [x] F1–F40 covered, and the coverage checked by a test rather than asserted by a table
+- [x] E2E-02…07 built and green, each asserting the flow's own named claims
+- [x] All 45 threat rows marked against the code, with a test that keeps them marked
+- [x] Privacy claims (§41) walked; divergences corrected in the document
+- [x] Phase 1B documents corrected to as-built; every deviation recorded with its reason
+- [x] `gate-1b-record.md` written with one evidence line per checklist item, and what is open
+- [x] `verify.sh` green; all five drills green
+- [ ] **Product owner's explicit acceptance of Gate 1B** — the one item this sprint cannot close itself

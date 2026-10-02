@@ -10,7 +10,10 @@ P1.10 transfer) complete (2026-09-26)**, review, design pass and retrospective i
 (2026-09-29)**, review, design pass and retrospective in `docs/phase-1/sprint-1.7-plan.md`. **Sprint 1.8 (P1.14 KYC change
 propagation) complete (2026-10-02)**, review, design pass and retrospective in
 `docs/phase-1/sprint-1.8-plan.md`. **Sprint 1.9 (P1.13 failure suite, end-to-end runs, threat
-walk-through and Gate 1B) in progress** — plan `docs/phase-1/sprint-1.9-plan.md`.
+walk-through and Gate 1B) complete (2026-10-02)** — plan, review and retrospective in
+`docs/phase-1/sprint-1.9-plan.md`. **Gate 1B evidence is complete and awaits the product owner's
+explicit acceptance:** `docs/phase-1/gate-1b-record.md`, eleven items — nine met, one partial by the
+liveness decision, acceptance outstanding.
 **P1.12 (the liveness adapter) is deferred to the very end of the roadmap, after Phase 6**, by the
 product owner's decision of 2026-10-02 ("the liveness we will integrate at last"). Gate 1B is
 assessed with the labelled stand-in as the shipped provider; the two checklist rows that name the
@@ -32,10 +35,10 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 ```
 Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-16)
 Phase 1A — Core Onboarding Skeleton            COMPLETE (gate passed 2026-09-18)
-Phase 1B — Reusable Credential Core            IN PROGRESS — Sprints 1.4–1.8 done
-                                               (P1.6–P1.11, P1.14); Sprint 1.9 (P1.13,
-                                               Gate 1B) in progress; P1.12 deferred to
-                                               after Phase 6
+Phase 1B — Reusable Credential Core            BUILT — Sprints 1.4–1.9 done
+                                               (P1.6–P1.11, P1.13, P1.14).
+                                               Gate 1B evidence complete, awaiting
+                                               acceptance. P1.12 deferred to after Phase 6
 Phase 2 — Core Hardening                       LOCKED
 Phase 3 — AI/ML Platform                       LOCKED
 Phase 4 — Mock Ecosystem                       LOCKED
@@ -503,7 +506,7 @@ propagation, and §G.4's relier-side KYC change on the relier's *own* block — 
 under its own policy, and none is needed for the goal above. Phase 1's non-material change branch is
 unreachable until a provider yields a claim that can change without changing identity (recorded as a test).
 
-- [ ] Sprint 1.9 — P1.13 (failure suite, end-to-end runs, threat walk-through, Gate 1B), 7 batches.
+- [x] Sprint 1.9 — P1.13 (failure suite, end-to-end runs, threat walk-through, Gate 1B), 7 batches.
       Plan: `docs/phase-1/sprint-1.9-plan.md`. Branch `feature/phase-1b-sprint-1.9-gate-1b`, stacked on
       the Sprint 1.8 branch.
   - [x] Batch 1 — the remaining failure paths, and the failure matrix as a check.
@@ -525,6 +528,41 @@ unreachable until a provider yields a claim that can change without changing ide
           index to match, refusing on the way down rather than choosing which result to discard.
         - `verify.sh` green: 892 + 42. Seven mutants, all killed; the migration mutated in the live
           database, where Postgres refused the old index itself.
+
+  - [x] Batch 2 — **E2E-02**, reuse at Bank B, with assertions A–F defined in `15 §42.12.1` (the row had
+        referenced them from the start and the package never said what they were). Four mutants written to
+        let the flow complete and break one letter; three killed, one survived — and the survivor is the
+        finding: **no Phase 1B credential can carry more than one disclosable claim**, because a block is
+        built from `ovd.Claims`, which has no name or date of birth. Minimal disclosure is built and
+        unit-tested and has never been demonstrated end to end (**R-23**). Assertion D now fails the day a
+        credential carries more.
+  - [x] Batch 3 — **E2E-03**, key compromise. Two credentials under one key with the window between them:
+        the earlier verifies VALID throughout, the later becomes INVALID (COMPROMISE_WINDOW), only the
+        later reliance is suspended, and both reliers are told with their own class. A compromised key
+        cannot vouch for its successor — which is why Flow D's recovery is an *emergency* registration.
+  - [x] Batch 4 — **E2E-04** (a live impostor gets nothing, tells the relier nothing, leaves the
+        credential untouched, and closes the lineage after five tries) and **E2E-05** (the false
+        reliance). Found and built: a holder's challenge suspended the link and **told the relier
+        nothing**. Flow F's third trigger does not exist and is recorded (**R-24**).
+  - [x] Batch 5 — **E2E-06** (a material change reaches the relier and rewrites nothing: the
+        predecessor's signed bytes and Bank B's decision are compared before and after) and **E2E-07**
+        (withdrawal ends the reliance and keeps what was delivered).
+  - [x] Batch 6 — the threat walk-through: all 45 TH rows marked against the code in `14 §40.4`,
+        **31 implemented, 14 partial, none silently deferred**, each partial naming what is missing and
+        its phase. `designcheck/threatwalk_test.go` keeps them marked. TH-01 and TH-19 read as implemented
+        and were partial. The privacy claims were walked too: **§41.7's retention schedule names
+        configuration that does not exist**, and now says so.
+  - [x] Batch 7 — `gate-1b-record.md`, the documents corrected to as-built, the sprint review and the
+        retrospective.
+
+**Sprint 1.9 complete (2026-10-02).** Phase 1B is built. What this gate establishes: a person verified
+once by Bank A can be accepted by Bank B without being verified again from scratch — the holder consenting
+to a page the platform rendered and proving they are the holder in one capture, Bank B verifying Bank A's
+signature for itself from bytes and a registry snapshot, Bank B making its own decision under its own
+policy, and **Bank A never learning that Bank B relied on it.** When the facts change the change reaches
+Bank B and nothing written before is rewritten; when a key is compromised the damage is bounded to a
+window of log positions and history survives it; when the holder withdraws, the reliance ends and what was
+already delivered stays. Open items are listed in the gate record rather than left to be discovered.
 
 ## Decisions Log
 
