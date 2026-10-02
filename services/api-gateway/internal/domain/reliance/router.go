@@ -12,6 +12,7 @@ import (
 	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
 	"ukyc/services/api-gateway/internal/kernel/outbox"
+	"ukyc/services/api-gateway/internal/webhook"
 )
 
 // Status-notice routing (§8.4).
@@ -74,6 +75,9 @@ type Router struct {
 	db      DB
 	links   *Links
 	actorID string
+	// announcer tells the relier there is something to collect. Optional: nil
+	// means reliers pull, as they did in Phase 1.
+	announcer Announcer
 }
 
 // NewRouter builds the consumer.
@@ -418,6 +422,26 @@ func (r *Router) action(ctx context.Context, l reached, trigger fsm.Trigger) *Mo
 
 // write appends the relier's notice. A redelivered message writes nothing new:
 // the notice names the event it came from.
+// Announcer tells an institution that something is waiting (P2.3). It is
+// optional: a deployment with no webhooks configured passes nil and reliers
+// pull, as they did in Phase 1.
+//
+// It is called inside the unit that writes the notice, so a notification is
+// never lost. What it must not do is fail the unit for a reason of its own —
+// an institution that cannot be telephoned has still been told, in the sense
+// that the notice is there to pull.
+type Announcer interface {
+	QueueIn(ctx context.Context, db webhook.DB, tenantID, sourceEventID uuid.UUID,
+		eventType string, count int) (int, error)
+}
+
+// WithAnnouncer returns a router that also announces its notices.
+func (r *Router) WithAnnouncer(a Announcer) *Router {
+	out := *r
+	out.announcer = a
+	return &out
+}
+
 func (r *Router) write(ctx context.Context, u *applier.Unit, e event, l reached, notice, class string) error {
 	_, err := u.Tx().Exec(ctx, `
 		INSERT INTO institution_notices (notice_id, tenant_id, institution_id, notice_type, subject_type,
@@ -427,6 +451,15 @@ func (r *Router) write(ctx context.Context, u *applier.Unit, e event, l reached,
 		uuid.Must(uuid.NewV7()), l.tenantID, l.institutionID, notice, subjectLink, l.linkID, class, e.id)
 	if err != nil {
 		return fmt.Errorf("reliance: write the notice: %w", err)
+	}
+	if r.announcer == nil {
+		return nil
+	}
+	// The announcement says a notice is waiting, and nothing about it — not
+	// its type, not its class, not whose it is. §8.4's coarseness would be
+	// undone by a webhook that said more than the notice does.
+	if _, err := r.announcer.QueueIn(ctx, u.Tx(), l.tenantID, e.id, webhook.EventNotice, 1); err != nil {
+		return fmt.Errorf("reliance: announce the notice: %w", err)
 	}
 	return nil
 }

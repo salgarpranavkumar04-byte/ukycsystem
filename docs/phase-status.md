@@ -751,7 +751,50 @@ security-critical decisions, no long-form sprint plans.
 was "the audit chain makes it detectable". For a holder with a device key it is now: the platform can
 forge its own record, but not a signature from a key it has never held — and not move such a
 signature to another presentation, because the thing being approved *is* the challenge.
-- [ ] P2.3 webhooks, P2.2 HPKE push, P2.5 step-up, P2.7 observability, P2.9 Phase 1B's debts.
+- [~] **P2.3 webhook security — built and wired; the registration API remains.**
+      - **The rule the package exists to keep: a webhook carries no personal data and no reason
+        code.** It says there is something of this kind to collect, names the route to collect it
+        from, and nothing else — the thing itself is fetched over the authenticated API, where the
+        caller is already authorized and the answer already scoped to them. §8.4 spends its effort
+        keeping a notice coarse, and a signed envelope that said more would undo all of it.
+        `webhook.CarriesNoPersonalData` is that rule **as a function a test calls**, so the day
+        somebody adds a customer reference "to save a round trip", it fails — asserted both on a
+        built notification and on what actually went over the wire.
+      - **Its own signing purpose** (OD-24): `webhook_signing` over `ukyc/webhook-notification/v1`.
+        A presentation-binding or trust-log key is refused as a webhook signer, so one key
+        compromise has one consequence. The platform/institution separation test covers it.
+      - Signed, with a timestamp and a per-notification nonce, so a receiver can refuse a copy it
+        has seen without remembering them forever.
+      - **Queued inside the transaction that consumed the event, sent from a worker afterwards.** A
+        notification is never lost, and a webhook can never be the reason a state change rolls back:
+        the institution can always pull.
+      - Exponential capped backoff, and giving up is a **state** — `DEAD_LETTERED` with its reason —
+        because "we told them" and "we tried and stopped" are different facts and an operator needs
+        the second. A 4xx is a failure like any other: the receiver said no.
+      - https only; one endpoint per institution and URL; an endpoint that asked for nothing is sent
+        nothing rather than everything; a disabled endpoint keeps its history. `SendDue` is
+        tenant-scoped like the gateway's other sweeps — found by a test that sent another test's
+        notifications.
+      - **The issuer is still not told.** Asserted: a revocation announces to the relier and never to
+        the issuer, and a router with no announcer writes the notice exactly as Phase 1 did.
+      - **An endpoint is an aggregate; a delivery is a queue.** The parity check refused both tables,
+        and the two answers differ. Registering and disabling an endpoint are an institution's own
+        configuration decisions that somebody will need to account for, so `webhook_endpoints` has a
+        registered machine driven through the applier (migration 000042 keeps its constraint). A
+        delivery is attempts, backoff and a dead letter — the same shape as the `outbox` table, which
+        has no machine — so giving it one would write an event and an audit record per retry: noise
+        about the platform's plumbing rather than a fact about an institution. Its constraint is
+        renamed `_state_is_one_of` to say so.
+      - Disabling takes the caller's command id: the same act retried is idempotent, a different one
+        is refused because disabled is terminal.
+      - **A trap in my own tooling, found and closed.** The parity failure was caught by the daily
+        `verify.sh` and not the per-batch `check.sh` — twice in a row, for the same reason. The
+        migration-to-schema-tests mapping only ran in `check.sh`'s auto-detect mode, and naming
+        packages explicitly skipped it silently. A migration's consequences land in a package the
+        migration did not change, so `check.sh` now pulls in the schema tests whenever an
+        uncommitted migration exists, however the packages were chosen.
+- [ ] P2.3 remaining: the endpoint registration routes, and the gateway job that calls `SendDue`.
+- [ ] P2.2 HPKE push, P2.5 step-up, P2.7 observability, P2.9 Phase 1B's debts.
 
 ## Decisions Log
 

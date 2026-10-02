@@ -30,6 +30,7 @@ import (
 	_ "ukyc/services/api-gateway/internal/domain/transfer"
 	_ "ukyc/services/api-gateway/internal/domain/trust"
 	_ "ukyc/services/api-gateway/internal/domain/verification"
+	_ "ukyc/services/api-gateway/internal/webhook"
 )
 
 // literal matches the quoted values inside a CHECK definition. Postgres renders

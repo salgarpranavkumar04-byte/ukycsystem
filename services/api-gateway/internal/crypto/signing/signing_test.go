@@ -475,7 +475,8 @@ func TestPlatformKeysCannotSignCredentialsOrStatusLists(t *testing.T) {
 	// The separation the whole trust story rests on: a compromised trust log
 	// can mis-state what was logged, but cannot mint a credential that verifies
 	// as an institution's.
-	platform := []Purpose{PurposeRegistryOps, PurposeTrustLog, PurposePresentationBinding, PurposeTrustRoot}
+	platform := []Purpose{PurposeRegistryOps, PurposeTrustLog, PurposePresentationBinding, PurposeTrustRoot,
+		PurposeWebhookSigning}
 	institution := []Context{CtxCredential, CtxStatusList}
 
 	for _, p := range platform {
@@ -492,6 +493,7 @@ func TestEveryDeclaredContextIsReachableAndKnown(t *testing.T) {
 		CtxCredential, CtxStatusList, CtxKeyRegistrationPoP, CtxKeyContinuity, CtxInstitutionCosign,
 		CtxRegistryEntry, CtxRegistryCheckpoint, CtxAuditCheckpoint, CtxIssuanceReceipt,
 		CtxPresentationReceipt, CtxRootCertification, CtxSourceDocument, CtxProviderResponse,
+		CtxWebhookNotification,
 	}
 	known := map[Context]bool{}
 	for _, c := range Contexts() {

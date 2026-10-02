@@ -61,6 +61,20 @@ case "${1:-}" in
     ;;
 esac
 
+# A changed migration pulls in the schema tests however the packages were
+# chosen. Naming packages explicitly used to skip this, and twice in a row a
+# batch added a state table and only found out at the daily verify.sh: the
+# parity check lives in a package the migration did not change.
+if git -C "$root" status --porcelain=v1 | awk '{print $NF}' | grep -q '^services/api-gateway/migrations/'; then
+  case " ${packages[*]} " in
+    *" ./... "*|*" ./internal/schemacheck "*|*" ./internal/schemacheck/ "*) ;;
+    *)
+      echo "a migration changed, so the schema tests are included"
+      packages+=("./internal/schemacheck" "./internal/db")
+      ;;
+  esac
+fi
+
 printf 'checking:'; printf ' %s' "${packages[@]}"; printf '\n'
 
 step "gofmt"

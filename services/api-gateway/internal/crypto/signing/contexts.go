@@ -28,6 +28,12 @@ const (
 	// uses it for stand-in providers; a real provider integration signs with a
 	// key registered under the same purpose.
 	CtxProviderResponse Context = "ukyc/provider-response/v1"
+	// CtxWebhookNotification signs the platform's outbound notification to an
+	// institution (P2.3). It carries no personal data: a webhook says only
+	// that there is something to collect, and the thing itself is fetched over
+	// the authenticated API. Its own context and purpose, so a webhook key can
+	// never sign a receipt and a receipt key can never sign a webhook.
+	CtxWebhookNotification Context = "ukyc/webhook-notification/v1"
 )
 
 // Purpose is what a key is for (§20.2). A key has exactly one, and may sign
@@ -44,6 +50,11 @@ const (
 	PurposeTrustRoot           Purpose = "trust_root"
 	PurposeDocumentIssuer      Purpose = "document_issuer"
 	PurposeProviderResponse    Purpose = "provider_response"
+	// PurposeWebhookSigning is the platform signing its outbound
+	// notifications (P2.3, OD-24). Its own purpose rather than reusing
+	// presentation_binding: one key, one meaning, so a key compromise has one
+	// consequence rather than two.
+	PurposeWebhookSigning Purpose = "webhook_signing"
 	// PurposeKeyRegistration is the new key proving possession of itself. It is
 	// not stored as a key's purpose; a key uses it once, before it has one.
 	PurposeKeyRegistration Purpose = "key_registration"
@@ -69,6 +80,7 @@ var purposeContexts = map[Purpose][]Context{
 	PurposeTrustRoot:           {CtxRootCertification},
 	PurposeDocumentIssuer:      {CtxSourceDocument},
 	PurposeProviderResponse:    {CtxProviderResponse},
+	PurposeWebhookSigning:      {CtxWebhookNotification},
 	PurposeKeyRegistration:     {CtxKeyRegistrationPoP},
 	PurposeKeyContinuity:       {CtxKeyContinuity},
 }

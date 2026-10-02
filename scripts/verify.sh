@@ -23,6 +23,18 @@ step() { printf '\n==> %s\n' "$1"; }
 # Finder and iCloud leave copies named "file 2.md" beside a file being edited,
 # and "git add -A" after this script would commit them. Three did get
 # committed once, stale copies of files that had since changed.
+# The depguard negative test plants a deliberate violation and removes it in
+# t.Cleanup — which a *killed* process never runs. A leftover fixture then
+# fails the lint step with a confusing message about a rule the code does not
+# actually break. Same lesson as a mutation sweep that dies before its
+# restore: clean up what an interrupted run could not.
+step "no leftover lint fixtures"
+strays_lint="$(find "$root/services" -name 'zz_depguard_violation_test_fixture.go' -o -name 'zz_*_test_fixture.go' 2>/dev/null || true)"
+if [ -n "$strays_lint" ]; then
+  echo "removing fixtures left by an interrupted run:"; echo "$strays_lint"
+  echo "$strays_lint" | while IFS= read -r f; do [ -n "$f" ] && rm -f "$f"; done
+fi
+
 step "no stray file copies"
 strays="$(git -C "$root" ls-files --cached --others --exclude-standard | grep -E ' [0-9]+(\.[A-Za-z0-9]+)?$' || true)"
 if [ -n "$strays" ]; then
