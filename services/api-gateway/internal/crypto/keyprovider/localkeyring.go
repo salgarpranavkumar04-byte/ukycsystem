@@ -40,6 +40,7 @@ type LocalKeyringProvider struct {
 	env     string
 	audit   AuditSink
 	limiter Limiter
+	quota   ReadQuota
 	now     func() time.Time
 
 	mu     sync.RWMutex
@@ -52,6 +53,11 @@ type Option func(*LocalKeyringProvider)
 // WithLimiter bounds unwraps per principal.
 func WithLimiter(l Limiter) Option {
 	return func(p *LocalKeyringProvider) { p.limiter = l }
+}
+
+// WithReadQuota bounds how many customers one reviewer may look at (TH-21).
+func WithReadQuota(q ReadQuota) Option {
+	return func(p *LocalKeyringProvider) { p.quota = q }
 }
 
 // WithClock overrides the clock, for tests.
@@ -157,7 +163,7 @@ func (p *LocalKeyringProvider) UnwrapDEK(ctx context.Context, w WrappedDEK, auth
 // and the audit record. See guard.go — the local keyring and OpenBao Transit
 // share it rather than each keeping their own copy of the rules.
 func (p *LocalKeyringProvider) guard() guard {
-	return guard{audit: p.audit, limiter: p.limiter, now: p.now}
+	return guard{audit: p.audit, limiter: p.limiter, quota: p.quota, now: p.now}
 }
 
 // RewrapDEK moves a wrapped key to the current KEK version.

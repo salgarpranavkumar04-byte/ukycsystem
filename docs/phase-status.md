@@ -854,8 +854,29 @@ signature to another presentation, because the thing being approved *is* the cha
       - The image scan runs against the gateway's own image after it is built, so it covers the base
         image and everything the Dockerfile installs — none of which is Go code and none of which
         `govulncheck` can see.
+- [x] **P2.9 reviewer read quotas (TH-21).** A reviewer's read was purpose-bound, role-gated and
+      audited, and bounded by nothing: the existing rate limit covers biometric and document keys
+      only, so claim reads were unlimited.
+      - **It counts customers, not reads.** A reviewer who opens the same file ten times while working
+        one case is doing their job; one who opens ten files has done something categorically
+        different. Counting reads would hold up the first and barely inconvenience the second.
+      - **It counts from the audit chain, not a cache.** The unwrap record is written for every read
+        already, so there is no second source of truth to drift — and a quota that resets when a cache
+        restarts is a quota an attacker can reset by restarting a cache. The existing `TokenBucket`
+        says of itself that it is in-process and per-replica; a privacy ceiling needs more than that.
+      - **Enforced in the key provider's guard**, not at the two routes that read claims today, so a
+        read path added tomorrow is covered by having been written at all.
+      - **Fails closed.** A quota that cannot be counted refuses the read, which is the stance the
+        audit write already takes: no record, no key; no count, no key. A control that opens when its
+        store is unreachable is one an attacker can turn off by reaching for the store.
+      - **Machine paths are not quotaed.** There is no customer behind them to protect, and holding up
+        verification because a service read a lot today would be an outage dressed as a privacy
+        control.
+      - Default 200 customers per 24 hours: a ceiling a working day does not reach and a bulk read
+        does. What is *not* built is the other half of TH-21 — anomaly detection notices the reviewer
+        reading unusual files in usual numbers, and a ceiling does not.
 - [ ] **P2.9 remainder:** epoch KEKs (R-18), retention configuration, abusive-revocation detection
-      (TH-19), reviewer read quotas (TH-21), rotation-delay and quorum enforcement, R-23/R-24.
+      (TH-19), rotation-delay and quorum enforcement, R-23/R-24.
 - [x] **P2.2 HPKE push delivery.** The relier is sent the package instead of collecting it — and can
       still collect it, whatever the push does.
       - **The crypto** (`internal/crypto/hpke`, RFC 9180 via `cloudflare/circl`, to the §22.11

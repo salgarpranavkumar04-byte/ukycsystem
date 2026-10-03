@@ -15,9 +15,10 @@ import (
 // development keyring of files under SECRETS_PATH is used, which refuses to
 // run with ENV=prod.
 //
-// Both go through the same authorization, rate limit and audit — see
-// keyprovider/guard.go. The choice is where the key lives, and nothing else.
-func (s Settings) keyProvider(sink keyprovider.AuditSink) (keyprovider.KeyProvider, error) {
+// Both go through the same authorization, rate limit, reviewer read quota and
+// audit — see keyprovider/guard.go. The choice is where the key lives, and
+// nothing else.
+func (s Settings) keyProvider(sink keyprovider.AuditSink, quota keyprovider.ReadQuota) (keyprovider.KeyProvider, error) {
 	if strings.TrimSpace(s.BaoAddress) == "" {
 		if strings.EqualFold(strings.TrimSpace(s.Env), "prod") {
 			// Belt and braces: NewLocalKeyring refuses this too, and a
@@ -25,14 +26,15 @@ func (s Settings) keyProvider(sink keyprovider.AuditSink) (keyprovider.KeyProvid
 			// worst possible outcome of a missing variable.
 			return nil, fmt.Errorf("service: ENV=prod requires BAO_ADDR; the local keyring is for development")
 		}
-		return keyprovider.NewLocalKeyring(s.SecretsPath, s.Env, sink)
+		return keyprovider.NewLocalKeyring(s.SecretsPath, s.Env, sink, keyprovider.WithReadQuota(quota))
 	}
 	return keyprovider.NewTransit(keyprovider.TransitConfig{
-		Address: s.BaoAddress,
-		Token:   s.BaoToken,
-		Mount:   s.BaoMount,
-		Prefix:  s.BaoPrefix,
-		Env:     s.Env,
-		Audit:   sink,
+		Address:   s.BaoAddress,
+		Token:     s.BaoToken,
+		Mount:     s.BaoMount,
+		Prefix:    s.BaoPrefix,
+		Env:       s.Env,
+		Audit:     sink,
+		ReadQuota: quota,
 	})
 }

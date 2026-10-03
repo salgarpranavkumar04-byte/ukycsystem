@@ -119,6 +119,8 @@ const (
 	ReasonPrincipalDenied    = "PRINCIPAL_KIND_NOT_PERMITTED"
 	ReasonForeignInstitution = "KEY_BELONGS_TO_ANOTHER_INSTITUTION"
 	ReasonRateLimited        = "RATE_LIMITED"
+	ReasonReadQuotaExceeded  = "READ_QUOTA_EXCEEDED"
+	ReasonQuotaUnavailable   = "READ_QUOTA_UNAVAILABLE"
 	ReasonMalformedRequest   = "AUTHORIZATION_INCOMPLETE"
 )
 

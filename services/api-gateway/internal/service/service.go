@@ -126,6 +126,14 @@ type Settings struct {
 
 	// JobInterval scales every timer job; zero means the defaults.
 	JobInterval time.Duration
+
+	// ReviewerReadQuota and ReviewerReadWindow bound how many customers one
+	// reviewer may look at (TH-21). The defaults are a ceiling a working day
+	// does not reach and a bulk read does: 200 customers in 24 hours. An
+	// institution that needs more says so; one that is reading more than that
+	// is doing something its customers would want asked about.
+	ReviewerReadQuota  int
+	ReviewerReadWindow time.Duration
 	// Checkpoint is the audit checkpoint cadence (§30.20); zero means the
 	// design's default of every 1000 records or five minutes.
 	Checkpoint checkpoint.Policy
@@ -219,7 +227,21 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, err
 	}
-	keys, err := s.keyProvider(sink)
+	// A reviewer's allowance of customers (TH-21). Counted from the audit chain
+	// the unwrap sink above writes to, so there is one record of a read and not
+	// two that can disagree.
+	quotaPer, quotaWindow := s.ReviewerReadQuota, s.ReviewerReadWindow
+	if quotaPer <= 0 {
+		quotaPer = 200
+	}
+	if quotaWindow <= 0 {
+		quotaWindow = 24 * time.Hour
+	}
+	readQuota, err := custody.NewReadQuota(pool, quotaPer, quotaWindow)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := s.keyProvider(sink, readQuota)
 	if err != nil {
 		return nil, err
 	}

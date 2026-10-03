@@ -19,6 +19,7 @@ import (
 type guard struct {
 	audit   AuditSink
 	limiter Limiter
+	quota   ReadQuota
 	now     func() time.Time
 }
 
@@ -67,6 +68,21 @@ func (g guard) unwrap(ctx context.Context, w WrappedDEK, authz DecryptAuthorizat
 	}
 	if g.limiter != nil && rateLimited(w.Purpose) && !g.limiter.Allow(authz.Principal, w.Purpose) {
 		return deny(ReasonRateLimited, ErrRateLimited)
+	}
+	// A reviewer's allowance of customers (TH-21). Checked here rather than at
+	// the two routes that read claims today, so a path added tomorrow is
+	// covered by having been written at all.
+	if g.quota != nil && quotaed(authz.PurposeOfUse) {
+		allowed, err := g.quota.Allow(ctx, authz.TenantID, authz.Principal, authz.PurposeOfUse)
+		if err != nil {
+			// Fail closed, as the audit write already does: no record, no key;
+			// no count, no key. A control that opens when its store is
+			// unreachable is a control an attacker can turn off.
+			return deny(ReasonQuotaUnavailable, fmt.Errorf("keyprovider: read quota unavailable: %w", err))
+		}
+		if !allowed {
+			return deny(ReasonReadQuotaExceeded, ErrReadQuotaExceeded)
+		}
 	}
 
 	dek, err := open(ctx)

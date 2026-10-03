@@ -56,6 +56,7 @@ type TransitProvider struct {
 	http    *http.Client
 	audit   AuditSink
 	limiter Limiter
+	quota   ReadQuota
 	now     func() time.Time
 }
 
@@ -79,6 +80,8 @@ type TransitConfig struct {
 	Audit AuditSink
 	// Limiter bounds unwraps per principal, as for the local keyring.
 	Limiter Limiter
+	// ReadQuota bounds how many customers one reviewer may look at (TH-21).
+	ReadQuota ReadQuota
 	// HTTP overrides the client, for timeouts and TLS. A sane default is used
 	// when nil.
 	HTTP *http.Client
@@ -113,6 +116,7 @@ func NewTransit(cfg TransitConfig) (*TransitProvider, error) {
 		env:     cfg.Env,
 		http:    cfg.HTTP,
 		audit:   cfg.Audit,
+		quota:   cfg.ReadQuota,
 		limiter: cfg.Limiter,
 		now:     cfg.Now,
 	}
@@ -220,7 +224,7 @@ func (p *TransitProvider) WrapDEK(ctx context.Context, owner string, purpose KEK
 // UnwrapDEK asks OpenBao to decrypt a data key, after the same authorization,
 // rate limit and audit the local keyring applies (see guard.go).
 func (p *TransitProvider) UnwrapDEK(ctx context.Context, w WrappedDEK, authz DecryptAuthorization) ([]byte, error) {
-	return guard{audit: p.audit, limiter: p.limiter, now: p.now}.unwrap(ctx, w, authz,
+	return guard{audit: p.audit, limiter: p.limiter, quota: p.quota, now: p.now}.unwrap(ctx, w, authz,
 		func(ctx context.Context) ([]byte, error) {
 			if len(w.WrappedKey) == 0 {
 				return nil, errors.New("keyprovider: the wrapped key is empty")
