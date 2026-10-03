@@ -268,10 +268,11 @@
       ]
     },
     "notVerified": {
-      "description": "Insufficient evidence and rule outcomes can hold a session back; they can never verify it.",
+      "description": "Insufficient evidence and rule outcomes can hold a session back; they can never verify it. STEP_UP_REQUIRED asks the customer for one more thing instead of queueing them for a human (P2.5).",
       "enum": [
         "MANUAL_REVIEW",
-        "REJECTED"
+        "REJECTED",
+        "STEP_UP_REQUIRED"
       ]
     },
     "context": {
@@ -405,15 +406,16 @@
           }
         },
         "precedence": {
-          "description": "Outcomes ranked strictest first, for when two rules fire and disagree (P2.6). Absent, outcomes rank by severity, which is what policy v1 did. It must rank every outcome: a partial ranking leaves a conflict to be settled by accident.",
+          "description": "Outcomes ranked strictest first, for when two rules fire and disagree (P2.6). Absent, outcomes rank by severity, which is what policy v1 did. It must rank every outcome: a partial ranking leaves a conflict to be settled by accident. P2.5 added STEP_UP_REQUIRED, so a policy that declared a precedence must now rank four.",
           "type": "array",
-          "minItems": 3,
-          "maxItems": 3,
+          "minItems": 4,
+          "maxItems": 4,
           "uniqueItems": true,
           "items": {
             "enum": [
               "REJECTED",
               "MANUAL_REVIEW",
+              "STEP_UP_REQUIRED",
               "VERIFIED"
             ]
           }

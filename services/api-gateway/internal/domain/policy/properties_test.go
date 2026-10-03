@@ -178,7 +178,7 @@ func TestTheOutcomePrecedenceIsConfigurable(t *testing.T) {
 
 	// The same facts under a policy that ranks review above rejection.
 	raw := strings.Replace(string(devPolicyBytes(t)), "    scoring:\n",
-		"    precedence: [MANUAL_REVIEW, REJECTED, VERIFIED]\n    scoring:\n", 1)
+		"    precedence: [MANUAL_REVIEW, REJECTED, STEP_UP_REQUIRED, VERIFIED]\n    scoring:\n", 1)
 	ranked, err := policy.Parse([]byte(raw), "dev")
 	if err != nil {
 		t.Fatalf("a policy declaring a precedence was refused: %v", err)
@@ -239,5 +239,78 @@ func TestAValidWeightSetIsFrozenWithThePolicy(t *testing.T) {
 	}
 	if len(plain.Weights()) != 0 {
 		t.Fatalf("a policy with no weights reports %v", plain.Weights())
+	}
+}
+
+// A precedence must rank every outcome, and P2.5 added one. A declaration that
+// ranked the three outcomes of policy v1 no longer settles every conflict, so
+// it is refused rather than quietly leaving the fourth to be ordered by
+// accident. This is the migration cost of adding an outcome, and it is paid at
+// load rather than in production.
+func TestAPrecedenceThatMissesAnOutcomeIsRefused(t *testing.T) {
+	raw := strings.Replace(string(devPolicyBytes(t)), "    scoring:\n",
+		"    precedence: [MANUAL_REVIEW, REJECTED, VERIFIED]\n    scoring:\n", 1)
+	if _, err := policy.Parse([]byte(raw), "dev"); err == nil {
+		t.Fatal("a precedence that ranks three of four outcomes was accepted")
+	}
+}
+
+// An outcome that cannot hold a session back cannot be what a rule or an
+// insufficient-evidence reason maps to. Before P2.5 these values were taken on
+// trust in Go and checked only by the schema; a typo became an outcome of
+// severity zero, which loses every conflict silently.
+func TestARuleCannotMapToAnOutcomeThatVerifies(t *testing.T) {
+	for _, bad := range []string{"VERIFIED", "STEP_UP", "", "verified"} {
+		raw := strings.Replace(string(devPolicyBytes(t)), "default: MANUAL_REVIEW", "default: "+bad, 1)
+		if _, err := policy.Parse([]byte(raw), "dev"); err == nil {
+			t.Errorf("insufficient_evidence mapped to %q and loaded", bad)
+		}
+	}
+}
+
+// P2.5: a hard gate failure can never become STEP_UP_REQUIRED, whatever the
+// policy says. A failed source signature is not something more evidence fixes,
+// and asking the customer for another document would be asking them to paper
+// over a forgery.
+//
+// It holds structurally — the gate branch returns before any mapping is
+// consulted — and this asserts it against a policy that maps everything it can
+// to step-up, so the structure cannot quietly change.
+func TestAFailedHardGateIsNeverAStepUp(t *testing.T) {
+	// A provider being unavailable is the case step-up was made for: nothing is
+	// wrong with the customer, something is wrong with a service.
+	raw := strings.Replace(string(devPolicyBytes(t)),
+		"PROVIDER_UNAVAILABLE: MANUAL_REVIEW", "PROVIDER_UNAVAILABLE: STEP_UP_REQUIRED", 1)
+	p, err := policy.Parse([]byte(raw), "dev")
+	if err != nil {
+		t.Fatalf("a policy mapping insufficient evidence to step-up was refused: %v", err)
+	}
+	failed := passing().set(verification.EvidenceDocumentSourceSignature, verification.ResultFail, "SIGNATURE_INVALID")
+	d, err := p.Decide(failed.input(t, withStatus(scoring.StatusNotScored)))
+	if err != nil {
+		t.Fatalf("Decide: %v", err)
+	}
+	if d.Outcome != policy.OutcomeRejected {
+		t.Fatalf("a failed hard gate decided %s under %s, want REJECTED", d.Outcome, d.Rule)
+	}
+}
+
+// And the evidence path can reach it, or the outcome would exist and never be
+// used.
+func TestMissingEvidenceCanAskForMore(t *testing.T) {
+	raw := strings.Replace(string(devPolicyBytes(t)),
+		"PROVIDER_UNAVAILABLE: MANUAL_REVIEW", "PROVIDER_UNAVAILABLE: STEP_UP_REQUIRED", 1)
+	p, err := policy.Parse([]byte(raw), "dev")
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	unknown := passing().set(verification.EvidenceLiveness, verification.ResultUnknown, "PROVIDER_UNAVAILABLE")
+	d, err := p.Decide(unknown.input(t, withStatus(scoring.StatusGenerated)))
+	if err != nil {
+		t.Fatalf("Decide: %v", err)
+	}
+	if d.Outcome != policy.OutcomeStepUp {
+		t.Fatalf("evidence that is merely unavailable decided %s under %s, want STEP_UP_REQUIRED",
+			d.Outcome, d.Rule)
 	}
 }

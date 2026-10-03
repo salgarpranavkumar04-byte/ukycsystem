@@ -22,6 +22,16 @@ const (
 	OutcomeVerified     Outcome = "VERIFIED"
 	OutcomeManualReview Outcome = "MANUAL_REVIEW"
 	OutcomeRejected     Outcome = "REJECTED"
+	// OutcomeStepUp asks the customer for one more thing rather than queueing
+	// them for a human (P2.5). It is the automated middle: milder than manual
+	// review, because nobody has to look at it, and stricter than verified,
+	// because the session does not proceed until the evidence arrives.
+	//
+	// It can only come from evidence that is missing or UNKNOWN. A hard gate
+	// failure returns REJECTED before this is ever reached, and that is
+	// structural rather than a rule: a failed source signature is not something
+	// more evidence fixes.
+	OutcomeStepUp Outcome = "STEP_UP_REQUIRED"
 )
 
 // severity orders outcomes so that combining several never lets a milder one
@@ -29,8 +39,10 @@ const (
 func (o Outcome) severity() int {
 	switch o {
 	case OutcomeRejected, OutcomeReject:
-		return 3
+		return 4
 	case OutcomeManualReview:
+		return 3
+	case OutcomeStepUp:
 		return 2
 	case OutcomeVerified, OutcomeAccept:
 		return 1

@@ -503,7 +503,13 @@ func Parse(raw []byte, deploymentEnv string) (*Policy, error) {
 
 // rankedOutcomes is every outcome a decision can have, strictest first, which
 // is the default precedence.
-var rankedOutcomes = []Outcome{OutcomeRejected, OutcomeManualReview, OutcomeVerified}
+var rankedOutcomes = []Outcome{OutcomeRejected, OutcomeManualReview, OutcomeStepUp, OutcomeVerified}
+
+// heldBackOutcomes are what an insufficient-evidence reason or a rule may
+// produce. None of them verifies a session: a rule exists to hold one back, and
+// one that could verify would let a policy declare success on the strength of
+// the thing it was worried about.
+var heldBackOutcomes = []Outcome{OutcomeRejected, OutcomeManualReview, OutcomeStepUp}
 
 // buildPrecedence validates and freezes the outcome precedence.
 func buildPrecedence(c *Context, declared []string) error {
@@ -646,11 +652,17 @@ func buildContext(sessionType, subtype string, cf contextFile) (*Context, error)
 		c.attemptCaps[k] = v
 	}
 	for k, v := range cf.InsufficientEvidence {
+		if !slices.Contains(heldBackOutcomes, Outcome(v)) {
+			return nil, fmt.Errorf("insufficient_evidence maps %s to %q, which cannot hold a session back", k, v)
+		}
 		c.insufficient[k] = Outcome(v)
 	}
 	for k, v := range cf.Rules {
 		if !c.runs(ruleEvidence[k]) {
 			return nil, fmt.Errorf("rule %s reads %s, which this policy does not run", k, ruleEvidence[k])
+		}
+		if !slices.Contains(heldBackOutcomes, Outcome(v)) {
+			return nil, fmt.Errorf("rule %s maps to %q, which cannot hold a session back", k, v)
 		}
 		c.rules[k] = Outcome(v)
 	}
