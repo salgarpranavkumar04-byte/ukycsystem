@@ -34,6 +34,12 @@ const (
 	// the authenticated API. Its own context and purpose, so a webhook key can
 	// never sign a receipt and a receipt key can never sign a webhook.
 	CtxWebhookNotification Context = "ukyc/webhook-notification/v1"
+	// CtxSigningApproval is an institution permitting the platform to ask its
+	// agent for signatures, within a window and up to a count (P2.9, OD-17).
+	// It is the one context the agent *verifies* and never signs: the key
+	// behind it is the institution's own, held where the platform cannot
+	// reach it.
+	CtxSigningApproval Context = "ukyc/signing-approval/v1"
 )
 
 // Purpose is what a key is for (§20.2). A key has exactly one, and may sign
@@ -55,6 +61,15 @@ const (
 	// presentation_binding: one key, one meaning, so a key compromise has one
 	// consequence rather than two.
 	PurposeWebhookSigning Purpose = "webhook_signing"
+	// PurposeSigningApproval is an institution's approval key (P2.9, OD-17).
+	//
+	// It is deliberately never held by a signing agent. An approval the agent
+	// could mint would be no protection at all: the platform asks the agent
+	// for signatures, so if the agent held this key the platform could ask for
+	// an approval too. The institution keeps it where the platform has no
+	// connection — offline, or on the institution's own machine — and the
+	// agent is given only the public half to check against.
+	PurposeSigningApproval Purpose = "institution_approval"
 	// PurposeKeyRegistration is the new key proving possession of itself. It is
 	// not stored as a key's purpose; a key uses it once, before it has one.
 	PurposeKeyRegistration Purpose = "key_registration"
@@ -81,6 +96,7 @@ var purposeContexts = map[Purpose][]Context{
 	PurposeDocumentIssuer:      {CtxSourceDocument},
 	PurposeProviderResponse:    {CtxProviderResponse},
 	PurposeWebhookSigning:      {CtxWebhookNotification},
+	PurposeSigningApproval:     {CtxSigningApproval},
 	PurposeKeyRegistration:     {CtxKeyRegistrationPoP},
 	PurposeKeyContinuity:       {CtxKeyContinuity},
 }
