@@ -50,5 +50,40 @@ services:
       valkey:
         condition: service_healthy
 
+  # Tracing (P2.7). Started with: docker compose --profile observability up
+  #
+  # Tempo and Grafana only. The tech stack also names Loki and Prometheus, and
+  # they are deliberately absent: nothing ships logs to Loki and nothing exports
+  # metrics to Prometheus yet, so configuring them would be standing up two
+  # services that do nothing and calling observability done. They arrive with
+  # something to put in them.
+  tempo:
+    image: grafana/tempo:latest
+    profiles: [observability]
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes:
+      - ./observability/tempo.yaml:/etc/tempo.yaml:ro
+      - tempodata:/var/tempo
+    ports:
+      - "4318:4318"   # OTLP/HTTP, which is what the gateway sends
+      - "3200:3200"   # Tempo's own API, for Grafana
+
+  grafana:
+    image: grafana/grafana:latest
+    profiles: [observability]
+    environment:
+      # A local trace viewer, not a system of record: sign-in would be a
+      # password in a compose file, which is worse than no password at all.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+    volumes:
+      - ./observability/grafana-datasources.yaml:/etc/grafana/provisioning/datasources/tempo.yaml:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - tempo
+
 volumes:
   pgdata:
+  tempodata:

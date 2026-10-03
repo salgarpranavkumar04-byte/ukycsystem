@@ -1,0 +1,12 @@
+# Grafana finds Tempo without anybody clicking through a setup screen, so the
+# stack is useful the moment it starts.
+apiVersion: 1
+datasources:
+  - name: Tempo
+    type: tempo
+    access: proxy
+    uid: tempo
+    url: http://tempo:3200
+    isDefault: true
+    jsonData:
+      httpMethod: GET

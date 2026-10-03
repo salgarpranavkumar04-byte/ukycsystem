@@ -1,0 +1,31 @@
+# Tempo, receiving traces over OTLP from the gateway and the agents.
+#
+# Single-binary, local storage, no retention policy: this is a development and
+# demonstration stack, not an operations one. Phase 6 is where traces get a
+# backend somebody is responsible for.
+server:
+  http_listen_port: 3200
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        http:
+          endpoint: 0.0.0.0:4318
+        grpc:
+          endpoint: 0.0.0.0:4317
+
+ingester:
+  max_block_duration: 5m
+
+compactor:
+  compaction:
+    block_retention: 24h
+
+storage:
+  trace:
+    backend: local
+    local:
+      path: /var/tempo/blocks
+    wal:
+      path: /var/tempo/wal
