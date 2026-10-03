@@ -255,7 +255,7 @@ func nilUUID(id uuid.UUID) *uuid.UUID {
 }
 
 // supersedable refuses to supersede a decision from another session, or one
-// whose outcome was not MANUAL_REVIEW.
+// that was not waiting for somebody when it was made.
 func supersedable(prior, sessionID uuid.UUID) applier.Guard[State] {
 	return func(ctx context.Context, tx pgx.Tx, _ applier.Snapshot[State]) error {
 		var (
@@ -268,8 +268,13 @@ func supersedable(prior, sessionID uuid.UUID) applier.Guard[State] {
 		if owner != sessionID {
 			return fsm.PreconditionFailed("DECISION_OTHER_SESSION", "decision %s belongs to another session", prior)
 		}
-		if Outcome(outcome) != OutcomeManualReview {
-			return fsm.Conflict("%s: decision %s is %s; only a MANUAL_REVIEW decision can be superseded", ReasonPriorDecisionNotInReview, prior, outcome)
+		// A decision that may be superseded is one that parked the session to
+		// wait for somebody: a reviewer, or — since P2.5 — the customer. The
+		// invariant is unchanged: VERIFIED and REJECTED are answers, not
+		// waiting rooms, and neither may be overwritten by a later decision.
+		if o := Outcome(outcome); o != OutcomeManualReview && o != OutcomeStepUp {
+			return fsm.Conflict("%s: decision %s is %s; only a decision that is waiting for somebody can be superseded",
+				ReasonPriorDecisionNotInReview, prior, outcome)
 		}
 		return nil
 	}
