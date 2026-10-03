@@ -241,6 +241,13 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, err
 	}
+	// TH-19: an issuer that revokes far more than it usually does leaves a
+	// record a human acts on. Ten in an hour, or four times its own previous
+	// hour, whichever is the higher bar.
+	revocations, err := credential.NewRevocationWatch(app, pool, time.Hour, 10, 4, s.Logger)
+	if err != nil {
+		return nil, err
+	}
 	keys, err := s.keyProvider(sink, readQuota)
 	if err != nil {
 		return nil, err
@@ -626,7 +633,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		webhooks:        webhookDeliveries,
 		registryCadence: s.RegistryCheckpoint, governance: gov, reconciler: reconciler, issuer: issuer, policies: policies,
 		statuses: statuses, publisher: publisher, transfers: transfers, validator: validator, deliveries: deliveries,
-		links: links, app: app, pushes: pushes,
+		links: links, app: app, pushes: pushes, revocations: revocations,
 		propagations: propagations,
 	})
 	return svc, nil

@@ -891,8 +891,28 @@ signature to another presentation, because the thing being approved *is* the cha
         the setting does not release a key already waiting.
       - It moved off a package-level `var` onto `Governance`, so it is deployment policy rather than a
         mutable global two tests could fight over.
-- [ ] **P2.9 remainder:** epoch KEKs (R-18), retention configuration, abusive-revocation detection
-      (TH-19), R-23/R-24. **Quorum approvals are Phase 5**, not Phase 2: the P2.9 line reads
+- [x] **P2.9 abusive-revocation detection (TH-19).** An institution that issues credentials can also
+      unmake them, and one that revokes its whole book at once has done something no customer asked
+      for. An hourly job compares each issuer with itself and records what it finds.
+      - **It notices; it does not act.** The threat model's response is to suspend or revoke the
+        issuer, which is a governance decision. Suspending automatically on a count would hand anyone
+        who can cause revocations a lever to take an institution offline — a detection control turned
+        into a denial of service. A customer whose credential was wrongly revoked is harmed; a bank
+        cut off because somebody provoked a threshold is harmed too, and by us.
+      - **Each issuer is judged against itself.** A large issuer revoking fifty in an hour is Tuesday;
+        a small one revoking fifty has emptied its book. One platform-wide threshold is either so high
+        it never fires for the small issuer or so low it fires constantly for the large one, and both
+        ways it stops being read. Two bars: a floor below which nothing counts, and a multiple of the
+        issuer's own previous window.
+      - The record names the issuer and the counts and nothing about any customer — which credentials
+        were revoked is already in the status events, and repeating it would put a list of affected
+        people in an alert.
+      - Tested: the judgement table on its own, including a large issuer's ordinary day and a small
+        one's emptied book, and the counting query run against a real database so a schema change is
+        caught rather than discovered by the job failing quietly at three in the morning.
+- [ ] **P2.9 remainder:** epoch KEKs (R-18), retention configuration, R-23/R-24. **Quorum approvals
+      are Phase 5**, not Phase 2: the P2.9 line reads "rotation-delay and quorum enforcement", but
+      06 §21 assigns quorum to consortium governance in Phase 5. Recorded rather than built early. **Quorum approvals are Phase 5**, not Phase 2: the P2.9 line reads
       "rotation-delay and quorum enforcement", but 06 §21 assigns quorum to consortium governance in
       Phase 5. Recorded rather than built early.
 - [x] **P2.2 HPKE push delivery.** The relier is sent the package instead of collecting it — and can

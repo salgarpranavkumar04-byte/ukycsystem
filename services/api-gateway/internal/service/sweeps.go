@@ -43,6 +43,8 @@ type sweeps struct {
 	registry    *trust.Log
 	// registryCadence is the registry checkpoint policy; zero means the default.
 	registryCadence trust.CheckpointPolicy
+	// revocations notices an issuer revoking far more than it usually does.
+	revocations *credential.RevocationWatch
 	// governance retires keys whose grace window has passed.
 	governance *trust.Governance
 	// propagations dispatches change notifications and closes their windows.
@@ -173,6 +175,14 @@ func jobs(unit time.Duration, s sweeps) []Job {
 			Job{Name: "delivery-push", Every: unit, Run: func(ctx context.Context) (int, error) {
 				return s.pushes.PushDue(ctx, s.tenants, batch)
 			}})
+	}
+	if s.revocations != nil {
+		// TH-19. Hourly: a spike worth acting on is still worth acting on an
+		// hour later, and a detector that runs every minute is a detector
+		// whose records nobody reads.
+		all = append(all, Job{Name: "revocation-watch", Every: 60 * unit, Run: func(ctx context.Context) (int, error) {
+			return s.revocations.Check(ctx, s.tenants)
+		}})
 	}
 	if s.governance != nil {
 		// RETIRING keys become RETIRED once their grace window has passed
