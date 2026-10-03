@@ -845,7 +845,60 @@ signature to another presentation, because the thing being approved *is* the cha
 - [ ] **P2.9 remainder:** epoch KEKs (R-18), retention configuration, abusive-revocation detection
       (TH-19), reviewer read quotas (TH-21), rotation-delay and quorum enforcement, `govulncheck` and
       image scanning, R-23/R-24.
-- [ ] P2.2 HPKE push, P2.5 step-up, P2.7 observability.
+- [x] **P2.2 HPKE push delivery.** The relier is sent the package instead of collecting it — and can
+      still collect it, whatever the push does.
+      - **The crypto** (`internal/crypto/hpke`, RFC 9180 via `cloudflare/circl`, to the §22.11
+        contract). Three properties the tests hold. The **sender does not choose the cryptography**:
+        a package names its suite and `Open` refuses any but the one contracted, because accepting
+        the sender's choice is the same mistake as a verifier taking `alg` from the signature it is
+        checking. The **binding is recomputed, never read from the package**: `Open` computes the
+        presentation, authorization and claim set from what the caller already knows, compares, then
+        hands the *recomputed* bytes to HPKE, so a tampered binding fails the AEAD even if it passed
+        the comparison — the same sealed bytes will not open under a different presentation, a
+        different authorization, or a wider claim set. And **claim order is the caller's property**,
+        not the package's: JCS orders an object's keys but not an array's elements, so the names are
+        sorted before they become AAD.
+      - **An encryption key cannot speak for itself.** A signing key proves possession by signing; an
+        X25519 KEM key makes no signatures, so the institution's admin key asserts it instead, under
+        `ukyc/hpke-key-binding/v1`. `hpke_encryption` is the first purpose that signs **nothing**, and
+        that is structural: its entry in the purpose table is empty, so `Allows` refuses every context
+        without a denylist to maintain. A proof of possession offered alongside a binding is refused
+        rather than ignored — one that verified would mean the key is a signing key after all.
+      - **A consequence that fell out rather than being chosen.** Vouching for a successor is
+        *signing*, so no encryption key can ever vouch for its replacement. Replacing a working one is
+        therefore **always** the emergency path, not only when the old key is already gone. Without
+        that, a stolen admin key could redirect every future delivery the moment it was used; the
+        rotation delay is what puts the redirection in the log before it takes effect.
+      - **A registered key now says which kind it is.** `KeyRow.PublicKey` was `ed25519.PublicKey`,
+        which is itself `[]byte` — so widening it to `[]byte` would have let a KEM key reach a
+        signature check with the compiler silent. A distinct named type cannot, and the compiler found
+        all ten call sites, each of which now says what it needs through `Signing()` or `Encryption()`.
+      - **A push never moves the delivery's state machine.** The delivery stays AVAILABLE whether a
+        push succeeds, fails or is dead-lettered, and the single-use authorization is consumed only
+        when the relier actually retrieves. A 2xx says bytes were accepted by a web server; it is not
+        evidence an institution has taken custody, and burning an authorization on it would make a
+        flaky endpoint look like a completed disclosure. "Push is an optimisation, never the only
+        path" is therefore a property of the schema, and a test pulls a dead-lettered delivery to
+        prove it.
+      - **Sealed once, re-sent unchanged.** Sealing opens the claims, which is an audited decryption;
+        sealing per attempt would make one delivery look like six unwraps in the log that exists to
+        make unwraps countable. A test asserts a retry sends byte-identical bytes.
+      - **A fault an existing test found, not me.** `TestANotificationCarriesNoPersonalData` walks
+        every announceable event and refused `delivery.push`. It was right: `KnownEvent` had been
+        answering two questions — may the builder announce this, and may an endpoint ask for it — and
+        a push is the second but not the first. They are separate lists now, because a notification is
+        asserted to carry no personal data while a pushed package carries claims. One list for both is
+        how a package would eventually be built through the path that promises there is nothing
+        sensitive in it.
+      - **Assembled in the running gateway.** Two jobs beside `webhook-send`: `delivery-push-queue`
+        finds deliveries whose relier has both an endpoint asking for packages and a registered
+        encryption key, and `delivery-push` seals and sends what is due. Queuing is a scan rather than
+        a call inside the transaction that makes a delivery available — for the reason a webhook is
+        sent from a job — so a relier's endpoint being down can never be why a state change rolls
+        back. It is also self-healing: an institution that registers an endpoint today gets pushes for
+        deliveries that were already waiting, and a delivery already collected is not pushed after the
+        fact.
+- [ ] P2.5 step-up, P2.7 observability.
 
 ### Two tests that were measuring the database, not the code
 

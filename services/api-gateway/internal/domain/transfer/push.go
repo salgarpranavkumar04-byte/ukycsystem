@@ -122,6 +122,45 @@ func (p *Pushes) Queue(ctx context.Context, transferID uuid.UUID) (bool, error) 
 	return tag.RowsAffected() == 1, nil
 }
 
+// QueueDue finds deliveries whose relier has both an endpoint asking for
+// packages and a registered encryption key, and queues a push for each.
+//
+// It is a scan rather than a call inside the transaction that makes a delivery
+// available, for the same reason a webhook is sent from a job and not from the
+// transaction that caused it: a relier's configuration must never be the reason
+// a state change rolls back. It is also self-healing — an institution that
+// registers an endpoint today gets pushes for deliveries that were already
+// waiting.
+func (p *Pushes) QueueDue(ctx context.Context, tenants []uuid.UUID, limit int) (int, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	var filter any
+	if len(tenants) > 0 {
+		filter = tenants
+	}
+	tag, err := p.d.svc.db.Exec(ctx, `
+		INSERT INTO delivery_pushes (push_id, tenant_id, delivery_id, institution_id, endpoint_id, state)
+		SELECT gen_random_uuid(), d.tenant_id, d.delivery_id, a.audience_institution_id, e.endpoint_id, 'PENDING'
+		  FROM deliveries d
+		  JOIN authorizations a ON a.authorization_id = d.authorization_id
+		  JOIN webhook_endpoints e ON e.institution_id = a.audience_institution_id
+		       AND e.state = 'ACTIVE' AND $1 = ANY (e.event_types)
+		 WHERE d.state = 'AVAILABLE'
+		   AND ($2::uuid[] IS NULL OR d.tenant_id = ANY ($2::uuid[]))
+		   AND EXISTS (SELECT 1 FROM signing_keys k
+		                WHERE k.institution_id = a.audience_institution_id
+		                  AND k.registry_id = $3 AND k.purpose = 'hpke_encryption' AND k.state = 'ACTIVE')
+		   AND NOT EXISTS (SELECT 1 FROM delivery_pushes x WHERE x.delivery_id = d.delivery_id)
+		 LIMIT $4
+		ON CONFLICT (delivery_id) DO NOTHING`,
+		PushEventType, filter, p.registryID, limit)
+	if err != nil {
+		return 0, fmt.Errorf("transfer: queue due pushes: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 // recipientKey is the relier's ACTIVE encryption key, as the registry has it.
 func (p *Pushes) recipientKey(ctx context.Context, institutionID uuid.UUID) (trust.KeyRow, string, error) {
 	row, found, err := trust.ActiveKey(ctx, p.d.svc.db, p.registryID, institutionID, signing.PurposeHPKEEncryption)

@@ -50,6 +50,10 @@ type sweeps struct {
 	// webhooks offers the notifications an institution asked to be told about.
 	// Nil where none are configured, and the job is then not scheduled.
 	webhooks *webhook.Deliveries
+	// pushes seals and sends a delivery to a relier that asked for one (P2.2).
+	// Nil where transfers are not configured, and the job is then not
+	// scheduled — pull is always there.
+	pushes *transfer.Pushes
 	// reconciler compares the trust agent's signing log with the registry.
 	reconciler *reconcile.Runner
 	// issuer requests and advances issuance jobs, when institutions issue.
@@ -155,6 +159,20 @@ func jobs(unit time.Duration, s sweeps) []Job {
 		all = append(all, Job{Name: "webhook-send", Every: unit, Run: func(ctx context.Context) (int, error) {
 			return s.webhooks.SendDue(ctx, s.tenants, batch)
 		}})
+	}
+	if s.pushes != nil {
+		// P2.2: queue what is eligible, then send what is due. Both run here
+		// and never in the transaction that made a delivery available, for the
+		// reason a webhook does: a relier's endpoint being down must not be why
+		// a state change rolls back. A push that never lands changes nothing —
+		// the delivery stays AVAILABLE and the relier pulls.
+		all = append(all,
+			Job{Name: "delivery-push-queue", Every: unit, Run: func(ctx context.Context) (int, error) {
+				return s.pushes.QueueDue(ctx, s.tenants, batch)
+			}},
+			Job{Name: "delivery-push", Every: unit, Run: func(ctx context.Context) (int, error) {
+				return s.pushes.PushDue(ctx, s.tenants, batch)
+			}})
 	}
 	if s.governance != nil {
 		// RETIRING keys become RETIRED once their grace window has passed

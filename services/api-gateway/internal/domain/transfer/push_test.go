@@ -272,3 +272,69 @@ func (w world) claimNames(t *testing.T, transferID uuid.UUID) []string {
 		`SELECT disclosed_claims FROM authorizations WHERE transfer_session_id = $1`, transferID).Scan(&names))
 	return names
 }
+
+// pushRows counts the push rows for one delivery.
+func (w world) pushRows(t *testing.T, transferID uuid.UUID) int {
+	t.Helper()
+	var n int
+	must(t, w.s.Pool.QueryRow(context.Background(), `
+		SELECT count(*) FROM delivery_pushes x
+		  JOIN deliveries d ON d.delivery_id = x.delivery_id
+		 WHERE d.transfer_session_id = $1`, transferID).Scan(&n))
+	return n
+}
+
+// The scan finds what a caller would have had to remember to queue, and keeps
+// finding it — an institution that registers an endpoint today gets pushes for
+// deliveries that were already waiting.
+func TestTheScanQueuesWhatIsEligibleAndDoesNotQueueItTwice(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	transferID := w.available(t, "scan-"+uuid.NewString()[:8])
+	p := w.pushes(t, &scriptedSender{})
+
+	// Nothing to push to yet.
+	if _, err := p.QueueDue(ctx, nil, 50); err != nil {
+		t.Fatalf("%v", err)
+	}
+	if n := w.pushRows(t, transferID); n != 0 {
+		t.Fatalf("%d pushes queued for a relier with no endpoint and no key", n)
+	}
+
+	// The institution configures itself afterwards.
+	w.pushEndpoint(t)
+	w.relierEncryptionKey(t)
+	if _, err := p.QueueDue(ctx, nil, 50); err != nil {
+		t.Fatalf("%v", err)
+	}
+	if n := w.pushRows(t, transferID); n != 1 {
+		t.Fatalf("after configuring, %d pushes queued, want 1", n)
+	}
+
+	// Running again is not another push.
+	if _, err := p.QueueDue(ctx, nil, 50); err != nil {
+		t.Fatalf("%v", err)
+	}
+	if n := w.pushRows(t, transferID); n != 1 {
+		t.Fatalf("a second scan queued %d pushes for one delivery", n)
+	}
+}
+
+// A delivery that has already been retrieved is not pushed afterwards.
+func TestTheScanLeavesDeliveriesThatAreNoLongerAvailable(t *testing.T) {
+	ctx := context.Background()
+	w := newWorld(t)
+	w.pushEndpoint(t)
+	w.relierEncryptionKey(t)
+	transferID := w.available(t, "pulled-"+uuid.NewString()[:8])
+
+	if _, err := w.retrieve(t, transferID); err != nil {
+		t.Fatalf("%v", err)
+	}
+	if _, err := w.pushes(t, &scriptedSender{}).QueueDue(ctx, nil, 50); err != nil {
+		t.Fatalf("%v", err)
+	}
+	if n := w.pushRows(t, transferID); n != 0 {
+		t.Fatalf("%d pushes queued for a delivery already collected", n)
+	}
+}

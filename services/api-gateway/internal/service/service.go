@@ -347,6 +347,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		transfers    *transfer.Service
 		validator    *transfer.Validator
 		deliveries   *transfer.Deliveries
+		pushes       *transfer.Pushes
 		verifierPool *pgxpool.Pool
 		reuseEffects *reuse.Onboarding
 		router       *reliance.Router
@@ -393,6 +394,12 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			return nil, err
 		}
 		if deliveries, err = transfer.NewDeliveries(transfers, keys, validator); err != nil {
+			return nil, err
+		}
+		// Push delivery. The queue is built wherever transfers are; whether
+		// anything is ever pushed is an institution's own choice, made by
+		// registering an endpoint and an encryption key.
+		if pushes, err = transfer.NewPushes(deliveries, transfer.HTTPPushSender{}, s.RegistryID); err != nil {
 			return nil, err
 		}
 		if reconciler, err = reconcile.NewRunner(pool, s.RegistryID, trustAgent, app, platform, s.Logger); err != nil {
@@ -596,7 +603,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		webhooks:        webhookDeliveries,
 		registryCadence: s.RegistryCheckpoint, governance: gov, reconciler: reconciler, issuer: issuer, policies: policies,
 		statuses: statuses, publisher: publisher, transfers: transfers, validator: validator, deliveries: deliveries,
-		links: links, app: app,
+		links: links, app: app, pushes: pushes,
 		propagations: propagations,
 	})
 	return svc, nil
