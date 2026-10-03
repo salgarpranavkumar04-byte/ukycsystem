@@ -33,13 +33,19 @@ func TestAHardGateFailureShortCircuitsFromEveryPendingStageAndNowhereElse(t *tes
 	}
 }
 
-func TestScoringIsReachableOnlyAfterAllStagesOrFromReview(t *testing.T) {
+func TestScoringIsReachableOnlyAfterAllStagesOrWithNewEvidence(t *testing.T) {
 	// A session must not reach scoring while a stage is still outstanding: the
 	// gates are evaluated on the way in, and skipping a stage skips its gates.
+	//
+	// The two ways back in are not exceptions to that. Both MANUAL_REVIEW and
+	// STEP_UP_REQUIRED are entered from DECISION_MADE, so every stage has
+	// already completed and every gate has already run; and both are guarded on
+	// new evidence, so neither is a way to score the same facts again.
 	allowed := map[State]bool{
 		StateIdentityVerified:      true,
 		StateReuseEvidenceVerified: true,
-		StateManualReview:          true, // via rescore
+		StateManualReview:          true, // a reviewer attached new evidence
+		StateStepUpRequired:        true, // the customer supplied what was asked for
 	}
 	for _, s := range Machine.States() {
 		if got := Machine.CanTransition(s, StateScoring); got != allowed[s] {

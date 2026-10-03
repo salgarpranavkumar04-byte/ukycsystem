@@ -37,8 +37,12 @@ const (
 	WaitingForChecks   = "CHECKS"
 	WaitingForCapture  = "CAPTURE"
 	WaitingForReviewer = "REVIEWER"
-	WaitingNothing     = "SESSION_ENDED"
-	WaitingRaced       = "RACED"
+	// WaitingForStepUp is waiting on the customer, not on staff (P2.5). It is
+	// reported separately from REVIEWER so a queue of customers is never
+	// mistaken for a backlog of work nobody is doing.
+	WaitingForStepUp = "STEP_UP"
+	WaitingNothing   = "SESSION_ENDED"
+	WaitingRaced     = "RACED"
 )
 
 // Stage check types.
@@ -99,6 +103,10 @@ func (o *Orchestrator) advance(ctx context.Context, s session) (Step, error) {
 		return o.applyDecision(ctx, s)
 	case verification.StateManualReview:
 		return o.finishReview(ctx, s)
+	case verification.StateStepUpRequired:
+		// Nothing the platform can do: the next move is the customer's, made
+		// through the institution's own channel.
+		return stay(WaitingForStepUp)
 	}
 	return stay(WaitingNothing)
 }
