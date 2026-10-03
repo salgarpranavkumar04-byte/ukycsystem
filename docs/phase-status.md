@@ -875,8 +875,26 @@ signature to another presentation, because the thing being approved *is* the cha
       - Default 200 customers per 24 hours: a ceiling a working day does not reach and a bulk read
         does. What is *not* built is the other half of TH-21 — anomaly detection notices the reviewer
         reading unusual files in usual numbers, and a ceiling does not.
+- [x] **P2.9 rotation delay set, and recorded where it can be checked.** Phase 1 modelled the delay at
+      zero, so the control existed and did nothing. It is now 3 registry positions by default and
+      configurable per deployment.
+      - **It matters more than when it was written.** Since P2.2, every encryption-key rotation takes
+        the emergency path — vouching for a successor means signing and a KEM key does not sign — so a
+        stolen admin key redirecting every future delivery is exactly what this delay slows.
+      - **The projection forced the real design.** `trust/projection.go` re-derives every key's state
+        from the entries alone and refuses a log whose activations break its own rules, including this
+        one. A delay living only in the platform's configuration could not be checked by a replayer,
+        and would let a platform lower its setting afterwards to justify an activation that was early
+        when it happened. So the delay travels with the registration: the entry records it
+        (`omitempty`, so entries never on the emergency path hash exactly as before), the row keeps
+        it, and both the activation gate and the replay read the same number. A test proves lowering
+        the setting does not release a key already waiting.
+      - It moved off a package-level `var` onto `Governance`, so it is deployment policy rather than a
+        mutable global two tests could fight over.
 - [ ] **P2.9 remainder:** epoch KEKs (R-18), retention configuration, abusive-revocation detection
-      (TH-19), rotation-delay and quorum enforcement, R-23/R-24.
+      (TH-19), R-23/R-24. **Quorum approvals are Phase 5**, not Phase 2: the P2.9 line reads
+      "rotation-delay and quorum enforcement", but 06 §21 assigns quorum to consortium governance in
+      Phase 5. Recorded rather than built early.
 - [x] **P2.2 HPKE push delivery.** The relier is sent the package instead of collecting it — and can
       still collect it, whatever the push does.
       - **The crypto** (`internal/crypto/hpke`, RFC 9180 via `cloudflare/circl`, to the §22.11

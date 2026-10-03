@@ -50,11 +50,21 @@ func isEncryption(purpose string) bool {
 	return signing.Purpose(purpose) == signing.PurposeHPKEEncryption
 }
 
-// EmergencyRotationDelay is how many registry positions a key registered on
-// the emergency path — replacing a key that worked, without that key's
-// continuity signature — must wait before activation (§21.4 step 5). Phase 1
-// models the delay at zero; Phase 2 sets it.
-var EmergencyRotationDelay int64
+// DefaultEmergencyRotationDelay is how many registry positions a key registered
+// on the emergency path — replacing a key that worked, without that key's
+// continuity signature — waits before activation (§21.4 step 5).
+//
+// Phase 1 modelled it at zero, which meant the control existed and did nothing.
+// Non-zero is what makes it a control: the registration is committed, published
+// and verifiable by anyone reading the log *before* the key it replaces stops
+// being the one in use. Governance still has to approve the activation; the
+// delay is what stops approval and effect being the same instant.
+//
+// It matters more since P2.2 than when it was written. An encryption key cannot
+// vouch for its successor — vouching is signing, and a KEM key does not sign —
+// so every encryption-key rotation takes the emergency path. Without a delay, a
+// stolen admin key could redirect every future delivery the moment it was used.
+const DefaultEmergencyRotationDelay int64 = 3
 
 var keyIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
@@ -253,8 +263,13 @@ type KeyRegisteredBody struct {
 	SubmittedBy      string `json:"submitted_by"`
 	// EmergencyPath is the registry's own finding, not the institution's
 	// claim: the key replaces one that worked, without its continuity
-	// signature. Its activation waits EmergencyRotationDelay positions.
+	// signature. Its activation waits the emergency rotation delay.
 	EmergencyPath bool `json:"emergency_path,omitempty"`
+	// EmergencyDelay is how many positions that wait was, recorded here so a
+	// replay can check the activation honoured it. A platform that lowers its
+	// delay later cannot make an early activation retrospectively correct.
+	// Omitted off the emergency path, so entries never on it hash as before.
+	EmergencyDelay int64 `json:"emergency_delay,omitempty"`
 }
 
 // KeyDecisionBody records governance activating or rejecting a key.
@@ -355,6 +370,7 @@ type KeyRow struct {
 	RevokedLogSeq          int64
 	LastLogSeq             int64
 	EmergencyPath          bool
+	EmergencyDelay         int64
 	// LastEntryHash is the hash of the latest entry about the key (§21.2).
 	LastEntryHash []byte
 }
@@ -369,7 +385,8 @@ const keyColumns = `signing_key_id, tenant_id, institution_id, key_id, purpose, 
 	coalesce(previous_key_id, ''), coalesce(successor_key_id, ''), valid_until, coalesce(revocation_reason, ''),
 	coalesce(compromised_since_log_seq, 0), coalesce(registered_log_seq, 0), coalesce(activated_log_seq, 0),
 	coalesce(retiring_log_seq, 0), coalesce(retired_log_seq, 0), coalesce(rejected_log_seq, 0),
-	coalesce(revoked_log_seq, 0), coalesce(last_log_seq, 0), emergency_path, coalesce(last_entry_hash, ''::bytea)`
+	coalesce(revoked_log_seq, 0), coalesce(last_log_seq, 0), emergency_path, emergency_delay,
+	coalesce(last_entry_hash, ''::bytea)`
 
 func scanKey(row pgx.Row) (KeyRow, error) {
 	var (
@@ -380,7 +397,7 @@ func scanKey(row pgx.Row) (KeyRow, error) {
 	err := row.Scan(&k.ID, &k.TenantID, &k.InstitutionID, &k.KeyID, &purpose, &pub, &k.Environment, &state,
 		&k.PreviousKeyID, &k.SuccessorKeyID, &k.ValidUntil, &k.RevocationReason, &k.CompromisedSinceLogSeq,
 		&k.RegisteredLogSeq, &k.ActivatedLogSeq, &k.RetiringLogSeq, &k.RetiredLogSeq, &k.RejectedLogSeq,
-		&k.RevokedLogSeq, &k.LastLogSeq, &k.EmergencyPath, &k.LastEntryHash)
+		&k.RevokedLogSeq, &k.LastLogSeq, &k.EmergencyPath, &k.EmergencyDelay, &k.LastEntryHash)
 	k.Purpose, k.State, k.PublicKey = signing.Purpose(purpose), signingkey.State(state), pub
 	return k, err
 }
@@ -672,6 +689,9 @@ func (g *Governance) RegisterKey(ctx context.Context, req KeyRegistrationRequest
 				}
 				body.EmergencyPath = had
 			}
+			if body.EmergencyPath {
+				body.EmergencyDelay = g.emergencyDelay
+			}
 		}
 		// Under the registry head lock, so two registrations cannot both find
 		// the same key free.
@@ -692,10 +712,10 @@ func (g *Governance) RegisterKey(ctx context.Context, req KeyRegistrationRequest
 			Insert: func(ctx context.Context, tx pgx.Tx, state signingkey.State) error {
 				_, err := tx.Exec(ctx, `
 					INSERT INTO signing_keys (signing_key_id, tenant_id, institution_id, registry_id, key_id, purpose, alg,
-						public_key, environment, state, previous_key_id, valid_until, emergency_path)
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11, ''),$12,$13)`,
+						public_key, environment, state, previous_key_id, valid_until, emergency_path, emergency_delay)
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11, ''),$12,$13,$14)`,
 					id, v.TenantID, v.ID, g.log.registryID, r.KeyID, r.Purpose, r.Alg, []byte(pub), r.Environment,
-					string(state), r.PreviousKeyID, validUntil, body.EmergencyPath)
+					string(state), r.PreviousKeyID, validUntil, body.EmergencyPath, body.EmergencyDelay)
 				if isUniqueViolation(err) {
 					return fsm.PreconditionFailed(ReasonKeyTaken, "key %s, or its public key, is already registered", r.KeyID)
 				}
@@ -908,9 +928,11 @@ func (g *Governance) ActivateKey(ctx context.Context, req KeyDecisionRequest) er
 			if err != nil {
 				return err
 			}
-			if head+1 < k.RegisteredLogSeq+EmergencyRotationDelay {
+			// The delay this key was registered under, not the one configured
+			// now: lowering the setting must not release a key already waiting.
+			if head+1 < k.RegisteredLogSeq+k.EmergencyDelay {
 				return fsm.PreconditionFailed(ReasonRotationDelay, "key %s is on the emergency path and activates from registry position %d",
-					k.KeyID, k.RegisteredLogSeq+EmergencyRotationDelay)
+					k.KeyID, k.RegisteredLogSeq+k.EmergencyDelay)
 			}
 		}
 		if k.State == signingkey.StateRegistered {

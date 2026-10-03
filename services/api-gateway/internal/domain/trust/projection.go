@@ -219,7 +219,8 @@ func (p *Projection) keyRegistered(e Entry, held keyMaterial) error {
 	p.Keys[r.KeyID] = KeyRow{
 		ID: keyRowID(e.RegistryID, r.KeyID), InstitutionID: instID, KeyID: r.KeyID, Purpose: purpose,
 		PublicKey: RegisteredKey(pub), Environment: r.Environment, State: signingkey.StateRegistered, PreviousKeyID: r.PreviousKeyID,
-		ValidUntil: validUntil, RegisteredLogSeq: e.LogSeq, LastLogSeq: e.LogSeq, EmergencyPath: emergency, LastEntryHash: e.EntryHash,
+		EmergencyDelay: b.EmergencyDelay,
+		ValidUntil:     validUntil, RegisteredLogSeq: e.LogSeq, LastLogSeq: e.LogSeq, EmergencyPath: emergency, LastEntryHash: e.EntryHash,
 	}
 	return nil
 }
@@ -259,8 +260,9 @@ func (p *Projection) keyTransition(e Entry) error {
 				if a := p.active(k.InstitutionID, k.Purpose); a != nil {
 					return fmt.Errorf("activated while %s is still ACTIVE", a.KeyID)
 				}
-				if k.EmergencyPath && e.LogSeq < k.RegisteredLogSeq+EmergencyRotationDelay {
-					return fmt.Errorf("activated at %d, on the emergency path, before position %d", e.LogSeq, k.RegisteredLogSeq+EmergencyRotationDelay)
+				if k.EmergencyPath && e.LogSeq < k.RegisteredLogSeq+k.EmergencyDelay {
+					return fmt.Errorf("activated at %d, on the emergency path, before position %d",
+						e.LogSeq, k.RegisteredLogSeq+k.EmergencyDelay)
 				}
 				if k.Purpose == signing.PurposeInstitutionAdmin {
 					// The institution's co-signatures are this key's from here.

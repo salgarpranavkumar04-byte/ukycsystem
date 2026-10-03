@@ -900,12 +900,11 @@ func TestTheEmergencyPathIsRecordedAndItsDelayModelled(t *testing.T) {
 		t.Fatalf("the replacement of a compromised key: emergency %v, previous %q", k.EmergencyPath, k.PreviousKeyID)
 	}
 
-	defer trust.SetEmergencyRotationDelay(4)()
 	err = g.ActivateKey(ctx, trust.KeyDecisionRequest{KeyID: v2.KeyID(), Principal: gov, CommandID: uuid.NewString()})
 	if !strings.Contains(fmt.Sprint(err), trust.ReasonRotationDelay) {
 		t.Fatalf("activating inside the delay: %v", err)
 	}
-	e.append(t, l, 4)
+	e.append(t, l, int(trust.DefaultEmergencyRotationDelay))
 	activate(t, g, v2.KeyID())
 
 	// A log that hides the emergency path does not project.
@@ -931,4 +930,52 @@ func TestTheEmergencyPathIsRecordedAndItsDelayModelled(t *testing.T) {
 		t.Fatal("no registration of the replacement key to forge")
 	}
 	e.agrees(t, l)
+}
+
+// P2.9: the delay a key was registered under travels with it.
+//
+// Lowering the configured delay must not release a key that is already waiting,
+// and a replay must be able to check an activation without being told what the
+// platform's setting happened to be. Both follow from the registration entry
+// carrying the number rather than the platform keeping it.
+func TestTheDelayIsTheOneTheKeyWasRegisteredUnder(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t)
+	l, g := e.governance(t)
+	b := activeBank(t, l, g, "Impatient Bank")
+
+	v1 := b.signingKey(t, signing.PurposeCredentialSigning, 1)
+	_, _, err := g.RegisterKey(ctx, b.registration(t, l, g, v1, nil))
+	must(t, err)
+	activate(t, g, v1.KeyID())
+	must(t, g.DeclareKeyCompromise(ctx, trust.KeyCompromiseRequest{KeyID: v1.KeyID(),
+		CompromisedSinceLogSeq: e.key(t, l, v1.KeyID()).RegisteredLogSeq,
+		Principal:              gov, CommandID: uuid.NewString()}))
+
+	v2 := b.signingKey(t, signing.PurposeCredentialSigning, 2)
+	lineage := b.registration(t, l, g, v2, nil).Record
+	lineage.PreviousKeyID = v1.KeyID()
+	_, _, err = g.RegisterKey(ctx, b.signed(t, lineage, v2, nil))
+	must(t, err)
+
+	k := e.key(t, l, v2.KeyID())
+	if !k.EmergencyPath || k.EmergencyDelay != trust.DefaultEmergencyRotationDelay {
+		t.Fatalf("the registration recorded emergency %v delay %d", k.EmergencyPath, k.EmergencyDelay)
+	}
+
+	// A governance that has since been configured to wait for nothing.
+	impatient, err := trust.NewGovernance(l)
+	must(t, err)
+	impatient = impatient.WithEmergencyRotationDelay(0)
+	err = impatient.ActivateKey(ctx, trust.KeyDecisionRequest{KeyID: v2.KeyID(), Principal: gov, CommandID: uuid.NewString()})
+	if !strings.Contains(fmt.Sprint(err), trust.ReasonRotationDelay) {
+		t.Fatalf("lowering the setting released a key that was already waiting: %v", err)
+	}
+
+	// And once the log has moved on, the same key activates.
+	e.append(t, l, int(trust.DefaultEmergencyRotationDelay))
+	activate(t, g, v2.KeyID())
+	if got := e.key(t, l, v2.KeyID()).State; got != signingkey.StateActive {
+		t.Fatalf("after its delay the key is %s", got)
+	}
 }

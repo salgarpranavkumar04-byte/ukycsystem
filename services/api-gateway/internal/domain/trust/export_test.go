@@ -23,13 +23,6 @@ func SetAfterKeysRead(fn func()) (restore func()) {
 	return func() { afterKeysRead = old }
 }
 
-// SetEmergencyRotationDelay sets the emergency path's delay for a test.
-func SetEmergencyRotationDelay(d int64) (restore func()) {
-	old := EmergencyRotationDelay
-	EmergencyRotationDelay = d
-	return func() { EmergencyRotationDelay = old }
-}
-
 // SetAfterKeyMaterialChecked runs fn between a registration finding its key
 // free and inserting it.
 func SetAfterKeyMaterialChecked(fn func()) (restore func()) {
