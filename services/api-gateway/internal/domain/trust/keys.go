@@ -37,6 +37,17 @@ var registrablePurposes = map[signing.Purpose]bool{
 	signing.PurposeCredentialSigning: true,
 	signing.PurposeStatusSigning:     true,
 	signing.PurposeInstitutionAdmin:  true,
+	signing.PurposeHPKEEncryption:    true,
+}
+
+// AlgX25519 is the algorithm of an encryption key. It names a KEM, not a
+// signature scheme, which is why it appears only against hpke_encryption.
+const AlgX25519 = "X25519"
+
+// isEncryption reports whether a purpose names the key that receives sealed
+// deliveries rather than one that signs.
+func isEncryption(purpose string) bool {
+	return signing.Purpose(purpose) == signing.PurposeHPKEEncryption
 }
 
 // EmergencyRotationDelay is how many registry positions a key registered on
@@ -117,7 +128,7 @@ func (r KeyRecord) Digest() ([]byte, error) {
 }
 
 // check validates a record's shape, whoever is reading it.
-func (r KeyRecord) check(registryID string) (ed25519.PublicKey, error) {
+func (r KeyRecord) check(registryID string) (RegisteredKey, error) {
 	pub, err := base64.RawURLEncoding.DecodeString(r.PublicKey)
 	switch {
 	case r.RegistryID != registryID:
@@ -128,11 +139,17 @@ func (r KeyRecord) check(registryID string) (ed25519.PublicKey, error) {
 		return nil, fsm.PreconditionFailed(ReasonKeyRecordInvalid, "previous_key_id is not another key id")
 	case !registrablePurposes[signing.Purpose(r.Purpose)]:
 		return nil, fsm.PreconditionFailed(ReasonKeyRecordInvalid, "purpose %q is not registered through KEY_REGISTERED", r.Purpose)
-	case r.Alg != string(signing.Ed25519):
+	// X25519 if and only if hpke_encryption, as the database says: neither a
+	// signing key with a KEM algorithm nor an encryption key claiming Ed25519.
+	case isEncryption(r.Purpose) != (r.Alg == AlgX25519):
+		return nil, fsm.PreconditionFailed(ReasonKeyRecordInvalid,
+			"alg is %s for an hpke_encryption key and Ed25519 for every other", AlgX25519)
+	case !isEncryption(r.Purpose) && r.Alg != string(signing.Ed25519):
 		return nil, fsm.PreconditionFailed(ReasonKeyRecordInvalid, "alg is Ed25519")
 	case err != nil || len(pub) != ed25519.PublicKeySize:
-		return nil, fsm.PreconditionFailed(ReasonKeyRecordInvalid, "public_key is not a base64url Ed25519 public key")
-	case signing.CheckPublicKey(pub) != nil:
+		// Both key kinds are 32 bytes; which kind it is was settled above.
+		return nil, fsm.PreconditionFailed(ReasonKeyRecordInvalid, "public_key is not a 32-byte base64url public key")
+	case !isEncryption(r.Purpose) && signing.CheckPublicKey(pub) != nil:
 		return nil, fsm.PreconditionFailed(ReasonKeyRecordInvalid, "public_key: %v", signing.CheckPublicKey(pub))
 	case strings.TrimSpace(r.RegistryNonce) == "":
 		return nil, fsm.PreconditionFailed(ReasonKeyRecordInvalid, "a record names its registry nonce")
@@ -143,7 +160,27 @@ func (r KeyRecord) check(registryID string) (ed25519.PublicKey, error) {
 	if _, err := time.Parse(time.RFC3339, r.ValidUntil); err != nil {
 		return nil, fsm.PreconditionFailed(ReasonKeyRecordInvalid, "valid_until is not an RFC 3339 time")
 	}
-	return pub, nil
+	if isEncryption(r.Purpose) {
+		if _, err := hpke.ParsePublicKeyBytes(pub); err != nil {
+			return nil, fsm.PreconditionFailed(ReasonKeyRecordInvalid, "public_key: %v", err)
+		}
+	}
+	return RegisteredKey(pub), nil
+}
+
+// Binding is the signing object an institution's admin key signs to assert an
+// encryption key as its own. It takes the proof of possession's place: a KEM
+// key makes no signatures, so there is nothing it could sign to show it is
+// held, and the admin key says so instead (P2.2, §20.2).
+func (r KeyRecord) Binding(adminKeyID string) ([]byte, error) {
+	return signing.Build(signing.CtxHPKEKeyBinding,
+		signing.Header{Typ: signing.HeaderHPKEKeyBinding, IssuerInstitutionID: r.InstitutionID,
+			KeyID: adminKeyID, Alg: signing.Ed25519},
+		signing.HPKEKeyBindingPayload{
+			RegistryID: r.RegistryID, InstitutionID: r.InstitutionID, KeyID: r.KeyID, Purpose: r.Purpose,
+			KEM: hpke.KEMName, PublicKey: r.PublicKey, Environment: r.Environment,
+			RegistryNonce: r.RegistryNonce,
+		})
 }
 
 // PoP is the proof-of-possession signing object the new key signs.
@@ -208,7 +245,12 @@ type KeyRegisteredBody struct {
 	// ContinuitySignature is by Record.PreviousKeyID, present exactly when
 	// that key was the institution's ACTIVE key of the purpose.
 	ContinuitySignature string `json:"continuity_signature"`
-	SubmittedBy         string `json:"submitted_by"`
+	// BindingSignature stands in for the proof of possession when the key
+	// registered cannot sign: an hpke_encryption key is X25519, so its
+	// institution's admin key asserts it instead, under its own context.
+	// Omitted for every other purpose, so earlier entries hash unchanged.
+	BindingSignature string `json:"binding_signature,omitempty"`
+	SubmittedBy      string `json:"submitted_by"`
 	// EmergencyPath is the registry's own finding, not the institution's
 	// claim: the key replaces one that worked, without its continuity
 	// signature. Its activation waits EmergencyRotationDelay positions.
@@ -488,6 +530,9 @@ type KeyRegistrationRequest struct {
 	PoPSignature        []byte
 	AdminSignature      []byte
 	ContinuitySignature []byte
+	// BindingSignature is the admin key's assertion of an encryption key,
+	// which has no proof of possession to give.
+	BindingSignature []byte
 	// InstitutionID is the caller's own institution. A record naming another
 	// is refused: an institution registers only its own keys.
 	InstitutionID uuid.UUID
@@ -538,7 +583,8 @@ func (g *Governance) RegisterKey(ctx context.Context, req KeyRegistrationRequest
 	}
 	body := KeyRegisteredBody{
 		Record: r, PoPSignature: b64(req.PoPSignature), AdminKeyID: v.AdminKeyID, AdminSignature: b64(req.AdminSignature),
-		ContinuitySignature: b64(req.ContinuitySignature), SubmittedBy: req.Principal,
+		ContinuitySignature: b64(req.ContinuitySignature), BindingSignature: b64(req.BindingSignature),
+		SubmittedBy: req.Principal,
 	}
 	if err := verifyRegistration(body, v.AdminKeyID, v.AdminPublicKey, nil, false); err != nil {
 		return KeyRow{}, false, err
@@ -604,7 +650,22 @@ func (g *Governance) RegisterKey(ctx context.Context, req KeyRegistrationRequest
 			}
 			// The emergency path: a working key is gone, and nothing vouches
 			// for its replacement but the admin key.
-			if !hasPred {
+			//
+			// For an encryption key that is every replacement, not only the
+			// ones where the old key is already gone. Vouching is signing, and
+			// a KEM key cannot sign, so no encryption key can ever vouch for
+			// its successor — which means a stolen admin key could otherwise
+			// redirect every future delivery the moment it was used. The
+			// rotation delay is what makes that visible in the log before it
+			// takes effect.
+			switch {
+			case isEncryption(r.Purpose):
+				had, err := hadWorkingKey(ctx, u.Tx(), v.ID, r.Purpose)
+				if err != nil {
+					return err
+				}
+				body.EmergencyPath = hasPred || had
+			case !hasPred:
 				had, err := hadWorkingKey(ctx, u.Tx(), v.ID, r.Purpose)
 				if err != nil {
 					return err
@@ -681,14 +742,39 @@ func verifyRegistration(b KeyRegisteredBody, adminKeyID string, adminPub ed25519
 	if err != nil {
 		return fsm.PreconditionFailed(ReasonKeyRecordInvalid, "public_key is not base64url")
 	}
-	pop, err := r.PoP()
-	if err != nil {
-		return err
-	}
-	popSig, _ := base64.RawURLEncoding.DecodeString(b.PoPSignature)
-	if err := verifyWith(r.KeyID, signing.PurposeKeyRegistration, pub, signing.CtxKeyRegistrationPoP, pop, popSig,
-		ReasonPoPInvalid, "proof of possession"); err != nil {
-		return err
+	if isEncryption(r.Purpose) {
+		// A KEM key cannot prove possession of itself, so the admin key
+		// asserts it. Refusing a proof of possession here is not pedantry: one
+		// that verified would mean the key is a signing key after all, and the
+		// registry would be recording something it does not understand.
+		if b.PoPSignature != "" {
+			return fsm.PreconditionFailed(ReasonPoPInvalid, "an encryption key gives no proof of possession")
+		}
+		if b.AdminKeyID != adminKeyID {
+			return fsm.PreconditionFailed(ReasonCosignInvalid, "the binding is by %q, not the institution's admin key", b.AdminKeyID)
+		}
+		binding, err := r.Binding(adminKeyID)
+		if err != nil {
+			return err
+		}
+		bindSig, _ := base64.RawURLEncoding.DecodeString(b.BindingSignature)
+		if err := verifyWith(adminKeyID, signing.PurposeInstitutionAdmin, adminPub, signing.CtxHPKEKeyBinding,
+			binding, bindSig, ReasonPoPInvalid, "encryption key binding"); err != nil {
+			return err
+		}
+	} else {
+		if b.BindingSignature != "" {
+			return fsm.PreconditionFailed(ReasonPoPInvalid, "only an encryption key is registered by a binding")
+		}
+		pop, err := r.PoP()
+		if err != nil {
+			return err
+		}
+		popSig, _ := base64.RawURLEncoding.DecodeString(b.PoPSignature)
+		if err := verifyWith(r.KeyID, signing.PurposeKeyRegistration, pub, signing.CtxKeyRegistrationPoP, pop, popSig,
+			ReasonPoPInvalid, "proof of possession"); err != nil {
+			return err
+		}
 	}
 	if b.AdminKeyID != adminKeyID {
 		return fsm.PreconditionFailed(ReasonCosignInvalid, "the co-signature is by %q, not the institution's admin key", b.AdminKeyID)
@@ -701,6 +787,16 @@ func verifyRegistration(b KeyRegisteredBody, adminKeyID string, adminPub ed25519
 	if err := verifyWith(adminKeyID, signing.PurposeInstitutionAdmin, adminPub, signing.CtxInstitutionCosign, cosign, adminSig,
 		ReasonCosignInvalid, "institution_admin co-signature"); err != nil {
 		return err
+	}
+	if isEncryption(r.Purpose) {
+		// Nothing can vouch for a replacement encryption key the way a
+		// retiring signing key vouches for its successor, because vouching is
+		// signing. Rotation therefore always takes the emergency path, and
+		// waits out EmergencyRotationDelay before it activates.
+		if b.ContinuitySignature != "" {
+			return fsm.PreconditionFailed(ReasonContinuityInvalid, "an encryption key cannot vouch for its successor")
+		}
+		return nil
 	}
 	if signing.Purpose(r.Purpose) == signing.PurposeInstitutionAdmin {
 		// A new admin key replaces the current one, and the current one's
