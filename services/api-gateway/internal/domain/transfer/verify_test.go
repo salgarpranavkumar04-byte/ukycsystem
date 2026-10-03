@@ -154,8 +154,9 @@ func TestOneCaptureProvesLivenessAndTheHolder(t *testing.T) {
 func (w world) consentEnd(t *testing.T, transferID uuid.UUID) (state, reason string) {
 	t.Helper()
 	must(t, w.s.Pool.QueryRow(context.Background(), `
-		SELECT state, coalesce(revocation_reason, '') FROM consents WHERE transfer_session_id = $1`,
-		transferID).Scan(&state, &reason))
+		SELECT state, coalesce(revocation_reason, '') FROM consents
+		 WHERE transfer_session_id = $1 AND consent_type = $2`,
+		transferID, disclosure).Scan(&state, &reason))
 	return state, reason
 }
 
