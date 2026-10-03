@@ -942,7 +942,46 @@ signature to another presentation, because the thing being approved *is* the cha
         credit it with a moment it was not present for. The audit chain already tells the true story
         in three records: the institution asked for the check, the evidence was recorded, the platform
         scored again. Each actor is named for what it actually did.
-- [ ] P2.7 observability.
+- [x] **P2.7 observability** (the exporter wiring is the one piece still open).
+      - **Traces that cannot carry a person.** The requirements name one real risk in this epic — a
+        span attribute is a log line by another name, and instrumentation that accepted arbitrary
+        attributes would route around both the PII lint and the captured-log scan. So the name is made
+        unrepresentable rather than scanned for: `internal/tracing` has no `Attr(key, value)` and no
+        map argument. Twelve keys are declared once; identifiers are uuids and the rest are enums the
+        system already writes to logs and audit records, so no value in the vocabulary can be a
+        person.
+      - **Default-deny on export**, because a closed API only binds callers who use it. Everything
+        reaching the exporter — including spans this codebase did not create — is narrowed to the
+        declared keys, so an instrumentation library added later cannot widen what leaves the process.
+        A denylist would have to keep up with every field anyone adds, and the one that is missed is
+        the one that leaks. Tested by dropping exactly what instrumentation attaches: a name, a URL
+        query, an authorization header, a SQL statement.
+      - **No `otelhttp`**, deliberately: third-party HTTP instrumentation attaches its own attributes,
+        URL queries among them, and vetting what each version of each library records is a standing
+        commitment nobody keeps. `Route` is the registered pattern and never the request's own path,
+        because the path carries identifiers chosen by whoever sent it.
+      - **One trace id across a request**, started in `Protect` where the matched pattern is known and
+        wrapping every decision below it, so a request refused by authentication is as followable as
+        one that succeeded — the refusals are usually what an operator is looking for. An incoming
+        W3C traceparent is continued, which is what makes a signing request followable from the
+        gateway into an agent and on to the registry.
+      - **Log lines name their trace.** A trace unreachable from a log line, and a log line
+        unreachable from a trace, are two tools instead of one. Both identifiers are random numbers
+        the platform generated; a line written outside a trace is left exactly as it was rather than
+        given an empty identifier somebody might search for.
+      - **Tempo and Grafana in compose, behind a profile.** Loki and Prometheus are named in the tech
+        stack and deliberately absent: nothing ships logs to one and nothing exports metrics to the
+        other, so adding them would stand up two services that do nothing. **Unverified** — docker is
+        not installed on the development machine, so the compose file has not been started or parsed.
+      - **Opt-in, and never a reason not to serve.** An OTLP exporter is installed only when
+        `OTEL_EXPORTER_OTLP_ENDPOINT` names one. The variable is read in our code rather than left to
+        the exporter's own default, which falls back to localhost:4318 — a deployment that never asked
+        for tracing would otherwise spend every batch interval reaching for a collector that is not
+        there, and in a dev compose would send traces to whatever else was on that port. A collector
+        that cannot be reached is logged and the gateway carries on: observability is not a dependency
+        of correctness. The flush on shutdown uses a fresh context, because by then the service's own
+        is cancelled and a flush on a cancelled context sends nothing — throwing away the traces of
+        the shutdown itself, which are the ones wanted after an incident.
 
 ### Two tests that were measuring the database, not the code
 

@@ -46,6 +46,7 @@ import (
 	"ukyc/services/api-gateway/internal/kernel/outbox"
 	"ukyc/services/api-gateway/internal/ratelimit"
 	"ukyc/services/api-gateway/internal/reconcile"
+	"ukyc/services/api-gateway/internal/tracing"
 )
 
 // Settings configure a service.
@@ -611,6 +612,24 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 
 // Run consumes the outbox and runs the timer jobs until ctx ends.
 func (s *Service) Run(ctx context.Context) {
+	// Tracing is opt-in and is never a reason not to serve: a collector that
+	// cannot be reached is logged and the gateway carries on. Observability is
+	// not a dependency of correctness.
+	if shutdown, err := tracing.FromEnv(ctx, "api-gateway"); err != nil {
+		s.logger.ErrorContext(ctx, "tracing not started", "error_class", errorClass(err))
+	} else {
+		defer func() {
+			// A fresh context on purpose. By the time this runs ctx has been
+			// cancelled, and flushing on a cancelled context sends nothing —
+			// the traces of the shutdown itself, which are the ones an operator
+			// wants after an incident, would be the ones thrown away.
+			flush, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := shutdown(flush); err != nil {
+				s.logger.Error("tracing did not flush", "error_class", errorClass(err))
+			}
+		}()
+	}
 	if s.verifierPool != nil {
 		defer s.verifierPool.Close()
 	}

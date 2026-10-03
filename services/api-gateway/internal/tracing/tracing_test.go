@@ -174,3 +174,35 @@ func flush(t *testing.T) error {
 	t.Helper()
 	return tracing.ForceFlush(context.Background())
 }
+
+// Tracing is opt-in. Without an endpoint nothing is installed, so a deployment
+// that never asked for it does not spend every batch interval reaching for a
+// collector that is not there — which is what the exporter's own default to
+// localhost:4318 would have done.
+func TestWithoutAnEndpointNothingIsInstalled(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	shutdown, err := tracing.FromEnv(context.Background(), "api-gateway")
+	must(t, err)
+	defer func() { must(t, shutdown(context.Background())) }()
+
+	_, span := tracing.Start(context.Background(), "advance")
+	defer span.End()
+	if span.SpanContext().IsValid() {
+		t.Fatal("a span was recorded with no endpoint configured")
+	}
+}
+
+// With one, spans are recorded. Nothing here reaches the network: the exporter
+// batches, and the test ends before it sends.
+func TestWithAnEndpointSpansAreRecorded(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")
+	shutdown, err := tracing.FromEnv(context.Background(), "api-gateway")
+	must(t, err)
+	defer func() { _ = shutdown(context.Background()) }()
+
+	_, span := tracing.Start(context.Background(), "advance")
+	defer span.End()
+	if !span.SpanContext().IsValid() {
+		t.Fatal("no span was recorded with an endpoint configured")
+	}
+}

@@ -2,9 +2,13 @@ package tracing
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"strings"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -104,4 +108,25 @@ func ForceFlush(ctx context.Context) error {
 		return nil
 	}
 	return provider.ForceFlush(ctx)
+}
+
+// FromEnv installs an exporter when OTEL_EXPORTER_OTLP_ENDPOINT names one, and
+// does nothing when it does not.
+//
+// The variable is read here rather than left to the exporter's own defaults on
+// purpose. otlptracehttp with no endpoint falls back to localhost:4318, so a
+// deployment that never asked for tracing would spend every batch interval
+// trying to reach a collector that is not there — and in a dev compose, would
+// quietly start sending traces to whatever else happened to be on that port.
+// Tracing is opt-in, and the way to opt in is to say where.
+func FromEnv(ctx context.Context, serviceName string) (func(context.Context) error, error) {
+	endpoint := strings.TrimSpace(os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"))
+	if endpoint == "" {
+		return func(context.Context) error { return nil }, nil
+	}
+	exp, err := otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(endpoint))
+	if err != nil {
+		return nil, fmt.Errorf("tracing: reach the collector at %s: %w", endpoint, err)
+	}
+	return Install(exp, serviceName), nil
 }
