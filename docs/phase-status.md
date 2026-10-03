@@ -898,7 +898,42 @@ signature to another presentation, because the thing being approved *is* the cha
         back. It is also self-healing: an institution that registers an endpoint today gets pushes for
         deliveries that were already waiting, and a delivery already collected is not pushed after the
         fact.
-- [ ] P2.5 step-up, P2.7 observability.
+- [x] **P2.5 step-up flow** (the API route is the one piece still open).
+      - **A fourth outcome.** STEP_UP_REQUIRED asks the customer for one more thing rather than
+        queueing them for a human. It ranks between manual review and verified: milder, because nobody
+        has to look at it; stricter, because the session does not proceed until the evidence arrives.
+      - **A hard gate can never become one**, and structurally rather than by rule — the gate branch
+        returns REJECTED before any outcome mapping is consulted. A failed source signature is not
+        something more evidence fixes, and asking the customer for another document would be asking
+        them to paper over a forgery. A test asserts it against a policy that maps everything it can
+        to step-up.
+      - **Its own session state, not a flavour of MANUAL_REVIEW**, because the two wait on different
+        people. A reviewer is staff and has an SLA; a customer is not and does not. Counting one as
+        the other would make a queue of customers look like a backlog of work nobody is doing, so a
+        step-up starts no review clock and `Advance` reports it as waiting on STEP_UP.
+      - **One guard, shared.** Going back to scoring needs new evidence, so that neither a reviewer
+        nor an institution can re-roll the same evidence until the engine returns a number they
+        prefer. The engine-fault exception from Sprint 1.9 is carried across unchanged. The guard was
+        extracted rather than copied, so the two paths cannot drift.
+      - **Two findings worth keeping.** Adding an outcome has a migration cost, now paid at load: a
+        declared precedence must rank every outcome, so a policy ranking policy v1's three is refused
+        rather than leaving the fourth ordered by accident. And `insufficient_evidence` and `rules`
+        took their values on trust in Go, checked only by the JSON schema — a typo became an Outcome
+        of severity zero, which loses every conflict silently. Both are validated in Go now.
+      - **A trap only half-closed, and labelled as such.** An UNKNOWN the orchestrator retries can use
+        a whole attempt cap before the decision, so a step-up could park a session waiting for an
+        attempt nobody can make. `openStepUp` falls back to review when *nothing* in the session can
+        be attempted again. That is the weak form — it does not prove the evidence the policy was
+        unhappy about can be retried — and the comment says so rather than implying otherwise.
+      - **A bug of my own making, and how it was found.** The database constraint saying which
+        decisions may be superseded was widened without its counterpart in Go, so re-scoring a
+        stepped-up session raised PRIOR_DECISION_NOT_IN_REVIEW — which `Advance` correctly treats as a
+        race and retries for ever. It surfaced as a session that would not settle, and was found by
+        printing what `Advance` was swallowing rather than by guessing: a conflict looks like
+        WaitingRaced with no error from outside. A schema rule and a code rule that say the same thing
+        have to change together.
+- [ ] P2.5 remainder: the route an institution calls to submit step-up evidence.
+- [ ] P2.7 observability.
 
 ### Two tests that were measuring the database, not the code
 
