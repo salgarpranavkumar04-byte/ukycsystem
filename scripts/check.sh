@@ -37,6 +37,11 @@ case "${1:-}" in
   "")
     # Packages holding a changed .go file, tracked or not. A changed migration
     # or test fixture pulls in its own package the same way.
+    #
+    # --untracked-files=all matters more than it looks. Without it git collapses
+    # an untracked directory to a single line — "?? internal/tracing/" — which
+    # matches no *.go pattern, so a brand-new package is silently not checked.
+    # A new package is exactly the code most likely to be wrong.
     while IFS= read -r f; do
       case "$f" in
         services/api-gateway/*.go|services/api-gateway/*/*.go)
@@ -48,7 +53,7 @@ case "${1:-}" in
           packages+=("./internal/schemacheck" "./internal/db")
           ;;
       esac
-    done < <(git -C "$root" status --porcelain=v1 | awk '{print $NF}')
+    done < <(git -C "$root" status --porcelain=v1 --untracked-files=all | awk '{print $NF}')
     if [ ${#packages[@]} -eq 0 ]; then
       echo "no changed Go packages; nothing to check (use --all to run everything)"
       exit 0
@@ -65,7 +70,7 @@ esac
 # chosen. Naming packages explicitly used to skip this, and twice in a row a
 # batch added a state table and only found out at the daily verify.sh: the
 # parity check lives in a package the migration did not change.
-if git -C "$root" status --porcelain=v1 | awk '{print $NF}' | grep -q '^services/api-gateway/migrations/'; then
+if git -C "$root" status --porcelain=v1 --untracked-files=all | awk '{print $NF}' | grep -q '^services/api-gateway/migrations/'; then
   case " ${packages[*]} " in
     *" ./... "*|*" ./internal/schemacheck "*|*" ./internal/schemacheck/ "*) ;;
     *)
