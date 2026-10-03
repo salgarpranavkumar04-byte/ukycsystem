@@ -63,6 +63,10 @@ func run(args []string) error {
 		return agentDisableKey(args[2:])
 	case "agent prove-admin":
 		return agentProveAdmin(ctx, args[2:])
+	case "approval keygen":
+		return approvalKeygen(args[2:])
+	case "approval mint":
+		return approvalMint(args[2:])
 	case "key register":
 		return keyRegister(ctx, args[2:])
 	case "key revoke":
@@ -128,6 +132,16 @@ func usage() {
   trustctl agent prove-admin --agent-url <url> --agent-name <n> --institution <id> --admin-key-id <id> --nonce <nonce>
         Have the institution's agent sign its admin key's proof of possession
         over the registration nonce; prints the signature governance submits.
+
+  trustctl approval keygen --institution <id> --out <institution-controlled dir>
+        Write the institution's approval keypair. The private half stays with
+        the institution and never reaches an agent; the agent is given only the
+        public key, as AGENT_APPROVAL_KEY.
+
+  trustctl approval mint --key <approval.key> --institution <id> --requested-by <principal>
+                         --max <n> [--purpose <p>] [--environment <env>] [--hours <h>] [--id <id>]
+        Sign one approval: a scope, a window and a budget. The agent refuses a
+        signing request this does not cover, rather than reconciling it later.
 
   trustctl key register --gateway <url> --agent-url <url> --agent-name <n> --institution <id>
                         --admin-key-id <id> --key-id <id> [--previous <id>] [--valid-days <n>]

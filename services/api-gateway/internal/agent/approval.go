@@ -107,73 +107,81 @@ func newApprovals(key ed25519.PublicKey, now func() time.Time) *approvals {
 	return &approvals{key: key, spent: map[string]int{}, now: now}
 }
 
-// check verifies an approval covers this request and takes one from its
-// budget. It is one critical section: two concurrent requests must not both
-// spend the last signature.
-func (a *approvals) check(signed SignedApproval, institutionID, environment, purpose, requestedBy string) error {
+// verify checks that an approval is genuine and covers this request. It takes
+// nothing from the budget: a request refused after this point — by the rate
+// limiter, or because the signing log is unavailable — must not consume an
+// institution's allowance for a signature that was never released.
+func (a *approvals) verify(signed SignedApproval, institutionID, environment, purpose,
+	requestedBy string) (Approval, error) {
 	if strings.TrimSpace(signed.Signed) == "" || strings.TrimSpace(signed.Sig) == "" {
-		return refuse(ReasonApprovalMissing,
+		return Approval{}, refuse(ReasonApprovalMissing,
 			"this agent requires an institution-signed approval for every signature")
 	}
 	object, err := base64.RawURLEncoding.DecodeString(signed.Signed)
 	if err != nil || len(object) == 0 || len(object) > maxObjectBytes {
-		return refuse(ReasonApprovalInvalid, "the approval object is not base64url of at most %d bytes", maxObjectBytes)
+		return Approval{}, refuse(ReasonApprovalInvalid,
+			"the approval object is not base64url of at most %d bytes", maxObjectBytes)
 	}
 	// The same rule the agent applies to what it signs: only canonical bytes,
 	// never a rebuilt object.
 	canonical, err := canonjson.Canonicalize(object)
 	if err != nil || string(canonical) != string(object) {
-		return refuse(ReasonApprovalInvalid, "the approval object is not in canonical form")
+		return Approval{}, refuse(ReasonApprovalInvalid, "the approval object is not in canonical form")
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(signed.Sig)
 	if err != nil {
-		return refuse(ReasonApprovalInvalid, "the approval signature is not base64url")
+		return Approval{}, refuse(ReasonApprovalInvalid, "the approval signature is not base64url")
 	}
 	if len(a.key) != ed25519.PublicKeySize {
-		return refuse(ReasonApprovalMissing, "this agent has no institution approval key to check against")
+		return Approval{}, refuse(ReasonApprovalMissing, "this agent has no institution approval key to check against")
 	}
 	if !ed25519.Verify(a.key, object, sig) {
-		return refuse(ReasonApprovalInvalid, "the approval is not signed by this institution's approval key")
+		return Approval{}, refuse(ReasonApprovalInvalid, "the approval is not signed by this institution's approval key")
 	}
 
 	var obj signing.Object
 	if err := json.Unmarshal(object, &obj); err != nil {
-		return refuse(ReasonApprovalInvalid, "the approval object does not parse")
+		return Approval{}, refuse(ReasonApprovalInvalid, "the approval object does not parse")
 	}
 	if obj.Ctx != signing.CtxSigningApproval {
-		return refuse(ReasonApprovalInvalid, "the approval is signed under %q, not %s",
+		return Approval{}, refuse(ReasonApprovalInvalid, "the approval is signed under %q, not %s",
 			obj.Ctx, signing.CtxSigningApproval)
 	}
 	var approval Approval
 	if err := json.Unmarshal(obj.Payload, &approval); err != nil {
-		return refuse(ReasonApprovalInvalid, "the approval payload does not parse")
+		return Approval{}, refuse(ReasonApprovalInvalid, "the approval payload does not parse")
 	}
 
 	switch {
 	case approval.InstitutionID != institutionID:
-		return refuse(ReasonApprovalScope, "the approval is for another institution")
+		return Approval{}, refuse(ReasonApprovalScope, "the approval is for another institution")
 	case approval.Environment != environment:
-		return refuse(ReasonApprovalScope, "the approval is for environment %q", approval.Environment)
+		return Approval{}, refuse(ReasonApprovalScope, "the approval is for environment %q", approval.Environment)
 	case approval.Purpose != purpose:
 		// Approving credential issuance must not also approve status lists.
-		return refuse(ReasonApprovalScope, "the approval covers %s, not %s", approval.Purpose, purpose)
+		return Approval{}, refuse(ReasonApprovalScope, "the approval covers %s, not %s", approval.Purpose, purpose)
 	case approval.RequestedBy != requestedBy:
-		return refuse(ReasonApprovalScope, "the approval is for principal %q", approval.RequestedBy)
+		return Approval{}, refuse(ReasonApprovalScope, "the approval is for principal %q", approval.RequestedBy)
 	case approval.MaxSignatures <= 0:
-		return refuse(ReasonApprovalScope, "the approval permits no signatures")
+		return Approval{}, refuse(ReasonApprovalScope, "the approval permits no signatures")
 	case strings.TrimSpace(approval.ApprovalID) == "":
-		return refuse(ReasonApprovalInvalid, "the approval has no id, so its budget cannot be counted")
+		return Approval{}, refuse(ReasonApprovalInvalid, "the approval has no id, so its budget cannot be counted")
 	}
+	if _, _, err := approval.window(); err != nil {
+		return Approval{}, err
+	}
+	return approval, nil
+}
 
-	notBefore, err1 := time.Parse(time.RFC3339, approval.NotBefore)
-	notAfter, err2 := time.Parse(time.RFC3339, approval.NotAfter)
-	if err1 != nil || err2 != nil {
-		return refuse(ReasonApprovalInvalid, "the approval's window is not RFC 3339")
+// spend takes one signature from an approval's budget. The window and the
+// count are re-checked inside one critical section, so two concurrent requests
+// cannot both take the last signature, and an approval cannot expire between
+// the check and the spend.
+func (a *approvals) spend(approval Approval) error {
+	notBefore, notAfter, err := approval.window()
+	if err != nil {
+		return err
 	}
-	if !notAfter.After(notBefore) {
-		return refuse(ReasonApprovalInvalid, "the approval's window ends before it begins")
-	}
-
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := a.now().UTC()
@@ -185,6 +193,31 @@ func (a *approvals) check(signed SignedApproval, institutionID, environment, pur
 	}
 	a.spent[approval.ApprovalID]++
 	return nil
+}
+
+// refund returns a signature to its budget, for a request that spent one and
+// then failed before the signature was released. An institution's allowance
+// counts signatures it issued, not attempts the agent abandoned.
+func (a *approvals) refund(approvalID string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.spent[approvalID] > 0 {
+		a.spent[approvalID]--
+	}
+}
+
+// window parses an approval's bounds, rejecting one that is unreadable or
+// ends before it begins.
+func (ap Approval) window() (time.Time, time.Time, error) {
+	notBefore, err1 := time.Parse(time.RFC3339, ap.NotBefore)
+	notAfter, err2 := time.Parse(time.RFC3339, ap.NotAfter)
+	if err1 != nil || err2 != nil {
+		return time.Time{}, time.Time{}, refuse(ReasonApprovalInvalid, "the approval's window is not RFC 3339")
+	}
+	if !notAfter.After(notBefore) {
+		return time.Time{}, time.Time{}, refuse(ReasonApprovalInvalid, "the approval's window ends before it begins")
+	}
+	return notBefore, notAfter, nil
 }
 
 // Spent reports how much of an approval has been used, for an operator.

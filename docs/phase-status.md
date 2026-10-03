@@ -815,7 +815,72 @@ signature to another presentation, because the thing being approved *is* the cha
         `webhook-send` job, and the router is given the announcer so a notice announces itself. Worth
         recording because the note claiming completion was written before any of that was true — the
         exact "reads as done" failure this project keeps catching elsewhere.
-- [ ] P2.2 HPKE push, P2.5 step-up, P2.7 observability, P2.9 Phase 1B's debts.
+- [x] **P2.9 part 1 — an institution's approval for each signature** (OD-17, closing R-21).
+      Until now the agent's `Authorization` was metadata the *caller* supplied, and the caller is the
+      platform. A compromised platform could ask an institution's agent to sign anything that fitted
+      a schema, and the only defence was reconciliation afterwards — detection, not prevention, which
+      is exactly what R-21 recorded.
+      - **The agent verifies approvals and cannot mint them.** `institution_approval` is the one
+        purpose a signing agent never holds, bound to `ukyc/signing-approval/v1` and to nothing else,
+        so a credential key cannot mint an approval and an approval key cannot sign a credential. The
+        institution keeps the private half where the platform has no connection to it and gives the
+        agent only the public half. An approval the agent could mint would be worth nothing, because
+        the platform is what asks the agent for signatures — the test that holds this line asserts
+        the agent **refuses to sign the approval context at all**.
+      - **A window and a budget, not a per-credential signature.** A bank issuing thousands cannot
+        approve each one by hand, and pretending otherwise produces a control nobody operates and
+        everybody bypasses. What it buys is a bound: a compromised platform can forge only inside a
+        window the institution opened, only as many as it allowed, and every one lands in the signing
+        log — which now records **which approval** each signature was taken under, so reconciliation
+        can ask "under what permission?" and not only "did we issue this?". The field is `omitempty`,
+        so existing records' hashes are unchanged.
+      - **Verified before the rate limiter, spent after it.** An unapproved caller must not be able to
+        exhaust the limit, or refusing it would itself be the denial of service. And an approval is
+        not consumed by a request the limiter then refuses: anything failing after the budget is taken
+        refunds it, because an allowance counts signatures the agent released, not attempts it
+        abandoned.
+      - An empty `ApprovalKey` keeps the Phase 1 behaviour and is recorded as the weaker position it
+        is. An approval key on a *trust* agent is refused at construction: the platform's own agent
+        has no institution standing outside it to grant permission.
+- [ ] **P2.9 remainder:** epoch KEKs (R-18), retention configuration, abusive-revocation detection
+      (TH-19), reviewer read quotas (TH-21), rotation-delay and quorum enforcement, `govulncheck` and
+      image scanning, R-23/R-24.
+- [ ] P2.2 HPKE push, P2.5 step-up, P2.7 observability.
+
+### Two tests that were measuring the database, not the code
+
+Both surfaced by running the suite against a **rebuilt development database**, and both would have
+failed eventually on CI or on a demo machine for no visible reason.
+
+- **Settling was bounded by a step count.** Four drive loops advanced a session a fixed number of
+  times — 50, 50, 60 — and called it stuck when the count ran out, which makes the assertion depend
+  on how fast the database is. Under contention `WaitingRaced` recurs and burns the budget without
+  the session being stuck at all. They now count only attempts that neither moved the session nor ran
+  a check, so they measure progress rather than speed; a generous absolute cap still fails a genuine
+  livelock rather than hanging.
+- **A consent was selected by position.** A transfer carries two consent rows — the disclosure the
+  holder answers, and the standing update permission offered beside it, which is DENIED whenever the
+  holder does not opt in. Six queries across three test files selected on `transfer_session_id`
+  alone and took whichever row the database yielded first; on the rebuilt database that order changed
+  and `TestACancelledTransferTakesItsConsentWithIt` read the wrong consent. They now name the consent
+  they mean through `consent.TypeTransferDisclosure`, so renaming the enum cannot silently
+  reintroduce it. The e2e tests already did this correctly — the flaw was confined to the transfer
+  unit tests. Same lesson as the reuse drill in Sprint 1.9: select by type, never by position.
+
+### Development environment
+
+- **The repository moved to `~/dev/ukyc`.** It had been under `~/Desktop`, which macOS iCloud syncs.
+  On 2026-10-03 that sync created ~180 conflict duplicates (`approval 2.go`, `internal 2/`, a copy of
+  every migration) and deleted ~70 tracked files mid-session. `.git` survived and every duplicate
+  proved byte-identical to committed content, so nothing was lost — but only because the work had
+  just been pushed. A git repository does not belong in an iCloud-synced folder.
+- **All branches are on GitHub.** Sprints 1.5–1.9 and the Phase 2 branch had never been pushed; they
+  are now, and no commit exists only on this machine.
+- **The development database was rebuilt** from the 42 migrations: 5315 MB → 12 MB. Every row was
+  test residue — 36,544 tenants over three days, all created by tests that make their own. The
+  rebuilt schema was dumped and diffed against the old one: identical once Postgres's OID-derived
+  trigger-name suffixes are normalised. The underlying leak (each run leaves its tenant behind) is
+  not fixed, and is logged as hygiene work.
 
 ## Decisions Log
 
