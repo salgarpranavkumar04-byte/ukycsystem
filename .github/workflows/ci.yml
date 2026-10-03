@@ -140,3 +140,30 @@ jobs:
 
       - name: Docker build sanity check
         run: docker build -f services/api-gateway/Dockerfile -t ukyc-api-gateway:ci .
+
+      # Supply chain (P2.9, tech stack §45). Both of these fail the build.
+      #
+      # A known vulnerability in a dependency is not a finding to triage later:
+      # the whole value of a scanner that runs on every push is that the answer
+      # arrives while the change is still in somebody's head.
+      - name: govulncheck
+        working-directory: services/api-gateway
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          # Reports only vulnerabilities in code paths this module actually
+          # reaches, so the result is "we are affected", not "a CVE exists
+          # somewhere in the dependency tree". The second is noise, and noise is
+          # what teaches people to ignore a scanner.
+          govulncheck ./...
+
+      - name: Image scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ukyc-api-gateway:ci
+          format: table
+          # The build is the gateway's own image, scanned after it is built, so
+          # this covers the base image and everything the Dockerfile installs —
+          # which govulncheck cannot see, because none of it is Go code.
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"

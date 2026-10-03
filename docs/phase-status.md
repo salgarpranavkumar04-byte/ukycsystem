@@ -842,9 +842,20 @@ signature to another presentation, because the thing being approved *is* the cha
       - An empty `ApprovalKey` keeps the Phase 1 behaviour and is recorded as the weaker position it
         is. An approval key on a *trust* agent is refused at construction: the platform's own agent
         has no institution standing outside it to grant permission.
+- [x] **P2.9 supply-chain scanning.** `govulncheck` and a Trivy image scan in CI, both failing the
+      build. A known vulnerability in a dependency is not a finding to triage later: the value of a
+      scanner on every push is that the answer arrives while the change is still in somebody's head.
+      - **Symbol-level, not module-level**, and the first run shows why. The module tree carries
+        GO-2026-5932 in `golang.org/x/crypto`, **fixed in: N/A** — there is no upgrade that resolves
+        it, and nothing in this codebase calls it. A module-level scanner would fail every build with
+        nothing anyone could do about it, which is exactly the noise that teaches people to ignore a
+        scanner. `govulncheck` reports what is reachable, so the answer is "we are affected", not "a
+        CVE exists somewhere".
+      - The image scan runs against the gateway's own image after it is built, so it covers the base
+        image and everything the Dockerfile installs — none of which is Go code and none of which
+        `govulncheck` can see.
 - [ ] **P2.9 remainder:** epoch KEKs (R-18), retention configuration, abusive-revocation detection
-      (TH-19), reviewer read quotas (TH-21), rotation-delay and quorum enforcement, `govulncheck` and
-      image scanning, R-23/R-24.
+      (TH-19), reviewer read quotas (TH-21), rotation-delay and quorum enforcement, R-23/R-24.
 - [x] **P2.2 HPKE push delivery.** The relier is sent the package instead of collecting it — and can
       still collect it, whatever the push does.
       - **The crypto** (`internal/crypto/hpke`, RFC 9180 via `cloudflare/circl`, to the §22.11
