@@ -499,7 +499,11 @@ func (s *Stack) drain(t testing.TB, name string, handlers map[string]outbox.Hand
 			Level: slog.LevelWarn}))}, handlers)
 	must(t, err)
 	handled := 0
-	for range 50 {
+	// Every round here handles at least one message, or the loop returns, so
+	// the cap bounds the *volume* of queued work rather than the time taken.
+	// It is generous for the same reason DriveErr's is: a batch that is slow
+	// is not a batch that is stuck, and the failure says which it was.
+	for range maxAttempts {
 		n, err := worker.RunOnce(context.Background())
 		must(t, err)
 		handled += n
@@ -508,7 +512,8 @@ func (s *Stack) drain(t testing.TB, name string, handlers map[string]outbox.Hand
 			return handled
 		}
 	}
-	t.Fatal("testenv: the outbox did not drain")
+	t.Fatalf("testenv: the %s outbox still had work after %d rounds (%d messages handled)",
+		name, maxAttempts, handled)
 	return handled
 }
 
@@ -720,12 +725,31 @@ func (s *Stack) Drive(t testing.TB, tn Tenant, sessionID uuid.UUID) onboarding.S
 	return step
 }
 
+// idleAttempts is how many attempts in a row may make no progress before a
+// session is called stuck; maxAttempts stops a genuine livelock from hanging.
+const (
+	idleAttempts = 20
+	maxAttempts  = 500
+)
+
 // DriveErr is Drive, returning the error an advance met instead of failing on
 // it: for tests of what stops a session.
 func (s *Stack) DriveErr(t testing.TB, tn Tenant, sessionID uuid.UUID) (onboarding.Step, error) {
 	t.Helper()
 	ctx := context.Background()
-	for range 50 {
+	// Settling is bounded by *progress*, not by a fixed number of steps.
+	//
+	// A step budget makes the test depend on how fast the database is: under
+	// load an advance can be raced by another worker, or a check can take long
+	// enough that the budget runs out before the session settles. That is a
+	// failure which says nothing about the code — and it happened, twice, on a
+	// development database carrying two million rows of test residue.
+	//
+	// So only an attempt that neither moved the session nor ran a check counts
+	// against the budget. The absolute cap is still there, generously, so a
+	// session that genuinely never settles fails instead of hanging.
+	idle := 0
+	for attempt := 0; idle < idleAttempts && attempt < maxAttempts; attempt++ {
 		outstanding, err := verification.OutstandingChecks(ctx, s.Pool, tn.ID, sessionID)
 		must(t, err)
 		for _, ref := range outstanding {
@@ -738,8 +762,13 @@ func (s *Stack) DriveErr(t testing.TB, tn Tenant, sessionID uuid.UUID) (onboardi
 		if !step.Moved() && step.Waiting != onboarding.WaitingForChecks && step.Waiting != onboarding.WaitingRaced {
 			return step, nil
 		}
+		if step.Moved() || len(outstanding) > 0 {
+			idle = 0
+			continue
+		}
+		idle++
 	}
-	t.Fatal("the session did not settle")
+	t.Fatalf("the session made no progress in %d consecutive attempts", idleAttempts)
 	return onboarding.Step{}, nil
 }
 
