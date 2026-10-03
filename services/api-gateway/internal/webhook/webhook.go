@@ -53,6 +53,14 @@ const (
 	EventChangeNotification = "change-notification.available"
 	// EventDeliveryAvailable is a transfer whose claims are ready to retrieve.
 	EventDeliveryAvailable = "delivery.available"
+	// EventDeliveryPush is an endpoint that wants the sealed package itself
+	// rather than a notice that one is waiting (P2.2).
+	//
+	// A separate kind from delivery.available on purpose: that one carries a
+	// notice with no personal data in it, this one carries claims sealed to the
+	// institution's own key, and an institution should be able to say yes to
+	// one without saying yes to the other.
+	EventDeliveryPush = "delivery.push"
 )
 
 // EventTypes is every announceable kind.
@@ -60,8 +68,32 @@ func EventTypes() []string {
 	return []string{EventNotice, EventChangeNotification, EventDeliveryAvailable}
 }
 
-// KnownEvent reports whether a type is announceable. An endpoint registering an
-// unknown one is refused rather than silently never notified.
+// SubscribableEvents is what an endpoint may ask for. It is deliberately wider
+// than EventTypes: a push is something an endpoint can be sent, but it is not a
+// notification and the builder must never try to make one.
+//
+// The distinction is not pedantry. A notification is asserted to carry no
+// personal data, and a test walks every announceable event to prove it. A push
+// carries claims sealed to the institution's key. Keeping one list for both
+// would mean a package could one day be built through the path that promises
+// there is nothing sensitive in it.
+func SubscribableEvents() []string {
+	return append(EventTypes(), EventDeliveryPush)
+}
+
+// Subscribable reports whether an endpoint may ask for a kind.
+func Subscribable(t string) bool {
+	for _, known := range SubscribableEvents() {
+		if known == t {
+			return true
+		}
+	}
+	return false
+}
+
+// KnownEvent reports whether a type is announceable — whether the builder may
+// make a notification of it. An endpoint registering an unknown one is refused
+// rather than silently never notified.
 func KnownEvent(t string) bool {
 	for _, known := range EventTypes() {
 		if known == t {

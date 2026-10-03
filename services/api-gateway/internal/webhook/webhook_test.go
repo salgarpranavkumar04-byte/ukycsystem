@@ -186,3 +186,26 @@ func TestTheHeadersCarryTheSignatureAndNonce(t *testing.T) {
 		t.Fatal("the nonce header does not match the body's")
 	}
 }
+
+// A push is something an endpoint may ask for, and is not a notification. The
+// builder must refuse to make one: a notification is asserted to carry no
+// personal data, and a pushed package carries claims. One list for both is how
+// a package would one day be built through the path that promises there is
+// nothing sensitive in it.
+func TestAPushIsSubscribableButNotAnnounceable(t *testing.T) {
+	if !webhook.Subscribable(webhook.EventDeliveryPush) {
+		t.Fatal("an endpoint cannot ask to be sent packages")
+	}
+	if webhook.KnownEvent(webhook.EventDeliveryPush) {
+		t.Fatal("a package counts as an announceable notification")
+	}
+	for _, e := range webhook.EventTypes() {
+		if !webhook.Subscribable(e) {
+			t.Errorf("%s is announceable but an endpoint may not ask for it", e)
+		}
+	}
+	b := builder(t)
+	if _, err := b.Build(webhook.EventDeliveryPush, uuid.New(), 1); err == nil {
+		t.Fatal("the builder made a notification out of a package kind")
+	}
+}

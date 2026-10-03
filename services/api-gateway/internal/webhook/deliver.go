@@ -155,9 +155,9 @@ func (e *Endpoints) Register(ctx context.Context, tenantID, institutionID uuid.U
 			"an endpoint names the events it wants; none means none")
 	}
 	for _, t := range eventTypes {
-		if !KnownEvent(t) {
+		if !Subscribable(t) {
 			return uuid.Nil, fsm.PreconditionFailed(ReasonUnknownEvent,
-				"%q is not an announceable event", t)
+				"%q is not an event an endpoint may ask for", t)
 		}
 	}
 	if e.app == nil {
