@@ -278,11 +278,13 @@ var Machine = fsm.MustNew(fsm.Definition[State]{
 			Trigger: TriggerStepUpSubmitted,
 			From:    []State{StateStepUpRequired},
 			To:      StateScoring,
-			Actors:  []fsm.ActorKind{fsm.ActorInstitution},
+			Actors:  []fsm.ActorKind{fsm.ActorService},
 			Event:   "VerificationStepUpSubmitted",
 			Audit:   "STEP_UP_SUBMITTED",
-			Doc: "The customer supplied what was asked for, through the institution's own channel; " +
-				"the prior ScoreResult is superseded, not replaced.",
+			Doc: "The customer supplied what was asked for and the platform scores again. The actor " +
+				"is the platform because the platform is what noticed: the institution's own act is " +
+				"the check it asked for, audited immediately before. Attributing this step to the " +
+				"institution would credit it with a moment it was not present for.",
 		},
 		{
 			Trigger: TriggerRescore,

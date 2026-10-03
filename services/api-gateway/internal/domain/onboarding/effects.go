@@ -479,21 +479,21 @@ func somethingNewSince(sessionID uuid.UUID) func(context.Context, pgx.Tx, applie
 	}
 }
 
-// SubmitStepUp sends a session back to scoring once the customer has supplied
+// submitStepUp sends a session back to scoring once the customer has supplied
 // what the policy asked for.
 //
-// It is the institution's act and not a reviewer's: the evidence arrives
-// through the institution's own channel, the same way the first evidence did,
-// and nobody on the platform has looked at this session. It takes the same
-// guard as a re-score, for the same reason.
-func (o *Orchestrator) SubmitStepUp(ctx context.Context, tenantID, sessionID uuid.UUID,
-	submittedBy, commandID string) (Step, error) {
-	s, err := o.load(ctx, o.DB, tenantID, sessionID)
-	if err != nil {
-		return Step{}, err
-	}
+// It is driven by the platform rather than called by the institution. The
+// institution asks for the check it wants run again and is done; the evidence
+// arrives when the provider answers, which may be minutes later, and making the
+// institution poll for a moment the platform can see for itself would be asking
+// it to do the platform's waiting.
+//
+// It takes the same guard as a re-score, which is also what decides whether
+// there is anything to do yet: nothing new means the customer has not answered,
+// and the session goes on waiting for them.
+func (o *Orchestrator) submitStepUp(ctx context.Context, s session, commandID string) (Step, error) {
 	var to verification.State
-	err = o.App.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
+	err := o.App.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
 		if err := u.Lock(ctx, sessionLock(s)); err != nil {
 			return err
 		}
@@ -503,7 +503,7 @@ func (o *Orchestrator) SubmitStepUp(ctx context.Context, tenantID, sessionID uui
 			Guard: somethingNewSince(s.id),
 			Command: applier.Command{
 				Trigger:   verification.TriggerStepUpSubmitted,
-				Actor:     applier.Actor{Kind: fsm.ActorInstitution, ID: submittedBy},
+				Actor:     o.service(),
 				CommandID: commandID, PolicyVersion: s.planVersion,
 			},
 		})

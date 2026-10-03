@@ -31,6 +31,11 @@ var bodies = map[string]any{
 		"capture_ref": "intruder:capture:" + uuid.NewString()},
 	"POST /api/v1/verification-sessions/{session_id}/manual-review-resolutions": map[string]any{
 		"resolution": "VERIFIED", "reason_codes": []string{"INTRUDER"}},
+	// A check id that belongs to nobody: the route must refuse on the session
+	// it names, not on the check being absent, or an intruder could tell a
+	// real session from an imaginary one by which error came back.
+	"POST /api/v1/verification-sessions/{session_id}/step-up-submissions": map[string]any{
+		"check_id": uuid.NewString()},
 	"POST /api/v1/verification-sessions/{session_id}/cancel":                        nil,
 	"POST /api/v1/ovds/{ovd_id}/claims:read":                                        map[string]any{"purpose_of_use": "CDD_REVIEW"},
 	"POST /api/v1/identity-blocks/{block_id}/claims:read":                           map[string]any{"purpose_of_use": "CDD_REVIEW"},

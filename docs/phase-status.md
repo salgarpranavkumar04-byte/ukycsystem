@@ -932,7 +932,16 @@ signature to another presentation, because the thing being approved *is* the cha
         printing what `Advance` was swallowing rather than by guessing: a conflict looks like
         WaitingRaced with no error from outside. A schema rule and a code rule that say the same thing
         have to change together.
-- [ ] P2.5 remainder: the route an institution calls to submit step-up evidence.
+      - **One call, and the platform finishes it.** `POST /verification-sessions/{id}/step-up-submissions`
+        names the check the customer answered again; the platform runs it and scores the session again
+        once the evidence lands. There is no second call, because making an institution poll for a
+        moment the platform can see for itself would be asking it to do the platform's waiting — the
+        same reason webhooks and pushes are sent from jobs rather than from the request that caused
+        them.
+      - **The transition is the platform's, and says so.** Attributing it to the institution would
+        credit it with a moment it was not present for. The audit chain already tells the true story
+        in three records: the institution asked for the check, the evidence was recorded, the platform
+        scored again. Each actor is named for what it actually did.
 - [ ] P2.7 observability.
 
 ### Two tests that were measuring the database, not the code

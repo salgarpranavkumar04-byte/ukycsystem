@@ -2483,6 +2483,12 @@ type StatusListView struct {
 	SignedBytes string `json:"signed_bytes"`
 }
 
+// StepUpSubmissionRequest defines model for StepUpSubmissionRequest.
+type StepUpSubmissionRequest struct {
+	// CheckId The check to run again as its next attempt, inside its attempt cap.
+	CheckId openapi_types.UUID `json:"check_id"`
+}
+
 // SubmitCaptureRequest defines model for SubmitCaptureRequest.
 type SubmitCaptureRequest struct {
 	// CaptureRef The institution channel's reference for the capture. Capture challenges bind it from Phase 1B.
@@ -3075,6 +3081,11 @@ type PullSourceDocumentParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// SubmitStepUpEvidenceParams defines parameters for SubmitStepUpEvidence.
+type SubmitStepUpEvidenceParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
 // RegisterWebhookEndpointParams defines parameters for RegisterWebhookEndpoint.
 type RegisterWebhookEndpointParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
@@ -3212,6 +3223,9 @@ type ResolveManualReviewJSONRequestBody = ManualReviewResolutionRequest
 
 // PullSourceDocumentJSONRequestBody defines body for PullSourceDocument for application/json ContentType.
 type PullSourceDocumentJSONRequestBody = PullSourceDocumentRequest
+
+// SubmitStepUpEvidenceJSONRequestBody defines body for SubmitStepUpEvidence for application/json ContentType.
+type SubmitStepUpEvidenceJSONRequestBody = StepUpSubmissionRequest
 
 // RegisterWebhookEndpointJSONRequestBody defines body for RegisterWebhookEndpoint for application/json ContentType.
 type RegisterWebhookEndpointJSONRequestBody = WebhookEndpointRegistration
@@ -3455,6 +3469,9 @@ type ServerInterface interface {
 	// PullSourceDocument Pull a signed document from a source; uses the session's SOURCE_DOCUMENT_FETCH consent
 	// (POST /api/v1/verification-sessions/{session_id}/ovd-sources)
 	PullSourceDocument(w http.ResponseWriter, r *http.Request, sessionId SessionId, params PullSourceDocumentParams)
+	// SubmitStepUpEvidence Run a check again for a session the policy asked the customer to add to
+	// (POST /api/v1/verification-sessions/{session_id}/step-up-submissions)
+	SubmitStepUpEvidence(w http.ResponseWriter, r *http.Request, sessionId SessionId, params SubmitStepUpEvidenceParams)
 	// ListWebhookEndpoints An institution's own webhook endpoints
 	// (GET /api/v1/webhook-endpoints)
 	ListWebhookEndpoints(w http.ResponseWriter, r *http.Request)
@@ -7367,6 +7384,60 @@ func (siw *ServerInterfaceWrapper) PullSourceDocument(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// SubmitStepUpEvidence operation middleware
+func (siw *ServerInterfaceWrapper) SubmitStepUpEvidence(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "session_id" -------------
+	var sessionId SessionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "session_id", r.PathValue("session_id"), &sessionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "session_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SubmitStepUpEvidenceParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SubmitStepUpEvidence(w, r, sessionId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListWebhookEndpoints operation middleware
 func (siw *ServerInterfaceWrapper) ListWebhookEndpoints(w http.ResponseWriter, r *http.Request) {
 
@@ -7622,6 +7693,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/captures", wrapper.SubmitCapture)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/checks", wrapper.ListSessionChecks)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/manual-review-resolutions", wrapper.ResolveManualReview)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/step-up-submissions", wrapper.SubmitStepUpEvidence)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/cancel", wrapper.CancelVerificationSession)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/ovds/{ovd_id}", wrapper.GetOvd)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/ovds/{ovd_id}/claims:read", wrapper.ReadOvdClaims)
@@ -10848,6 +10920,47 @@ func (response PullSourceDocumentdefaultJSONResponse) VisitPullSourceDocumentRes
 	return err
 }
 
+type SubmitStepUpEvidenceRequestObject struct {
+	SessionId SessionId `json:"session_id"`
+	Params    SubmitStepUpEvidenceParams
+	Body      *SubmitStepUpEvidenceJSONRequestBody
+}
+
+type SubmitStepUpEvidenceResponseObject interface {
+	VisitSubmitStepUpEvidenceResponse(w http.ResponseWriter) error
+}
+
+type SubmitStepUpEvidence202JSONResponse VerificationSessionView
+
+func (response SubmitStepUpEvidence202JSONResponse) VisitSubmitStepUpEvidenceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SubmitStepUpEvidencedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response SubmitStepUpEvidencedefaultJSONResponse) VisitSubmitStepUpEvidenceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListWebhookEndpointsRequestObject struct {
 }
 
@@ -11240,6 +11353,9 @@ type StrictServerInterface interface {
 	// PullSourceDocument Pull a signed document from a source; uses the session's SOURCE_DOCUMENT_FETCH consent
 	// (POST /api/v1/verification-sessions/{session_id}/ovd-sources)
 	PullSourceDocument(ctx context.Context, request PullSourceDocumentRequestObject) (PullSourceDocumentResponseObject, error)
+	// SubmitStepUpEvidence Run a check again for a session the policy asked the customer to add to
+	// (POST /api/v1/verification-sessions/{session_id}/step-up-submissions)
+	SubmitStepUpEvidence(ctx context.Context, request SubmitStepUpEvidenceRequestObject) (SubmitStepUpEvidenceResponseObject, error)
 	// ListWebhookEndpoints An institution's own webhook endpoints
 	// (GET /api/v1/webhook-endpoints)
 	ListWebhookEndpoints(ctx context.Context, request ListWebhookEndpointsRequestObject) (ListWebhookEndpointsResponseObject, error)
@@ -13633,6 +13749,40 @@ func (sh *strictHandler) PullSourceDocument(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PullSourceDocumentResponseObject); ok {
 		if err := validResponse.VisitPullSourceDocumentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SubmitStepUpEvidence operation middleware
+func (sh *strictHandler) SubmitStepUpEvidence(w http.ResponseWriter, r *http.Request, sessionId SessionId, params SubmitStepUpEvidenceParams) {
+	var request SubmitStepUpEvidenceRequestObject
+
+	request.SessionId = sessionId
+	request.Params = params
+
+	var body SubmitStepUpEvidenceJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SubmitStepUpEvidence(ctx, request.(SubmitStepUpEvidenceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SubmitStepUpEvidence")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SubmitStepUpEvidenceResponseObject); ok {
+		if err := validResponse.VisitSubmitStepUpEvidenceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

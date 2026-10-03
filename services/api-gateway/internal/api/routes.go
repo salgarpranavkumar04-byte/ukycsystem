@@ -73,6 +73,7 @@ var Routes = map[string]RouteSpec{
 	"POST /api/v1/verification-sessions/{session_id}/captures":                  {Action: authz.ActionCheckSubmit, Idempotent: true, Object: true},
 	"GET /api/v1/verification-sessions/{session_id}/checks":                     {Action: authz.ActionSessionRead, Object: true},
 	"POST /api/v1/verification-sessions/{session_id}/manual-review-resolutions": {Action: authz.ActionReviewResolve, Idempotent: true, Object: true},
+	"POST /api/v1/verification-sessions/{session_id}/step-up-submissions":       {Action: authz.ActionCheckSubmit, Idempotent: true, Object: true},
 	"POST /api/v1/verification-sessions/{session_id}/cancel":                    {Action: authz.ActionSessionCancel, Idempotent: true, Object: true},
 
 	"GET /api/v1/ovds/{ovd_id}":              {Action: authz.ActionSessionRead, Object: true},

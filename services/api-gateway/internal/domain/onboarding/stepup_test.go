@@ -12,7 +12,6 @@ import (
 	"ukyc/services/api-gateway/internal/domain/policy"
 	"ukyc/services/api-gateway/internal/domain/scoring"
 	"ukyc/services/api-gateway/internal/domain/verification"
-	"ukyc/services/api-gateway/internal/kernel/fsm"
 )
 
 // stepUpPolicy asks the customer for more rather than queueing a human,
@@ -72,10 +71,12 @@ func TestAStepUpAsksTheCustomerAndTheirAnswerDecidesIt(t *testing.T) {
 		t.Fatalf("the decision was %s, want STEP_UP_REQUIRED", firstDecision.Decision.Outcome)
 	}
 
-	// Submitting nothing is not submitting: the guard that stops a reviewer
-	// re-rolling a score stops an institution doing it too.
-	if _, err := e.orch.SubmitStepUp(ctx, e.tenantID, c.SessionID, "inst_channel", uuid.NewString()); !fsm.IsCode(err, fsm.CodePreconditionFailed) {
-		t.Fatalf("a step-up was accepted with nothing new: %v", err)
+	// Driving it again while the customer has not answered changes nothing:
+	// the guard that stops a reviewer re-rolling a score is what distinguishes
+	// "they answered" from "we looked again".
+	if again := e.drive(t, c.SessionID); again.To != verification.StateStepUpRequired ||
+		again.Waiting != onboarding.WaitingForStepUp {
+		t.Fatalf("a session with nothing new moved to %s waiting for %q", again.To, again.Waiting)
 	}
 
 	// The customer tries again, and this time the capture is clear.
@@ -83,12 +84,9 @@ func TestAStepUpAsksTheCustomerAndTheirAnswerDecidesIt(t *testing.T) {
 	must(t, e.orch.RequestCheck(ctx, e.tenantID, c.SessionID, verification.EvidenceLiveness, capture, uuid.NewString()))
 	e.runOnly(t, c.SessionID, verification.EvidenceLiveness)
 
-	if step, err := e.orch.SubmitStepUp(ctx, e.tenantID, c.SessionID, "inst_channel", uuid.NewString()); err != nil ||
-		step.To != verification.StateScoring {
-		t.Fatalf("SubmitStepUp: %+v %v", step, err)
-	}
+	// Nobody tells the platform the customer answered; it notices.
 	if step := e.drive(t, c.SessionID); step.To != verification.StateVerified {
-		t.Fatalf("after the step-up the session is %s", step.To)
+		t.Fatalf("after the customer answered the session is %s", step.To)
 	}
 
 	// The history is append-only: the step-up superseded, it did not edit.

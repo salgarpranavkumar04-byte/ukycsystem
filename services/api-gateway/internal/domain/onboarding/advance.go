@@ -104,9 +104,18 @@ func (o *Orchestrator) advance(ctx context.Context, s session) (Step, error) {
 	case verification.StateManualReview:
 		return o.finishReview(ctx, s)
 	case verification.StateStepUpRequired:
-		// Nothing the platform can do: the next move is the customer's, made
-		// through the institution's own channel.
-		return stay(WaitingForStepUp)
+		// The customer's answer arrives as ordinary evidence, through whatever
+		// check the institution asked to run again. When it has, the platform
+		// scores again; until then the session waits for them.
+		//
+		// The guard inside submitStepUp is what tells the two apart, so there
+		// is one definition of "something new" rather than a second copy here
+		// that could disagree with it.
+		step, err := o.submitStepUp(ctx, s, step(s, string(verification.TriggerStepUpSubmitted)))
+		if fsm.IsCode(err, fsm.CodePreconditionFailed) {
+			return stay(WaitingForStepUp)
+		}
+		return step, err
 	}
 	return stay(WaitingNothing)
 }
