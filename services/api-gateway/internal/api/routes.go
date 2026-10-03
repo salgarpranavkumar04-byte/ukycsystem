@@ -204,32 +204,37 @@ func Protect(o ProtectOptions) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			route := httpapi.RouteFrom(r.Context())
-			spec, ok := Routes[route]
-			if !ok {
-				// A route the contract generated but nobody classified. Serving
-				// it unprotected is the failure this table exists to prevent.
-				httpapi.Write(w, r, logger, httpapi.Errorf(httpapi.CodeInternal, "this route has no protection rule"))
-				return
-			}
-			if spec.Public {
-				next.ServeHTTP(w, r)
-				return
-			}
-			if spec.IsHolder() {
-				protectHolder(o, spec, next).ServeHTTP(w, r)
-				return
-			}
-			if authn == nil || (spec.Idempotent && store == nil) {
-				httpapi.Write(w, r, logger, httpapi.Errorf(httpapi.CodeDependencyUnavailable, "the API is not configured"))
-				return
-			}
-			h := next
-			if spec.Idempotent {
-				h = httpapi.Idempotent(store, logger)(h)
-			}
-			h = httpapi.Authorize(spec.Action, logger)(h)
-			h = httpapi.Authenticate(authn, logger)(h)
-			h.ServeHTTP(w, r)
+			// Traced wraps every decision below, so a request refused by
+			// authentication is as followable as one that succeeded — the
+			// refusals are usually what an operator is looking for.
+			httpapi.Traced(route, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				spec, ok := Routes[route]
+				if !ok {
+					// A route the contract generated but nobody classified. Serving
+					// it unprotected is the failure this table exists to prevent.
+					httpapi.Write(w, r, logger, httpapi.Errorf(httpapi.CodeInternal, "this route has no protection rule"))
+					return
+				}
+				if spec.Public {
+					next.ServeHTTP(w, r)
+					return
+				}
+				if spec.IsHolder() {
+					protectHolder(o, spec, next).ServeHTTP(w, r)
+					return
+				}
+				if authn == nil || (spec.Idempotent && store == nil) {
+					httpapi.Write(w, r, logger, httpapi.Errorf(httpapi.CodeDependencyUnavailable, "the API is not configured"))
+					return
+				}
+				h := next
+				if spec.Idempotent {
+					h = httpapi.Idempotent(store, logger)(h)
+				}
+				h = httpapi.Authorize(spec.Action, logger)(h)
+				h = httpapi.Authenticate(authn, logger)(h)
+				h.ServeHTTP(w, r)
+			}), w, r)
 		})
 	}
 }

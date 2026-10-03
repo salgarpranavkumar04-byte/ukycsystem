@@ -2,8 +2,13 @@ package logging
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"testing"
+
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
+	"ukyc/services/api-gateway/internal/tracing"
 )
 
 func TestPIIScrubbing(t *testing.T) {
@@ -56,5 +61,46 @@ func TestTheLogLevelIsApplied(t *testing.T) {
 	}
 	if _, err := ParseLevel("verbose"); err == nil {
 		t.Fatal("an unknown level was accepted")
+	}
+}
+
+// A log line written inside a span names the trace it belongs to, so the
+// operator who has an error message can reach the timings and the one looking
+// at a slow span can reach what it said.
+func TestALogLineNamesItsTrace(t *testing.T) {
+	exp := tracetest.NewInMemoryExporter()
+	shutdown := tracing.Install(exp, "logging-test")
+	defer func() { _ = shutdown(context.Background()) }()
+
+	var buf bytes.Buffer
+	log := NewLoggerWithWriter(&buf)
+
+	ctx, span := tracing.Start(context.Background(), "advance")
+	log.InfoContext(ctx, "something happened")
+	span.End()
+
+	var line map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &line); err != nil {
+		t.Fatalf("the log line is not JSON: %v (%s)", err, buf.String())
+	}
+	if line["trace_id"] != span.SpanContext().TraceID().String() {
+		t.Fatalf("trace_id is %v, want %s", line["trace_id"], span.SpanContext().TraceID())
+	}
+	if line["span_id"] != span.SpanContext().SpanID().String() {
+		t.Fatalf("span_id is %v, want %s", line["span_id"], span.SpanContext().SpanID())
+	}
+}
+
+// Outside a trace a line is unchanged: nothing is invented, and no empty
+// identifier is written that an operator might search for.
+func TestALogLineOutsideATraceIsUnchanged(t *testing.T) {
+	var buf bytes.Buffer
+	NewLoggerWithWriter(&buf).Info("something happened")
+	var line map[string]any
+	if err := json.Unmarshal(buf.Bytes(), &line); err != nil {
+		t.Fatalf("the log line is not JSON: %v", err)
+	}
+	if _, ok := line["trace_id"]; ok {
+		t.Fatalf("a line outside a trace carries a trace_id: %s", buf.String())
 	}
 }

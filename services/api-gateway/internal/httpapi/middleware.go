@@ -10,9 +10,13 @@ import (
 	"regexp"
 	"strings"
 
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+
 	"ukyc/services/api-gateway/internal/auth"
 	"ukyc/services/api-gateway/internal/authz"
 	"ukyc/services/api-gateway/internal/idempotency"
+	"ukyc/services/api-gateway/internal/tracing"
 )
 
 // IdempotencyKeyHeader is required on every mutating tenant endpoint (§34.1).
@@ -237,4 +241,22 @@ func Chain(h http.Handler, middleware ...func(http.Handler) http.Handler) http.H
 		h = middleware[i](h)
 	}
 	return h
+}
+
+// Traced starts a span for a request and records what came back.
+//
+// It continues the caller's trace when one arrived, so a request that crosses
+// the gateway into an agent and on to the registry keeps one trace id and can
+// be followed across all three.
+//
+// The span is named and attributed from the *registered pattern*, never the
+// request's own path: the path carries identifiers chosen by whoever sent it,
+// and a trace backend is not a place to find out what they chose.
+func Traced(pattern string, next http.Handler, w http.ResponseWriter, r *http.Request) {
+	ctx := otel.GetTextMapPropagator().Extract(r.Context(), propagation.HeaderCarrier(r.Header))
+	ctx, span := tracing.Start(ctx, pattern, tracing.Route(pattern))
+	defer span.End()
+	rec := &recorder{ResponseWriter: w, status: http.StatusOK}
+	next.ServeHTTP(rec, r.WithContext(ctx))
+	span.SetAttributes(tracing.Status(rec.status))
 }
