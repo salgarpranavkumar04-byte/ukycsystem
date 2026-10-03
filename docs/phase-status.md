@@ -793,7 +793,28 @@ signature to another presentation, because the thing being approved *is* the cha
         packages explicitly skipped it silently. A migration's consequences land in a package the
         migration did not change, so `check.sh` now pulls in the schema tests whenever an
         uncommitted migration exists, however the packages were chosen.
-- [ ] P2.3 remaining: the endpoint registration routes, and the gateway job that calls `SendDue`.
+- [x] **P2.3 complete — the registration routes and the send job.** `POST`/`GET
+      /api/v1/webhook-endpoints` and `POST /api/v1/webhook-endpoints/{id}/disable`, with
+      `webhook_endpoint.configure` as an **admin** action: registering one names a URL the platform
+      will post to, which is not something an onboarding operator should be able to add.
+      - The BOLA suite refused to skip the new object route — it demanded a request body and an
+        owned endpoint to ask about, so the route is tested on *ownership* rather than on a missing
+        object. That is the suite working as intended, and it is why `testenv` now builds the
+        endpoints store.
+      - The gateway job `webhook-send` calls `SendDue`, tenant-scoped like the others. It is only
+        scheduled where a `webhook_signing` key exists: a notification an institution cannot
+        authenticate is one it should ignore, so sending unsigned ones would be worse than sending
+        none. The endpoints store is still built without the key, so an institution can register
+        where it *would* be told.
+      - Go's router cannot take a wildcard followed by `:disable` in one segment, so the action is a
+        sub-path — the shape this codebase already uses for an action on an object.
+      - **Assembled in the running gateway**, which it was not when this entry was first written.
+        The linter caught it: two wiring helpers were unused, meaning the routes existed and nothing
+        built the store behind them. The webhook signing key comes from the trust agent the way the
+        presentation-binding key does, the endpoints store reaches the API, the deliveries reach the
+        `webhook-send` job, and the router is given the announcer so a notice announces itself. Worth
+        recording because the note claiming completion was written before any of that was true — the
+        exact "reads as done" failure this project keeps catching elsewhere.
 - [ ] P2.2 HPKE push, P2.5 step-up, P2.7 observability, P2.9 Phase 1B's debts.
 
 ## Decisions Log

@@ -165,9 +165,14 @@ var Routes = map[string]RouteSpec{
 
 	// §34.2 G: a relier's own reliance graph. No traversal, no counts: its own
 	// links for its own block, and one of its own links.
-	"GET /api/v1/reliance-links":                    {Action: authz.ActionLinkRead},
-	"GET /api/v1/reliance-links/{link_id}":          {Action: authz.ActionLinkRead, Object: true},
-	"POST /api/v1/reliance-links/{link_id}/suspend": {Action: authz.ActionLinkLifecycle, Idempotent: true, Object: true},
+	// An institution's own webhook endpoints (P2.3). Configuring one names a
+	// URL the platform will post to, so it is an admin act.
+	"POST /api/v1/webhook-endpoints":                       {Action: authz.ActionWebhookConfigure, Idempotent: true},
+	"GET /api/v1/webhook-endpoints":                        {Action: authz.ActionWebhookRead},
+	"POST /api/v1/webhook-endpoints/{endpoint_id}/disable": {Action: authz.ActionWebhookConfigure, Idempotent: true, Object: true},
+	"GET /api/v1/reliance-links":                           {Action: authz.ActionLinkRead},
+	"GET /api/v1/reliance-links/{link_id}":                 {Action: authz.ActionLinkRead, Object: true},
+	"POST /api/v1/reliance-links/{link_id}/suspend":        {Action: authz.ActionLinkLifecycle, Idempotent: true, Object: true},
 	"POST /api/v1/reliance-links/{link_id}/reinstate": {Action: authz.ActionLinkLifecycle, Idempotent: true,
 		Object: true},
 	"POST /api/v1/reliance-links/{link_id}/revoke": {Action: authz.ActionLinkLifecycle, Idempotent: true, Object: true},

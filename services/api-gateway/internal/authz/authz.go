@@ -57,6 +57,9 @@ const (
 	ActionNoticeAck        Action = "notice.acknowledge"
 	ActionLinkRead         Action = "reliance_link.read"
 	ActionLinkLifecycle    Action = "reliance_link.lifecycle"
+	// Webhook endpoints are an institution's own configuration (P2.3).
+	ActionWebhookRead      Action = "webhook_endpoint.read"
+	ActionWebhookConfigure Action = "webhook_endpoint.configure"
 	ActionAuditExport      Action = "audit.export"
 	ActionCheckpointRead   Action = "checkpoint.read"
 	ActionCheckpointAck    Action = "checkpoint.acknowledge"
@@ -155,11 +158,16 @@ var rules = map[Action]rule{
 	ActionNoticeRead: {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin, auth.RoleRelier}, doc: "§24.3 read own notices"},
 	ActionNoticeAck:  {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin, auth.RoleRelier}, doc: "§8.4 acknowledge own notice"},
 	// A relier's own graph: its links for its own blocks, and their lifecycle.
-	ActionLinkRead:       {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleRelier}, doc: "§8.6 G1/G2 read own reliance links"},
-	ActionLinkLifecycle:  {anyRole: []auth.Role{auth.RoleRelier, auth.RoleIssuerAdmin}, doc: "§30.11 suspend, reinstate or revoke own link"},
-	ActionAuditExport:    {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§24.3 export own audit"},
-	ActionCheckpointRead: {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§24.3 read own audit checkpoints"},
-	ActionCheckpointAck:  {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§30.20 acknowledge own audit checkpoint"},
+	ActionLinkRead:      {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleRelier}, doc: "§8.6 G1/G2 read own reliance links"},
+	ActionLinkLifecycle: {anyRole: []auth.Role{auth.RoleRelier, auth.RoleIssuerAdmin}, doc: "§30.11 suspend, reinstate or revoke own link"},
+	// An institution's own webhook endpoints. Configuring one is an admin act:
+	// it names a URL the platform will post to, which is not a thing an
+	// onboarding operator should be able to add.
+	ActionWebhookRead:      {anyRole: []auth.Role{auth.RoleIssuerAdmin, auth.RoleRelier}, doc: "P2.3 read own webhook endpoints"},
+	ActionWebhookConfigure: {anyRole: []auth.Role{auth.RoleIssuerAdmin}, doc: "P2.3 register or disable own webhook endpoint"},
+	ActionAuditExport:      {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§24.3 export own audit"},
+	ActionCheckpointRead:   {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§24.3 read own audit checkpoints"},
+	ActionCheckpointAck:    {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§30.20 acknowledge own audit checkpoint"},
 
 	// Reading the registry is open to every authenticated tenant: a verifier
 	// that cannot read the trust registry cannot verify anything.

@@ -14,6 +14,9 @@ import (
 	"ukyc/services/api-gateway/internal/api"
 	"ukyc/services/api-gateway/internal/auth"
 	"ukyc/services/api-gateway/internal/domain/kycchange"
+	"ukyc/services/api-gateway/internal/kernel/applier"
+	"ukyc/services/api-gateway/internal/kernel/fsm"
+	"ukyc/services/api-gateway/internal/webhook"
 )
 
 // bodies are valid request bodies for every mutating object route, so a refusal
@@ -31,6 +34,7 @@ var bodies = map[string]any{
 	"POST /api/v1/verification-sessions/{session_id}/cancel":                        nil,
 	"POST /api/v1/ovds/{ovd_id}/claims:read":                                        map[string]any{"purpose_of_use": "CDD_REVIEW"},
 	"POST /api/v1/identity-blocks/{block_id}/claims:read":                           map[string]any{"purpose_of_use": "CDD_REVIEW"},
+	"POST /api/v1/webhook-endpoints/{endpoint_id}/disable":                          map[string]any{"reason_code": "INTRUDER"},
 	"POST /api/v1/identity-blocks/{block_id}/suspend":                               map[string]any{"reason_code": "INTRUDER"},
 	"POST /api/v1/identity-blocks/{block_id}/reinstate":                             map[string]any{"reason_code": "INTRUDER"},
 	"POST /api/v1/identity-blocks/{block_id}/close":                                 map[string]any{"reason_code": "INTRUDER"},
@@ -96,14 +100,17 @@ func TestEveryObjectRouteHidesAnotherTenantsResources(t *testing.T) {
 	// notification to the institution that relied on what changed.
 	change := ownedChange(t, w, block)
 	notification := ownedNotification(t, w, link)
+	// And an endpoint of this institution's own, so the webhook route is
+	// tested on ownership rather than on a missing object.
+	endpoint := ownedWebhookEndpoint(t, w)
 	owned := map[string]string{"session_id": session, "ovd_id": ovd, "block_id": block, "checkpoint_seq": "2", "key_id": key,
 		"job_id": job, "credential_id": credential, "presentation_id": transferID, "notice_id": notice,
-		"link_id": link, "change_id": change, "notification_id": notification}
+		"link_id": link, "change_id": change, "notification_id": notification, "endpoint_id": endpoint}
 	absent := map[string]string{"session_id": uuid.NewString(), "ovd_id": uuid.NewString(), "block_id": uuid.NewString(),
 		"checkpoint_seq": "999999", "key_id": uuid.NewString() + ".credential_signing.v1", "job_id": uuid.NewString(),
 		"credential_id": uuid.NewString(), "presentation_id": uuid.NewString(), "notice_id": uuid.NewString(),
 		"link_id": uuid.NewString(), "change_id": uuid.NewString(),
-		"notification_id": uuid.NewString()}
+		"notification_id": uuid.NewString(), "endpoint_id": uuid.NewString()}
 
 	// The intruder: another tenant, every role the matrix has, and an
 	// institution that may issue and rely — so the credential and transfer
@@ -326,4 +333,23 @@ func ownedCredential(t *testing.T, w *world, session, block string) (job, creden
 		t.Fatalf("insert status list: %v", err)
 	}
 	return jobID.String(), credentialID.String()
+}
+
+// ownedWebhookEndpoint registers an endpoint for the world's own institution,
+// so the disable route can be asked about one that exists and is not the
+// intruder's.
+func ownedWebhookEndpoint(t *testing.T, w *world) string {
+	t.Helper()
+	store, err := webhook.NewEndpoints(w.stack.Pool)
+	if err != nil {
+		t.Fatalf("NewEndpoints: %v", err)
+	}
+	id, err := store.WithApplier(w.stack.App).Register(context.Background(), w.tenant.ID,
+		w.tenant.InstitutionID, "https://owner.example/ukyc/hooks",
+		[]string{webhook.EventNotice}, applier.Actor{Kind: fsm.ActorInstitution, ID: "prin_owner"},
+		uuid.NewString())
+	if err != nil {
+		t.Fatalf("register an owned endpoint: %v", err)
+	}
+	return id.String()
 }

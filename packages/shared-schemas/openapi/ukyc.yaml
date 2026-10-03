@@ -1142,6 +1142,76 @@ paths:
         '200': { $ref: '#/components/responses/HolderTransfer' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/webhook-endpoints:
+    post:
+      summary: An institution registers a webhook endpoint (P2.3)
+      description: >-
+        A webhook says only that there is something of a kind to collect, and names the route to
+        collect it from. It carries no personal data and no reason code: the thing itself is fetched
+        over this API, where the caller is already authorized and the answer already scoped to them.
+      operationId: RegisterWebhookEndpoint
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebhookEndpointRegistration' }
+      responses:
+        '201':
+          description: The endpoint is registered
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpointView' }
+        default: { $ref: '#/components/responses/Error' }
+    get:
+      summary: An institution's own webhook endpoints
+      operationId: ListWebhookEndpoints
+      responses:
+        '200':
+          description: The institution's endpoints
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [endpoints]
+                properties:
+                  endpoints:
+                    type: array
+                    items: { $ref: '#/components/schemas/WebhookEndpointView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/webhook-endpoints/{endpoint_id}/disable:
+    post:
+      summary: An institution stops one of its own endpoints
+      description: >-
+        The record stays. What an institution was told, and when it stopped being told, is part of
+        reconstructing an incident.
+      operationId: DisableWebhookEndpoint
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - name: endpoint_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason_code]
+              properties:
+                reason_code: { type: string, pattern: '^[A-Z][A-Z0-9_]*$' }
+      responses:
+        '200':
+          description: The endpoint is disabled
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpointView' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/holder/sessions/current/device-keys:register:
     post:
       summary: >
@@ -1527,6 +1597,37 @@ components:
       properties:
         signed: { description: The JCS signing object, type: object }
         sig: { description: base64url, type: string }
+    WebhookEndpointRegistration:
+      type: object
+      additionalProperties: false
+      required: [url, event_types]
+      properties:
+        url:
+          type: string
+          description: >-
+            An https URL. A webhook is an authenticated statement from the platform; over plain HTTP
+            it is a statement anyone on the path can read and replay.
+          pattern: '^https://'
+        event_types:
+          type: array
+          minItems: 1
+          description: >-
+            The events this endpoint wants. None means none: treating an empty list as "everything"
+            is how a misconfiguration becomes a firehose.
+          items:
+            enum: [notice.available, change-notification.available, delivery.available]
+
+    WebhookEndpointView:
+      type: object
+      additionalProperties: false
+      required: [endpoint_id, url, event_types, state]
+      properties:
+        endpoint_id: { type: string, format: uuid }
+        url: { type: string }
+        event_types: { type: array, items: { type: string } }
+        state: { enum: [ACTIVE, DISABLED] }
+        disabled_reason: { type: string }
+
     DeviceKeyOptions:
       type: object
       additionalProperties: false

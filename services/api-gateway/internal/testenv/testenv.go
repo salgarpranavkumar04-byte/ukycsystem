@@ -37,6 +37,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/consent"
 	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/custody"
+	"ukyc/services/api-gateway/internal/domain/holderdevice"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/kycchange"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
@@ -55,6 +56,7 @@ import (
 	"ukyc/services/api-gateway/internal/ratelimit"
 	"ukyc/services/api-gateway/internal/server"
 	"ukyc/services/api-gateway/internal/snapshot"
+	"ukyc/services/api-gateway/internal/webhook"
 )
 
 // Stack is the assembled system.
@@ -112,6 +114,12 @@ type Stack struct {
 	// platform's half: what the institutions that relied on them are told.
 	Changes      *kycchange.Changes
 	Propagations *kycchange.Propagations
+	// Webhooks is an institution's own endpoints (P2.3). Devices is the
+	// holders' own device keys (P2.4); nil unless a test builds one, because
+	// WebAuthn needs an origin and a test that does not use it should not
+	// have to name one.
+	Webhooks *webhook.Endpoints
+	Devices  *holderdevice.Keys
 
 	agents *Agents
 	// standingConsent makes holders grant the standing update permission too.
@@ -166,6 +174,14 @@ func New(t testing.TB) *Stack {
 	must(t, err)
 	s.Platform, err = trust.PlatformTenant(context.Background(), pool)
 	must(t, err)
+
+	// An institution's own webhook endpoints (P2.3). The *sending* side is not
+	// built here: a test that wants to watch what was sent supplies its own
+	// receiver, and one that does not should not have a worker posting to the
+	// internet behind its back.
+	webhookStore, err := webhook.NewEndpoints(pool)
+	must(t, err)
+	s.Webhooks = webhookStore.WithApplier(s.App)
 	s.Links, err = reliance.NewLinks(pool, s.Digests, s.Platform, "svc_reuse")
 	must(t, err)
 	s.Blocks, err = identityblock.NewBlocks(s.App, pool, s.Keys, s.Digests, "svc_orchestrator", identityblock.Options{
@@ -637,7 +653,7 @@ func (s *Stack) Server(t testing.TB) *httptest.Server {
 		Blocks: s.Blocks, Checkpoints: s.Checkpoints, Source: s.Source,
 		Governance: s.Governance, Registry: s.Registry, Issuer: s.Issuer, Statuses: s.Statuses, Transfers: s.Transfers,
 		Deliveries: s.Deliveries, Notices: s.Notices, Links: s.Links, App: s.App, Changes: s.Changes,
-		Propagations: s.Propagations,
+		Propagations: s.Propagations, Devices: s.Devices, Webhooks: s.Webhooks,
 	})
 	// Env "dev": the stack's server serves the development holder page, as a
 	// developer's own does.

@@ -27,6 +27,7 @@ import (
 	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/checkpoint"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
+	"ukyc/services/api-gateway/internal/webhook"
 )
 
 // DB is what the read models query.
@@ -88,6 +89,9 @@ type Deps struct {
 	// that does not offer them, where the four device routes answer
 	// DEPENDENCY_UNAVAILABLE rather than pretending.
 	Devices *holderdevice.Keys
+	// Webhooks are an institution's own endpoints (P2.3). Nil where the
+	// deployment offers none, and the routes say so.
+	Webhooks *webhook.Endpoints
 }
 
 // Handlers implements the generated server interface, except the health check.

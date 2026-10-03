@@ -80,11 +80,61 @@ const (
 
 // Endpoint is a registered endpoint.
 type Endpoint struct {
-	EndpointID    uuid.UUID
-	InstitutionID uuid.UUID
-	URL           string
-	EventTypes    []string
-	State         string
+	EndpointID     uuid.UUID
+	InstitutionID  uuid.UUID
+	URL            string
+	EventTypes     []string
+	State          string
+	DisabledReason string
+}
+
+// Get reads one of an institution's endpoints.
+func (e *Endpoints) Get(ctx context.Context, tenantID, endpointID uuid.UUID) (Endpoint, error) {
+	var ep Endpoint
+	var reason *string
+	err := e.db.QueryRow(ctx, `
+		SELECT endpoint_id, institution_id, url, event_types, state, disabled_reason
+		  FROM webhook_endpoints WHERE endpoint_id = $1 AND tenant_id = $2`,
+		endpointID, tenantID).Scan(&ep.EndpointID, &ep.InstitutionID, &ep.URL, &ep.EventTypes,
+		&ep.State, &reason)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Another institution's endpoint is not found rather than refused: the
+		// query is tenant-scoped, so it never sees one that is not its own.
+		return Endpoint{}, fsm.NotFound("endpoint %s does not exist", endpointID)
+	}
+	if err != nil {
+		return Endpoint{}, fmt.Errorf("webhook: read the endpoint: %w", err)
+	}
+	if reason != nil {
+		ep.DisabledReason = *reason
+	}
+	return ep, nil
+}
+
+// All lists an institution's endpoints, active and disabled: a disabled one is
+// part of its own history.
+func (e *Endpoints) All(ctx context.Context, tenantID uuid.UUID) ([]Endpoint, error) {
+	rows, err := e.db.Query(ctx, `
+		SELECT endpoint_id, institution_id, url, event_types, state, disabled_reason
+		  FROM webhook_endpoints WHERE tenant_id = $1 ORDER BY created_at`, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("webhook: list endpoints: %w", err)
+	}
+	defer rows.Close()
+	out := []Endpoint{}
+	for rows.Next() {
+		var ep Endpoint
+		var reason *string
+		if err := rows.Scan(&ep.EndpointID, &ep.InstitutionID, &ep.URL, &ep.EventTypes,
+			&ep.State, &reason); err != nil {
+			return nil, fmt.Errorf("webhook: read an endpoint: %w", err)
+		}
+		if reason != nil {
+			ep.DisabledReason = *reason
+		}
+		out = append(out, ep)
+	}
+	return out, rows.Err()
 }
 
 // Register adds an endpoint for an institution.

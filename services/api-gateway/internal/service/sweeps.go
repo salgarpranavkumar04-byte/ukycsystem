@@ -26,6 +26,7 @@ import (
 	"ukyc/services/api-gateway/internal/kernel/checkpoint"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
 	"ukyc/services/api-gateway/internal/reconcile"
+	"ukyc/services/api-gateway/internal/webhook"
 )
 
 type sweeps struct {
@@ -46,6 +47,9 @@ type sweeps struct {
 	governance *trust.Governance
 	// propagations dispatches change notifications and closes their windows.
 	propagations *kycchange.Propagations
+	// webhooks offers the notifications an institution asked to be told about.
+	// Nil where none are configured, and the job is then not scheduled.
+	webhooks *webhook.Deliveries
 	// reconciler compares the trust agent's signing log with the registry.
 	reconciler *reconcile.Runner
 	// issuer requests and advances issuance jobs, when institutions issue.
@@ -143,6 +147,14 @@ func jobs(unit time.Duration, s sweeps) []Job {
 			Job{Name: "change-ack-window", Every: 6 * unit, Run: func(ctx context.Context) (int, error) {
 				return s.propagations.CloseWindows(ctx, s.tenants, batch)
 			}})
+	}
+	if s.webhooks != nil {
+		// P2.3: a webhook is sent from here and never from the transaction
+		// that caused it, so an endpoint that is down can never be the reason
+		// a state change rolls back. The institution can always pull.
+		all = append(all, Job{Name: "webhook-send", Every: unit, Run: func(ctx context.Context) (int, error) {
+			return s.webhooks.SendDue(ctx, s.tenants, batch)
+		}})
 	}
 	if s.governance != nil {
 		// RETIRING keys become RETIRED once their grace window has passed

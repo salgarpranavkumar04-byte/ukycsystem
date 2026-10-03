@@ -253,6 +253,29 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, err
 	}
+	// Webhooks (P2.3). The signing key comes from the trust agent, as the
+	// presentation-binding key does: a notification an institution cannot
+	// authenticate is one it should ignore, so an unsigned one is worse than
+	// none. Without the key the endpoints store is still built — an
+	// institution can register where it *would* be told — and the send job is
+	// simply not scheduled.
+	var webhookSigner signing.Signer
+	if trustAgent != nil {
+		signer, err := trustAgent.Signer(ctx, signing.PurposeWebhookSigning)
+		if err != nil && !errors.Is(err, agentclient.ErrNoSuchKey) {
+			return nil, fmt.Errorf("%w (webhook notifications are signed by the trust agent's "+
+				"webhook_signing key: trustctl keyring platform --purpose webhook_signing, then "+
+				"trustctl root certify --purpose webhook_signing)", err)
+		}
+		if err == nil {
+			webhookSigner = signer
+		}
+	}
+	webhookEndpoints, webhookDeliveries, err := s.webhooks(app, pool, webhookSigner)
+	if err != nil {
+		return nil, err
+	}
+
 	links, err := reliance.NewLinks(pool, digests, platformTenant, actor)
 	if err != nil {
 		return nil, err
@@ -406,6 +429,13 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		if router, err = reliance.NewRouter(app, pool, links, actor); err != nil {
 			return nil, err
 		}
+		// A notice the router writes also announces itself, where the
+		// institution asked to be told (P2.3). The announcement says a notice
+		// is waiting and nothing about it: §8.4's coarseness would be undone
+		// by a webhook that said more than the notice does.
+		if webhookDeliveries != nil {
+			router = router.WithAnnouncer(webhookDeliveries)
+		}
 	}
 	notices, err := reliance.NewNotices(app, pool)
 	if err != nil {
@@ -553,7 +583,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			Blocks: blocks, Checkpoints: checkpoints, Source: s.Source,
 			Governance: gov, Registry: trustLog, Issuer: issuer, Statuses: statuses, Transfers: transfers,
 			Deliveries: deliveries, Notices: notices, Links: links, App: app, Changes: changes,
-			Propagations: propagations, Devices: devices,
+			Propagations: propagations, Devices: devices, Webhooks: webhookEndpoints,
 		}),
 		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
 		Agents: agents, Receipts: receipts, Issuer: issuer, Statuses: statuses, Publisher: publisher,
@@ -563,6 +593,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	svc.jobs = jobs(s.JobInterval, sweeps{
 		pool: pool, tenants: s.Tenants, orch: orch, consents: consents, references: references, blocks: blocks,
 		materials: materials, checkpoints: checkpoints, idempotency: idem, leases: sweeper, registry: trustLog,
+		webhooks:        webhookDeliveries,
 		registryCadence: s.RegistryCheckpoint, governance: gov, reconciler: reconciler, issuer: issuer, policies: policies,
 		statuses: statuses, publisher: publisher, transfers: transfers, validator: validator, deliveries: deliveries,
 		links: links, app: app,
