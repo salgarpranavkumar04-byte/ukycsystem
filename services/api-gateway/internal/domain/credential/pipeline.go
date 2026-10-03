@@ -63,7 +63,11 @@ func (is *Issuer) sign(ctx context.Context, j job) error {
 	if err != nil {
 		return err
 	}
-	if _, err := signing.Verify(signing.Key{KeyID: key.KeyID, Purpose: key.Purpose, Algorithm: signing.Ed25519, Public: key.PublicKey},
+	pub, err := key.Signing()
+	if err != nil {
+		return fail(ReasonSignatureInvalid, "%v", err)
+	}
+	if _, err := signing.Verify(signing.Key{KeyID: key.KeyID, Purpose: key.Purpose, Algorithm: signing.Ed25519, Public: pub},
 		signing.CtxCredential, j.signingObject, sig); err != nil {
 		return fail(ReasonSignatureInvalid, "the agent's signature does not verify under registry key %s: %v", key.KeyID, err)
 	}

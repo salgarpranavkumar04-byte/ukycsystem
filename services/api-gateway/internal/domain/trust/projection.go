@@ -218,7 +218,7 @@ func (p *Projection) keyRegistered(e Entry, held keyMaterial) error {
 	validUntil, _ := time.Parse(time.RFC3339, r.ValidUntil)
 	p.Keys[r.KeyID] = KeyRow{
 		ID: keyRowID(e.RegistryID, r.KeyID), InstitutionID: instID, KeyID: r.KeyID, Purpose: purpose,
-		PublicKey: pub, Environment: r.Environment, State: signingkey.StateRegistered, PreviousKeyID: r.PreviousKeyID,
+		PublicKey: RegisteredKey(pub), Environment: r.Environment, State: signingkey.StateRegistered, PreviousKeyID: r.PreviousKeyID,
 		ValidUntil: validUntil, RegisteredLogSeq: e.LogSeq, LastLogSeq: e.LogSeq, EmergencyPath: emergency, LastEntryHash: e.EntryHash,
 	}
 	return nil
@@ -268,7 +268,11 @@ func (p *Projection) keyTransition(e Entry) error {
 					if k.PreviousKeyID != v.AdminKeyID {
 						return fmt.Errorf("activated as admin key replacing %s, but the institution's admin key is %s", k.PreviousKeyID, v.AdminKeyID)
 					}
-					v.AdminKeyID, v.AdminPublicKey = k.KeyID, k.PublicKey
+					adminPub, err := k.Signing()
+					if err != nil {
+						return err
+					}
+					v.AdminKeyID, v.AdminPublicKey = k.KeyID, adminPub
 					p.Institutions[k.InstitutionID] = v
 				}
 				k.ActivatedLogSeq = e.LogSeq

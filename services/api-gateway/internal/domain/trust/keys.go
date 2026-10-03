@@ -1,6 +1,7 @@
 package trust
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -13,6 +14,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/cloudflare/circl/kem"
+
+	"ukyc/services/api-gateway/internal/crypto/hpke"
 	"ukyc/services/api-gateway/internal/crypto/signing"
 	"ukyc/services/api-gateway/internal/domain/institution"
 	"ukyc/services/api-gateway/internal/domain/signingkey"
@@ -258,13 +262,42 @@ type KeyRevokedBody struct {
 }
 
 // KeyRow is a signing key as the projection holds it.
+// RegisteredKey is a key's public bytes as the registry stores them.
+//
+// It is deliberately not ed25519.PublicKey. An hpke_encryption key is X25519,
+// and ed25519.PublicKey is itself defined as []byte — so a plain []byte field
+// would assign to it silently and a KEM key could be handed to a signature
+// check without the compiler saying a word. A distinct named type makes every
+// use state which kind of key it means.
+type RegisteredKey []byte
+
+// Signing returns the key as an Ed25519 public key for verification. An
+// encryption key is refused: it signs nothing, so it verifies nothing.
+func (k KeyRow) Signing() (ed25519.PublicKey, error) {
+	if k.Purpose == signing.PurposeHPKEEncryption {
+		return nil, fmt.Errorf("trust: key %s is an encryption key; it verifies nothing", k.KeyID)
+	}
+	if len(k.PublicKey) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("trust: key %s is not an Ed25519 public key", k.KeyID)
+	}
+	return ed25519.PublicKey(k.PublicKey), nil
+}
+
+// Encryption returns the key as the X25519 KEM key a package is sealed to.
+func (k KeyRow) Encryption() (kem.PublicKey, error) {
+	if k.Purpose != signing.PurposeHPKEEncryption {
+		return nil, fmt.Errorf("trust: key %s is a %s key, not an encryption key", k.KeyID, k.Purpose)
+	}
+	return hpke.ParsePublicKeyBytes(k.PublicKey)
+}
+
 type KeyRow struct {
 	ID                     uuid.UUID
 	TenantID               uuid.UUID
 	InstitutionID          uuid.UUID
 	KeyID                  string
 	Purpose                signing.Purpose
-	PublicKey              ed25519.PublicKey
+	PublicKey              RegisteredKey
 	Environment            string
 	State                  signingkey.State
 	PreviousKeyID          string
@@ -482,7 +515,7 @@ func (g *Governance) RegisterKey(ctx context.Context, req KeyRegistrationRequest
 		return KeyRow{}, false, fsm.PreconditionFailed(ReasonKeyRecordInvalid, "an institution registers only its own keys")
 	}
 	if existing, err := LoadKey(ctx, g.log.db, g.log.registryID, r.KeyID); err == nil {
-		if existing.InstitutionID == req.InstitutionID && string(existing.Purpose) == r.Purpose && existing.PublicKey.Equal(pub) {
+		if existing.InstitutionID == req.InstitutionID && string(existing.Purpose) == r.Purpose && bytes.Equal(existing.PublicKey, pub) {
 			return existing, true, nil
 		}
 		return KeyRow{}, false, fsm.PreconditionFailed(ReasonKeyTaken, "key %s is already registered", r.KeyID)
@@ -701,7 +734,11 @@ func verifyRegistration(b KeyRegisteredBody, adminKeyID string, adminPub ed25519
 		return err
 	}
 	contSig, _ := base64.RawURLEncoding.DecodeString(b.ContinuitySignature)
-	return verifyWith(predecessor.KeyID, signing.PurposeKeyContinuity, predecessor.PublicKey, signing.CtxKeyContinuity, cont, contSig,
+	predPub, err := predecessor.Signing()
+	if err != nil {
+		return fsm.PreconditionFailed(ReasonContinuityInvalid, "%v", err)
+	}
+	return verifyWith(predecessor.KeyID, signing.PurposeKeyContinuity, predPub, signing.CtxKeyContinuity, cont, contSig,
 		ReasonContinuityInvalid, "continuity signature")
 }
 

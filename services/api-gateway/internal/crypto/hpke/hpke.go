@@ -270,6 +270,12 @@ func ParsePublicKey(s string) (kem.PublicKey, error) {
 	if err != nil {
 		return nil, fmt.Errorf("hpke: the public key is not base64url: %w", err)
 	}
+	return ParsePublicKeyBytes(b)
+}
+
+// ParsePublicKeyBytes reads a public key from its raw encoding, for a caller
+// that already holds the bytes.
+func ParsePublicKeyBytes(b []byte) (kem.PublicKey, error) {
 	pub, err := scheme().UnmarshalBinaryPublicKey(b)
 	if err != nil {
 		return nil, fmt.Errorf("hpke: the public key is not %s: %w", KEMName, err)
