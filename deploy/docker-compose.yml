@@ -50,6 +50,26 @@ services:
       valkey:
         condition: service_healthy
 
+  # Key custody (P2.1). Started with: docker compose --profile custody up
+  #
+  # A development OpenBao: in-memory, unsealed, with a fixed root token. Its
+  # keys vanish when it stops, which is right for a laptop and wrong for
+  # anything else. Enable transit once it is up:
+  #   curl -H "X-Vault-Token: ukyc-dev-root" -X POST -d '{"type":"transit"}' \
+  #     http://127.0.0.1:8200/v1/sys/mounts/transit
+  # then BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN=ukyc-dev-root moves the
+  # gateway's KEKs and an agent's signing keys into it. Natively, without
+  # Docker, scripts/bao-dev.sh does the same.
+  openbao:
+    image: openbao/openbao:2.0.0
+    profiles: [custody]
+    environment:
+      BAO_DEV_ROOT_TOKEN_ID: ukyc-dev-root
+      BAO_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+    cap_add: [IPC_LOCK]
+    ports:
+      - "8200:8200"
+
   # Tracing (P2.7). Started with: docker compose --profile observability up
   #
   # Tempo and Grafana only. The tech stack also names Loki and Prometheus, and

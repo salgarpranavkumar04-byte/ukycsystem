@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"flag"
@@ -75,6 +76,50 @@ func agentKeygen(args []string) error {
 			return err
 		}
 		fmt.Printf("%-19s key id %s\n%-19s public %s\n", purpose, s.KeyID(), "", base64.RawURLEncoding.EncodeToString(s.PublicKey()))
+	}
+	return nil
+}
+
+// agentBaoKeygen creates an agent's keys in OpenBao transit (P2.1): Ed25519,
+// not exportable, so the private half is never anywhere but OpenBao. It is
+// idempotent — an existing key is left as it is — and prints what the
+// registry needs: each key id and its public half.
+func agentBaoKeygen(args []string) error {
+	fs := flag.NewFlagSet("agent bao-keygen", flag.ContinueOnError)
+	name := fs.String("name", "", "the agent's keyring name (AGENT_KEYRING_NAME), or platform for the trust agent")
+	purposes := fs.String("purposes", "institution_admin,credential_signing,status_signing", "which keys")
+	rotate := fs.Bool("rotate", false, "add a new version to each key instead of creating it")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *name == "" || os.Getenv("BAO_ADDR") == "" {
+		return errors.New("--name and BAO_ADDR (with BAO_TOKEN) are required")
+	}
+	bao, err := keyprovider.NewTransit(keyprovider.TransitConfig{
+		Address: os.Getenv("BAO_ADDR"), Token: os.Getenv("BAO_TOKEN"), Mount: os.Getenv("BAO_MOUNT"),
+		Prefix: os.Getenv("BAO_PREFIX"), Env: keyringEnv(), Audit: noAudit{},
+	})
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	for _, p := range strings.Split(*purposes, ",") {
+		purpose := signing.Purpose(strings.TrimSpace(p))
+		if *rotate {
+			_, err = bao.RotateSigningKey(ctx, *name, purpose)
+		} else {
+			_, err = bao.EnsureSigningKey(ctx, *name, purpose)
+		}
+		if err != nil {
+			return err
+		}
+		signers, err := bao.TransitSigners(ctx, *name, purpose)
+		if err != nil {
+			return err
+		}
+		latest := signers[len(signers)-1]
+		fmt.Printf("%-19s key id %s\n%-19s public %s\n", purpose, latest.KeyID(), "",
+			base64.RawURLEncoding.EncodeToString(latest.PublicKey()))
 	}
 	return nil
 }

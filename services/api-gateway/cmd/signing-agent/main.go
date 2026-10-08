@@ -19,7 +19,11 @@
 //	AGENT_RATE_PER_MINUTE, AGENT_RATE_PER_DAY        ceilings (defaults 600, 100000)
 //	AGENT_RELOAD_INTERVAL  how often the keyring is re-read (default 30s); SIGHUP re-reads it at once
 //	AGENT_ENVIRONMENT      institution mode: the environment it signs credentials for (default ENV)
-//	ENV                    dev | test (the local keyring refuses prod)
+//	ENV                    dev | test | prod (the local keyring refuses prod)
+//	BAO_ADDR, BAO_TOKEN    when set, the keys live in OpenBao transit and never
+//	                       leave it: the agent asks OpenBao to sign (P2.1).
+//	                       Required with ENV=prod. BAO_MOUNT and BAO_PREFIX
+//	                       locate them, as for the gateway
 //
 // An institution agent holds every version of its keys the keyring still
 // offers: during a rotation it signs with both the key being replaced and its
@@ -37,6 +41,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -81,7 +86,8 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("rate limits: %w", err)
 	}
 
-	keyring, err := keyprovider.NewLocalKeyring(secrets, env("ENV", ""), noUnwrap{})
+	keyring, err := keySourceFor(env("ENV", ""), secrets, os.Getenv("BAO_ADDR"), os.Getenv("BAO_TOKEN"),
+		os.Getenv("BAO_MOUNT"), os.Getenv("BAO_PREFIX"))
 	if err != nil {
 		return err
 	}
@@ -160,32 +166,114 @@ func run(logger *slog.Logger) error {
 	return nil
 }
 
+// keySource is where an agent's keys are: files under its own secrets path in
+// development, or OpenBao transit, where the private half never leaves.
+type keySource interface {
+	// platformKey is the latest version of a platform key; nil when absent.
+	platformKey(purpose signing.Purpose) (agent.Key, error)
+	// institutionKeys is every version of an institution key still usable.
+	institutionKeys(name string, purpose signing.Purpose) ([]agent.Key, error)
+}
+
+// keySourceFor chooses where the keys live. A production agent with no OpenBao
+// is refused here as well as by the keyring, because an agent that silently
+// fell back to files would be the custody this epic exists to remove.
+func keySourceFor(environment, secrets, baoAddr, baoToken, baoMount, baoPrefix string) (keySource, error) {
+	if strings.TrimSpace(baoAddr) == "" {
+		if strings.EqualFold(strings.TrimSpace(environment), "prod") {
+			return nil, errors.New("ENV=prod requires BAO_ADDR: an agent's keys belong in OpenBao, not in files")
+		}
+		keyring, err := keyprovider.NewLocalKeyring(secrets, environment, noUnwrap{})
+		if err != nil {
+			return nil, err
+		}
+		return localSource{keyring}, nil
+	}
+	bao, err := keyprovider.NewTransit(keyprovider.TransitConfig{
+		Address: baoAddr, Token: baoToken, Mount: baoMount, Prefix: baoPrefix, Env: environment, Audit: noUnwrap{},
+	})
+	if err != nil {
+		return nil, err
+	}
+	return transitSource{bao}, nil
+}
+
+type localSource struct {
+	k *keyprovider.LocalKeyringProvider
+}
+
+func (s localSource) platformKey(purpose signing.Purpose) (agent.Key, error) {
+	k, err := s.k.PlatformSigner(purpose)
+	if errors.Is(err, keyprovider.ErrNoSuchSigningKey) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return k, nil
+}
+
+func (s localSource) institutionKeys(name string, purpose signing.Purpose) ([]agent.Key, error) {
+	versions, err := s.k.InstitutionSigners(name, purpose)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]agent.Key, 0, len(versions))
+	for _, k := range versions {
+		out = append(out, k)
+	}
+	return out, nil
+}
+
+type transitSource struct{ p *keyprovider.TransitProvider }
+
+func (s transitSource) platformKey(purpose signing.Purpose) (agent.Key, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	versions, err := s.p.TransitSigners(ctx, keyprovider.PlatformOwner, purpose)
+	if err != nil || len(versions) == 0 {
+		return nil, err
+	}
+	return versions[len(versions)-1], nil
+}
+
+func (s transitSource) institutionKeys(name string, purpose signing.Purpose) ([]agent.Key, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	versions, err := s.p.TransitSigners(ctx, name, purpose)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]agent.Key, 0, len(versions))
+	for _, k := range versions {
+		out = append(out, k)
+	}
+	return out, nil
+}
+
 // loadKeys reads what the agent may sign with. A trust agent takes the latest
 // version of each platform key; an institution agent every version not
 // disabled.
-func loadKeys(keyring *keyprovider.LocalKeyringProvider, mode agent.Mode, keyringName string) ([]agent.Key, error) {
+func loadKeys(keyring keySource, mode agent.Mode, keyringName string) ([]agent.Key, error) {
 	var keys []agent.Key
 	switch mode {
 	case agent.ModeTrust:
 		for _, p := range []signing.Purpose{signing.PurposeRegistryOps, signing.PurposeTrustLog, signing.PurposePresentationBinding} {
-			k, err := keyring.PlatformSigner(p)
-			if errors.Is(err, keyprovider.ErrNoSuchSigningKey) {
-				continue
-			}
+			k, err := keyring.platformKey(p)
 			if err != nil {
 				return nil, err
 			}
-			keys = append(keys, k)
+			if k != nil {
+				keys = append(keys, k)
+			}
 		}
 	case agent.ModeInstitution:
 		for _, p := range []signing.Purpose{signing.PurposeInstitutionAdmin, signing.PurposeCredentialSigning, signing.PurposeStatusSigning} {
-			versions, err := keyring.InstitutionSigners(keyringName, p)
+			versions, err := keyring.institutionKeys(keyringName, p)
 			if err != nil {
 				return nil, err
 			}
-			for _, k := range versions {
-				keys = append(keys, k)
-			}
+			keys = append(keys, versions...)
 		}
 	default:
 		return nil, fmt.Errorf("AGENT_MODE is %q; want trust or institution", mode)

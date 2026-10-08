@@ -59,6 +59,8 @@ func run(args []string) error {
 		return pkiDev(args[2:])
 	case "agent keygen":
 		return agentKeygen(args[2:])
+	case "agent bao-keygen":
+		return agentBaoKeygen(args[2:])
 	case "agent disable-key":
 		return agentDisableKey(args[2:])
 	case "agent prove-admin":
@@ -119,6 +121,7 @@ func usage() {
         signing agent.
 
   trustctl agent keygen --name <keyring name> [--purposes <list>] [--path <agent keyring>]
+  trustctl agent bao-keygen --name <keyring name | platform> [--purposes <list>] [--rotate]   (BAO_ADDR, BAO_TOKEN)
         Create an institution agent's keys (institution_admin, credential_signing,
         status_signing) in the agent's own keyring, never the core's. Run again
         for a purpose to add its next version, for a rotation.

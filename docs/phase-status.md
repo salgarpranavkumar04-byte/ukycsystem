@@ -910,6 +910,35 @@ signature to another presentation, because the thing being approved *is* the cha
       - Tested: the judgement table on its own, including a large issuer's ordinary day and a small
         one's emptied book, and the counting query run against a real database so a schema change is
         caught rather than discovered by the job failing quietly at three in the morning.
+- [x] **P2.1 completed (2026-10-08) — signing agents sign in OpenBao.** Found while checking the Gate 2
+      list: P2.1 had been marked done with KEKs in transit, but its design's first "must hold" — *a
+      signing agent that fetches a key has gained nothing over a file* — was not met. `cmd/signing-agent`
+      still read Ed25519 seeds from files, and neither compose nor CI ran OpenBao.
+      - **`keyprovider.TransitSigner`.** An agent's key is a non-exportable Ed25519 transit key named
+        `<prefix>-<env>-sign-<owner>-<purpose>`; the agent holds the public half and asks OpenBao to sign
+        a specific version. Each signature is verified locally before it is released, and a key that is
+        exportable or not Ed25519 is refused. Institution and platform purposes are kept apart by name.
+        Key ids are unchanged (`<owner>.<purpose>.v<N>`, `platform/<purpose>/v<N>`), so the registry and
+        the agent's checks see nothing different.
+      - **The agent chooses by `BAO_ADDR`**, as the gateway does, and **`ENV=prod` requires it**. Every
+        check the agent makes — purpose, schema, approval, rate limit, signing log — still happens before
+        it asks. `trustctl agent bao-keygen --name <keyring> [--rotate]` creates or rotates the keys and
+        prints the key ids and public halves the registry needs. Withdrawing a version is raising the
+        key's minimum signing version: oldest first, where files could withdraw any one version.
+      - **Compose and CI.** An `openbao` service under compose's `custody` profile, and an OpenBao service
+        container in CI with transit enabled before the tests, so the transit tests run in CI instead of
+        being allowed to skip. **Not run locally: there is no Docker on this machine**; the first CI run
+        is the check.
+      - Tested against OpenBao: a signature verifies under the registry's public key, a
+        credential_signing key refuses a status-list context, the export endpoint refuses, rotation gives
+        two signers and withdrawal leaves one. The real binaries were smoke-tested: `trustctl agent
+        bao-keygen`, then `signing-agent` starting on three OpenBao keys; with `ENV=prod` and no
+        `BAO_ADDR` it refuses to start.
+      - **Still open, recorded rather than built:** the gateway's *digest keyring* and its local platform
+        keys are read through the file keyring, which refuses `ENV=prod` — so a production gateway cannot
+        start yet. Moving the digest keys to transit HMAC is a production-deployment change and is
+        **Phase 6**'s (KMS/HSM custody), unless the product owner wants it in Gate 2. The local keyring
+        is refused with `ENV=prod` only; the design's "dev only" would also refuse `test`.
 - [x] **P2.9 complete (2026-10-08) — the last four of Phase 1B's debts.** Built under the
       compressed discipline, at the product owner's direction to finish the build in one day:
       `scripts/check.sh` per item, a few targeted tests where a step was destructive or uncertain, and
