@@ -6,8 +6,11 @@
 package devwiring
 
 import (
+	"os"
+
 	"context"
 	"fmt"
+	"ukyc/services/api-gateway/internal/institution"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -54,7 +57,18 @@ func Extend(_ context.Context, _ *pgxpool.Pool, s *service.Settings) error {
 	// Transfer-time capture evaluation: liveness for a presentation and the
 	// 1:1 holder match. The liveness engine's adapter replaces it in P1.12.
 	s.Presence, err = standin.NewPresence(s.Env, verification.ThresholdsV0)
-	return err
+	if err != nil {
+		return err
+	}
+	// Institution custody (Phase 2B): INSTITUTION_CUSTODY=1 gives each
+	// institution its own in-memory store, and reuse a stand-in fresh presence
+	// check. The mock's release code must be told the platform's
+	// presentation_binding key before a release will verify.
+	if os.Getenv("INSTITUTION_CUSTODY") == "1" {
+		s.Institutions = institution.NewMock(institution.AuthorizationKey{})
+		s.ReusePresence = standin.ReusePresence{}
+	}
+	return nil
 }
 
 // SeedIssuerSQL registers the stand-in document issuer's public key in the

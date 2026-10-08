@@ -41,6 +41,9 @@ const (
 	// KindCredentialOpenings are a credential's claim, document and evidence
 	// openings — the values and salts.
 	KindCredentialOpenings Kind = "credential_openings"
+	// KindAttestation is the institution's signed verification attestation,
+	// keyed by credential id.
+	KindAttestation Kind = "verification_attestation"
 )
 
 // ErrNotFound means the institution holds no such object.
@@ -72,10 +75,14 @@ type SignedAuthorization struct {
 	Signature []byte `json:"signature"`
 }
 
-// Released is the plaintext an institution seals to the relier.
+// Released is the plaintext an institution seals to the relier: the exact
+// government-signed document it verified, its signed attestation of that
+// verification, the signed credential and only the authorized openings.
 type Released struct {
-	Credential []byte `json:"credential"`
-	Openings   []byte `json:"openings"`
+	SourceDocument []byte `json:"source_document"`
+	Attestation    []byte `json:"attestation"`
+	Credential     []byte `json:"credential"`
+	Openings       []byte `json:"openings"`
 }
 
 // AuthorizationKey is the uKYC key an institution checks authorizations

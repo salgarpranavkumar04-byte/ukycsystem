@@ -55,6 +55,7 @@ var bodies = map[string]any{
 	"POST /api/v1/credential-transfer-sessions/{presentation_id}/delivery:retrieve": nil,
 	"POST /api/v1/notices/{notice_id}/acknowledge":                                  nil,
 	"POST /api/v1/evidence/{evidence_id}/invalidate":                                map[string]any{"reason_code": "REVIEWER_FINDING"},
+	"POST /api/v1/reuse-requests/{request_id}/acceptance":                           map[string]any{"accepted": true},
 	"POST /api/v1/review-tasks/{task_id}/resolve":                                   map[string]any{"resolution": "RELIANCE_UPHELD"},
 	"POST /api/v1/reliance-links/{link_id}/suspend":                                 map[string]any{"reason_code": "INTRUDER"},
 	"POST /api/v1/reliance-links/{link_id}/reinstate":                               map[string]any{"reason_code": "INTRUDER"},
@@ -113,10 +114,11 @@ func TestEveryObjectRouteHidesAnotherTenantsResources(t *testing.T) {
 	// A finding belongs to the institution that recorded it, and a review
 	// task to the institution asked to answer it.
 	evidence, task := ownedEvidenceAndTask(t, w, session)
-	owned := map[string]string{"evidence_id": evidence, "task_id": task, "session_id": session, "ovd_id": ovd, "block_id": block, "checkpoint_seq": "2", "key_id": key,
+	reuseRequest := ownedReuseRequest(t, w)
+	owned := map[string]string{"evidence_id": evidence, "task_id": task, "request_id": reuseRequest, "session_id": session, "ovd_id": ovd, "block_id": block, "checkpoint_seq": "2", "key_id": key,
 		"job_id": job, "credential_id": credential, "presentation_id": transferID, "notice_id": notice,
 		"link_id": link, "change_id": change, "notification_id": notification, "endpoint_id": endpoint}
-	absent := map[string]string{"evidence_id": uuid.NewString(), "task_id": uuid.NewString(), "session_id": uuid.NewString(), "ovd_id": uuid.NewString(), "block_id": uuid.NewString(),
+	absent := map[string]string{"evidence_id": uuid.NewString(), "task_id": uuid.NewString(), "request_id": uuid.NewString(), "session_id": uuid.NewString(), "ovd_id": uuid.NewString(), "block_id": uuid.NewString(),
 		"checkpoint_seq": "999999", "key_id": uuid.NewString() + ".credential_signing.v1", "job_id": uuid.NewString(),
 		"credential_id": uuid.NewString(), "presentation_id": uuid.NewString(), "notice_id": uuid.NewString(),
 		"link_id": uuid.NewString(), "change_id": uuid.NewString(),
@@ -217,6 +219,23 @@ func ownedNotice(t *testing.T, w *world, block string) string {
 		id, w.tenant.ID, w.tenant.InstitutionID, block)
 	if err != nil {
 		t.Fatalf("insert notice: %v", err)
+	}
+	return id.String()
+}
+
+// ownedReuseRequest is a reuse request this world's institution made, written
+// directly: what an intruder must not be able to accept or reject.
+func ownedReuseRequest(t *testing.T, w *world) string {
+	t.Helper()
+	id := uuid.Must(uuid.NewV7())
+	digest := make([]byte, 32)
+	_, err := w.stack.Pool.Exec(context.Background(), `
+		INSERT INTO reuse_requests (request_id, tenant_id, relier_institution_id, purpose_code, requested_claims,
+			consent_artefact_digest, outcome, reason_code)
+		VALUES ($1,$2,$3,'ACCOUNT_OPENING','{subject_token}',$4,'NO_ELIGIBLE_VERIFICATION','IDENTITY_NOT_RECOGNISED')`,
+		id, w.tenant.ID, w.tenant.InstitutionID, digest)
+	if err != nil {
+		t.Fatalf("insert reuse request: %v", err)
 	}
 	return id.String()
 }

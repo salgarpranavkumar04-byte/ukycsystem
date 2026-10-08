@@ -100,6 +100,9 @@ type Deps struct {
 	// Reuse brokers institution-driven reuse (Phase 2B, ADR-030). Nil where
 	// institutions do not hold their own data.
 	Reuse *institutionreuse.Service
+	// HolderFrozen refuses new holder-mediated transfers: set where
+	// institutions hold their own data (Phase 2B step 11).
+	HolderFrozen bool
 }
 
 // Handlers implements the generated server interface, except the health check.

@@ -21,6 +21,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"ukyc/services/api-gateway/internal/domain/institutionreuse"
 	"ukyc/services/api-gateway/internal/institution"
 
 	"github.com/google/uuid"
@@ -685,7 +686,7 @@ func (s *Stack) Server(t testing.TB) *httptest.Server {
 		Governance: s.Governance, Registry: s.Registry, Issuer: s.Issuer, Statuses: s.Statuses, Transfers: s.Transfers,
 		Deliveries: s.Deliveries, Notices: s.Notices, Links: s.Links, App: s.App, Changes: s.Changes,
 		Propagations: s.Propagations, Devices: s.Devices, Webhooks: s.Webhooks,
-		Evidence: s.Checks, ReviewTasks: s.ReviewTasks,
+		Evidence: s.Checks, ReviewTasks: s.ReviewTasks, Reuse: s.reuseService(t), HolderFrozen: s.Institutions != nil,
 	})
 	// Env "dev": the stack's server serves the development holder page, as a
 	// developer's own does.
@@ -903,4 +904,28 @@ func must(t testing.TB, err error) {
 	if err != nil {
 		t.Fatalf("testenv: %v", err)
 	}
+}
+
+// reuseService is institution-driven reuse over the stack's institutions — its
+// own mock when the stack keeps platform custody, so the routes exist either
+// way — with a presence check that passes, for API tests that are about
+// routing and ownership rather than presence.
+func (s *Stack) reuseService(t testing.TB) *institutionreuse.Service {
+	t.Helper()
+	store := s.Institutions
+	if store == nil {
+		store = institution.NewMock(institution.AuthorizationKey{})
+	}
+	intake, err := ovd.NewSourceDocumentVerifier(ovd.NewPGTrustList(s.Pool), "dev")
+	must(t, err)
+	svc, err := institutionreuse.New(s.Pool, s.Digests, intake, store, s.PresentationBinding, passingPresence{})
+	must(t, err)
+	return svc
+}
+
+type passingPresence struct{}
+
+func (passingPresence) Check(context.Context, institutionreuse.PresenceInput) (institutionreuse.PresenceResult, error) {
+	return institutionreuse.PresenceResult{Liveness: verification.ResultPass, FaceMatch: verification.ResultPass,
+		ProviderClass: verification.ClassStandIn}, nil
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"time"
 
 	"github.com/cloudflare/circl/kem"
 
@@ -17,57 +18,100 @@ import (
 
 // A relier's check of a reuse (Phase 2B, ADR-030).
 //
-// Everything here runs on the relier's side, on what the relier holds: the
-// government-signed document it pulled, the consent it captured, the package
-// the issuing institution sealed to its one-time key, uKYC's reuse receipt,
-// and a registry snapshot. It accepts only if every link holds:
+// Everything here runs on the relier's side, on what the relier holds — the
+// package the issuing institution sealed to its one-time key, uKYC's reuse
+// receipt, the fresh government document it pulled, its consent, nonce and
+// capture, its own presence result, the issuer's status list — and a registry
+// snapshot. Nothing is taken on uKYC's word. Every check must pass:
 //
-//	government signature  — VerifySourceDocument, at the credential's receipt
-//	issuer's signature    — Verify: the credential and its registry receipt
-//	binding               — the credential commits to this exact document
-//	claims                — each released value opens its commitment
-//	anchor and consent    — uKYC's receipt, under its root-certified key, names
-//	                        this credential, its anchor, this document and
-//	                        this consent
+//	1 government signature   on the exact document the issuer verified
+//	2 issuer's attestation   signed by the issuer's registered key, binding
+//	                         that document's digest and the credential
+//	3 exact document         SHA-256 of the received document equals the
+//	                         attestation's, the credential commitment's and
+//	                         the receipt's digest
+//	4 issuer's credential    signature and registry receipt
+//	5 claims                 each released value opens its commitment
+//	6 uKYC anchor            the credential's anchor commitment equals the
+//	                         one in uKYC's authenticated receipt
+//	7 status                 the issuer's anchored status list says ACTIVE,
+//	                         and the credential is within its validity
+//	8 presence now           the relier's own liveness and face match passed,
+//	                         and uKYC's receipt binds the same capture
+//	+ subject continuity     the fresh document and the reused one name the
+//	                         same government subject
+//	+ receipt and replay     uKYC's receipt verifies under its root-certified
+//	                         key and names this request, audience, consent,
+//	                         nonce and expiry
 
 // Reasons for the reuse checks.
 const (
-	ReasonPackageUnopenable  = "REUSE_PACKAGE_UNOPENABLE"
-	ReasonReuseReceiptBad    = "REUSE_RECEIPT_INVALID"
-	ReasonReuseAnchorMissing = "REUSE_ANCHOR_MISMATCH"
-	ReasonReuseMismatch      = "REUSE_RECEIPT_MISMATCH"
-	ReasonCredentialInvalid  = "REUSE_CREDENTIAL_INVALID"
+	ReasonPackageUnopenable     = "REUSE_PACKAGE_UNOPENABLE"
+	ReasonCredentialInvalid     = "REUSE_CREDENTIAL_INVALID"
+	ReasonAttestationInvalid    = "REUSE_ATTESTATION_INVALID"
+	ReasonDocumentDigestBad     = "REUSE_DOCUMENT_DIGEST_MISMATCH"
+	ReasonSubjectDiscontinuous  = "REUSE_SUBJECT_MISMATCH"
+	ReasonReuseAnchorMissing    = "REUSE_ANCHOR_MISMATCH"
+	ReasonReuseStatus           = "REUSE_CREDENTIAL_NOT_ACTIVE"
+	ReasonReuseReceiptBad       = "REUSE_RECEIPT_INVALID"
+	ReasonReuseMismatch         = "REUSE_RECEIPT_MISMATCH"
+	ReasonReuseExpired          = "REUSE_AUTHORIZATION_EXPIRED"
+	ReasonPresenceFailed        = "REUSE_PRESENCE_FAILED"
+	ReasonControlDocumentFailed = "REUSE_CONTROL_DOCUMENT_INVALID"
 )
+
+// Presence is the relier's own presence result for its fresh capture.
+type Presence struct {
+	Liveness  string
+	FaceMatch string
+}
 
 // ReuseInput is what the relier holds.
 type ReuseInput struct {
 	AudienceInstitutionID string
-	Document              SourceDocument
-	ConsentArtefact       []byte
-	OneTimeKey            kem.PrivateKey
-	Package               hpke.Package
-	Binding               hpke.Binding
-	ReceiptSigned         []byte
-	ReceiptSig            []byte
+	// ControlDocument is the government-signed document the relier pulled
+	// itself, with the person's consent, to prove control now.
+	ControlDocument SourceDocument
+	ConsentArtefact []byte
+	Nonce           []byte
+	CaptureDigest   []byte
+	Presence        Presence
+	OneTimeKey      kem.PrivateKey
+	Package         hpke.Package
+	Binding         hpke.Binding
+	ReceiptSigned   []byte
+	ReceiptSig      []byte
+	// StatusListSigned and StatusListSig are the issuer's status list, fetched
+	// by the relier from the anonymous status-list endpoint.
+	StatusListSigned []byte
+	StatusListSig    []byte
 }
 
-// ReuseResult is the outcome: every claim released and verified, or reasons.
+// ReuseResult is the outcome: the released claims, verified, or reasons.
 type ReuseResult struct {
 	Accepted          bool
 	ReasonCodes       []string
 	Claims            map[string]string
 	IssuerInstitution string
-	CredentialResult  Result
+	// Document is the exact government-signed document the issuer verified,
+	// now the relier's to keep.
+	Document         SourceDocument
+	CredentialResult Result
 }
 
-// heldCredential is a credential as its issuer holds and releases it.
-type heldCredential struct {
+type heldSigned struct {
 	SignedBytes []byte `json:"signed_bytes"`
 	Signature   []byte `json:"signature"`
 	Receipt     struct {
 		SignedBytes string `json:"signed_bytes"`
 		Sig         string `json:"sig"`
 	} `json:"receipt"`
+}
+
+type heldDocument struct {
+	SignedBytes []byte `json:"signed_bytes"`
+	Signature   []byte `json:"signature"`
+	KeyID       string `json:"key_id"`
 }
 
 type releasedOpenings struct {
@@ -85,49 +129,79 @@ type releasedOpenings struct {
 // VerifyReuse checks a reuse end to end on the relier's side.
 func (v *Verifier) VerifyReuse(in ReuseInput, snap snapshot.Snapshot) ReuseResult {
 	out := ReuseResult{Claims: map[string]string{}}
-	fail := func(reason string) ReuseResult {
-		out.Accepted, out.ReasonCodes = false, append(out.ReasonCodes, reason)
+	fail := func(reasons ...string) ReuseResult {
+		out.Accepted, out.ReasonCodes, out.Claims = false, append(out.ReasonCodes, reasons...), map[string]string{}
 		return out
 	}
+	b64 := base64.RawURLEncoding.EncodeToString
 
 	plain, err := hpke.Open(in.OneTimeKey, in.Package, institution.RecipientLabel, in.Binding.PresentationID, in.Binding)
 	if err != nil {
 		return fail(ReasonPackageUnopenable)
 	}
-	var rel institution.Released
-	var held heldCredential
-	var openings releasedOpenings
-	if json.Unmarshal(plain, &rel) != nil || json.Unmarshal(rel.Credential, &held) != nil ||
+	var (
+		rel      institution.Released
+		cred     heldSigned
+		att      heldSigned
+		doc      heldDocument
+		openings releasedOpenings
+	)
+	if json.Unmarshal(plain, &rel) != nil || json.Unmarshal(rel.Credential, &cred) != nil ||
+		json.Unmarshal(rel.Attestation, &att) != nil || json.Unmarshal(rel.SourceDocument, &doc) != nil ||
 		json.Unmarshal(rel.Openings, &openings) != nil {
 		return fail(ReasonPackageUnopenable)
 	}
-	receiptSigned, err1 := base64.RawURLEncoding.DecodeString(held.Receipt.SignedBytes)
-	receiptSig, err2 := base64.RawURLEncoding.DecodeString(held.Receipt.Sig)
+	reused := SourceDocument(doc)
+	out.Document = reused
+	docDigest := reused.Digest()
+
+	// 4 — the issuer's credential and its registry receipt.
+	receiptSigned, err1 := base64.RawURLEncoding.DecodeString(cred.Receipt.SignedBytes)
+	receiptSig, err2 := base64.RawURLEncoding.DecodeString(cred.Receipt.Sig)
 	if err1 != nil || err2 != nil {
 		return fail(ReasonCredentialInvalid)
 	}
-
-	// The issuing institution's signature, and the registry's receipt for it.
-	cr := v.Verify(Envelope{Signed: held.SignedBytes, Sig: held.Signature, ReceiptSigned: receiptSigned,
+	cr := v.Verify(Envelope{Signed: cred.SignedBytes, Sig: cred.Signature, ReceiptSigned: receiptSigned,
 		ReceiptSig: receiptSig}, snap)
 	out.CredentialResult, out.IssuerInstitution = cr, cr.IssuerInstitution
 	if cr.Verdict != Valid || cr.Payload == nil {
-		out.ReasonCodes = append(out.ReasonCodes, cr.ReasonCodes...)
-		return fail(ReasonCredentialInvalid)
+		return fail(append([]string{ReasonCredentialInvalid}, cr.ReasonCodes...)...)
 	}
 
-	// The government's signature, as the trust list stood when the credential
-	// was receipted.
-	if reason, ok := v.VerifySourceDocument(in.Document, snap, cr.ReceiptLogSeq); !ok {
+	// 1 — the government's signature on the exact document the issuer
+	// verified, under the trust list as it stood at the credential's receipt.
+	if reason, ok := v.VerifySourceDocument(reused, snap, cr.ReceiptLogSeq); !ok {
 		return fail(reason)
 	}
 
-	// The credential binds exactly this document.
-	docDigest := in.Document.Digest()
+	// 2 — the issuer's attestation, under the same registered key as its
+	// credential, binding this document and this credential.
+	k, ok := snap.Keys[cr.KeyID]
+	if !ok {
+		return fail(ReasonAttestationInvalid)
+	}
+	obj, err := signing.Verify(signing.Key{KeyID: k.KeyID, Purpose: signing.Purpose(k.Purpose), Algorithm: signing.Ed25519,
+		Public: k.Public}, signing.CtxVerificationAttestation, att.SignedBytes, att.Signature)
+	if err != nil || obj.Hdr.IssuerInstitutionID != cr.IssuerInstitution {
+		return fail(ReasonAttestationInvalid)
+	}
+	var ap portable.VerificationAttestationPayload
+	credDigest := sha256.Sum256(cred.SignedBytes)
+	if portable.Strict(obj.Payload, &ap) != nil || ap.Result != "VERIFIED" ||
+		ap.IssuerInstitutionID != cr.IssuerInstitution || ap.CredentialID != cr.Payload.CredentialID ||
+		ap.CredentialDigest != b64(credDigest[:]) || ap.DocumentIssuerKeyID != reused.KeyID {
+		return fail(ReasonAttestationInvalid)
+	}
+
+	// 3 — the exact document: the attestation's digest, and the credential's
+	// commitment opened over the same bytes.
+	if ap.DocumentDigest != b64(docDigest) {
+		return fail(ReasonDocumentDigestBad)
+	}
 	bound := false
 	for _, d := range openings.Documents {
 		if got, err := base64.RawURLEncoding.DecodeString(d.Digest); err == nil && bytes.Equal(got, docDigest) {
-			if _, ok := CheckDocumentCommitment(cr.Payload, in.Document, DocumentOpening{Salt: d.Salt}); ok {
+			if _, ok := CheckDocumentCommitment(cr.Payload, reused, DocumentOpening{Salt: d.Salt}); ok {
 				bound = true
 			}
 		}
@@ -136,37 +210,68 @@ func (v *Verifier) VerifyReuse(in ReuseInput, snap snapshot.Snapshot) ReuseResul
 		return fail(ReasonSourceCommitmentNotOpen)
 	}
 
-	// Each released value opens the issuer's own commitment.
+	// Subject continuity — the fresh document proves control now, and names
+	// the same government subject as the document the issuer verified.
+	if reason, ok := v.VerifySourceDocument(in.ControlDocument, snap, snap.Checkpoint.TreeSize); !ok {
+		return fail(ReasonControlDocumentFailed, reason)
+	}
+	if s1, s2 := subjectOf(reused.SignedBytes), subjectOf(in.ControlDocument.SignedBytes); s1 == "" || s1 != s2 {
+		return fail(ReasonSubjectDiscontinuous)
+	}
+
+	// 5 — each released value opens the issuer's commitment.
 	var disclosed []Disclosure
 	for _, c := range openings.Claims {
 		disclosed = append(disclosed, Disclosure{Name: c.Name, Value: c.Value, Salt: c.Salt})
 	}
-	if opened, reasons := OpenDisclosures(cr.Payload, disclosed); opened != len(disclosed) || len(reasons) > 0 {
-		out.ReasonCodes = append(out.ReasonCodes, reasons...)
-		return fail(ReasonClaimNotCommitted)
+	if opened, reasons := OpenDisclosures(cr.Payload, disclosed); opened != len(disclosed) || len(reasons) > 0 || opened == 0 {
+		return fail(append([]string{ReasonClaimNotCommitted}, reasons...)...)
 	}
 
-	// uKYC's receipt: its own root-certified key, and the same credential,
-	// anchor, document and consent the relier holds.
-	obj, ok := verifyPlatformObject(snap, signing.PurposePresentationBinding, signing.CtxReuseReceipt,
+	// 7 — status and validity.
+	st := v.Status(*cr.Payload, cr.IssuerInstitution, in.StatusListSigned, in.StatusListSig, snap)
+	if st.Verdict != Valid || st.Status != StatusActive {
+		return fail(append([]string{ReasonReuseStatus}, st.ReasonCodes...)...)
+	}
+	if reason, err := v.Validity(*cr.Payload); err != nil {
+		return fail(ReasonReuseStatus, reason)
+	}
+
+	// The receipt — uKYC's own key, and every field equal to what the relier
+	// holds.
+	robj, ok := verifyPlatformObject(snap, signing.PurposePresentationBinding, signing.CtxReuseReceipt,
 		in.ReceiptSigned, in.ReceiptSig, snap.Checkpoint.TreeSize)
 	if !ok {
 		return fail(ReasonReuseReceiptBad)
 	}
 	var rr portable.ReuseReceiptPayload
-	if portable.Strict(obj.Payload, &rr) != nil {
+	if portable.Strict(robj.Payload, &rr) != nil {
 		return fail(ReasonReuseReceiptBad)
 	}
-	b64 := base64.RawURLEncoding.EncodeToString
-	credDigest := sha256.Sum256(held.SignedBytes)
-	consentDigest := sha256.Sum256(in.ConsentArtefact)
+	attDigest := sha256.Sum256(att.SignedBytes)
+	consent := sha256.Sum256(in.ConsentArtefact)
+	nonce := sha256.Sum256(in.Nonce)
+	controlDigest := in.ControlDocument.Digest()
+	if rr.RequestID != in.Binding.PresentationID || rr.AudienceInstitutionID != in.AudienceInstitutionID ||
+		rr.IssuerInstitutionID != cr.IssuerInstitution || rr.CredentialDigest != b64(credDigest[:]) ||
+		rr.AttestationDigest != b64(attDigest[:]) || rr.DocumentDigest != b64(docDigest) ||
+		rr.ControlDocumentDigest != b64(controlDigest) || rr.ConsentArtefactDigest != b64(consent[:]) ||
+		rr.NonceDigest != b64(nonce[:]) || rr.CaptureDigest != b64(in.CaptureDigest) {
+		return fail(ReasonReuseMismatch)
+	}
+	if expires, err := time.Parse(time.RFC3339, rr.AuthorizationExpires); err != nil || v.cfg.Now().After(expires.Add(v.cfg.Tolerance)) {
+		return fail(ReasonReuseExpired)
+	}
+
+	// 6 — the uKYC anchor.
 	if cr.Payload.AnchorCommitment == "" || rr.AnchorCommitment != cr.Payload.AnchorCommitment {
 		return fail(ReasonReuseAnchorMissing)
 	}
-	if rr.CredentialDigest != b64(credDigest[:]) || rr.SourceDocumentDigest != b64(docDigest) ||
-		rr.ConsentArtefactDigest != b64(consentDigest[:]) || rr.AudienceInstitutionID != in.AudienceInstitutionID ||
-		rr.RequestID != in.Binding.PresentationID {
-		return fail(ReasonReuseMismatch)
+
+	// 8 — presence now: the relier's own result, and uKYC's for the same
+	// capture.
+	if in.Presence.Liveness != "PASS" || in.Presence.FaceMatch != "PASS" || rr.Liveness != "PASS" || rr.FaceMatch != "PASS" {
+		return fail(ReasonPresenceFailed)
 	}
 
 	for _, d := range disclosed {
@@ -174,6 +279,19 @@ func (v *Verifier) VerifyReuse(in ReuseInput, snap snapshot.Snapshot) ReuseResul
 	}
 	out.Accepted = true
 	return out
+}
+
+// subjectOf reads the government subject identifier from a signed document.
+func subjectOf(signed []byte) string {
+	var obj struct {
+		Payload struct {
+			SubjectToken string `json:"subject_token"`
+		} `json:"payload"`
+	}
+	if json.Unmarshal(signed, &obj) != nil {
+		return ""
+	}
+	return obj.Payload.SubjectToken
 }
 
 // verifyPlatformObject checks a signing object under a root-certified platform

@@ -57,6 +57,11 @@ const (
 	// released for a reuse request: the credential, the anchor commitment and
 	// the consent it acted on (ADR-030).
 	CtxReuseReceipt Context = "ukyc/reuse-receipt/v1"
+	// CtxVerificationAttestation is an institution stating that it verified
+	// one exact government-signed document and the person behind it (ADR-030).
+	// Signed by the institution's own credential_signing key, but under its own
+	// context: it is not a credential, and cannot be mistaken for one.
+	CtxVerificationAttestation Context = "ukyc/verification-attestation/v1"
 )
 
 // Purpose is what a key is for (§20.2). A key has exactly one, and may sign
@@ -111,7 +116,7 @@ const (
 // status-list context. A compromised trust log can mis-state what was logged;
 // it cannot mint a credential that verifies as Bank A's.
 var purposeContexts = map[Purpose][]Context{
-	PurposeCredentialSigning:   {CtxCredential},
+	PurposeCredentialSigning:   {CtxCredential, CtxVerificationAttestation},
 	PurposeStatusSigning:       {CtxStatusList},
 	PurposeInstitutionAdmin:    {CtxInstitutionCosign, CtxHPKEKeyBinding},
 	PurposeRegistryOps:         {CtxRegistryEntry, CtxRegistryCheckpoint, CtxAuditCheckpoint},

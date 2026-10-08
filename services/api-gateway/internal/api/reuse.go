@@ -1,9 +1,12 @@
 package api
 
 import (
+	"errors"
+
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/jackc/pgx/v5"
 
 	"ukyc/services/api-gateway/generated"
 	"ukyc/services/api-gateway/internal/domain/institutionreuse"
@@ -29,15 +32,19 @@ func (h *Handlers) CreateReuseRequest(ctx context.Context, req generated.CreateR
 	}
 	b := req.Body
 	dec := base64.RawURLEncoding.DecodeString
-	signed, err1 := dec(b.SourceDocument.SignedBytes)
-	sig, err2 := dec(b.SourceDocument.Signature)
+	signed, err1 := dec(b.ControlDocument.SignedBytes)
+	sig, err2 := dec(b.ControlDocument.Signature)
 	consent, err3 := dec(b.ConsentArtefact)
-	if err1 != nil || err2 != nil || err3 != nil {
-		return nil, httpapi.Errorf(httpapi.CodeValidationFailed, "source_document and consent_artefact are base64url")
+	capture, err4 := dec(b.CaptureDigest)
+	nonce, err5 := dec(b.Nonce)
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil || err5 != nil {
+		return nil, httpapi.Errorf(httpapi.CodeValidationFailed,
+			"control_document, consent_artefact, capture_digest and nonce are base64url")
 	}
 	res, err := h.deps.Reuse.Reuse(ctx, institutionreuse.Request{
 		TenantID: c.TenantID, InstitutionID: c.institutionID, Purpose: b.PurposeCode, Claims: b.RequestedClaims,
-		Document:     ovd.SourceDocument{SignedBytes: signed, Signature: sig, KeyID: b.SourceDocument.KeyId},
+		ControlDocument: ovd.SourceDocument{SignedBytes: signed, Signature: sig, KeyID: b.ControlDocument.KeyId},
+		CaptureRef:      b.CaptureRef, CaptureDigest: capture, Nonce: nonce,
 		RecipientKey: b.RecipientKey, ConsentArtefact: consent,
 	})
 	if err != nil {
@@ -72,4 +79,37 @@ func roundTrip(v any, into *map[string]any) error {
 		return err
 	}
 	return json.Unmarshal(raw, into)
+}
+
+// AcceptReuseRequest implements the generated interface.
+func (h *Handlers) AcceptReuseRequest(ctx context.Context, req generated.AcceptReuseRequestRequestObject) (generated.AcceptReuseRequestResponseObject, error) {
+	c, err := h.caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if h.deps.Reuse == nil {
+		return nil, httpapi.Errorf(httpapi.CodeDependencyUnavailable, "institution-driven reuse is not configured")
+	}
+	if req.Body == nil {
+		return nil, httpapi.Errorf(httpapi.CodeValidationFailed, "accepted is required")
+	}
+	var reasons []string
+	if req.Body.ReasonCodes != nil {
+		reasons = *req.Body.ReasonCodes
+	}
+	ref, err := h.deps.Reuse.Accept(ctx, c.TenantID, req.RequestId,
+		institutionreuse.Verdict{Accepted: req.Body.Accepted, Reasons: reasons})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, httpapi.Errorf(httpapi.CodeNotFound, "reuse request %s does not exist", req.RequestId)
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := generated.AcceptReuseRequest200JSONResponse{RequestId: req.RequestId,
+		Outcome: generated.AcceptReuseRequest200JSONResponseBodyOutcome(institutionreuse.OutcomeRejected)}
+	if req.Body.Accepted {
+		out.Outcome = generated.AcceptReuseRequest200JSONResponseBodyOutcome(institutionreuse.OutcomeAccepted)
+		out.RelationshipRef = &ref
+	}
+	return out, nil
 }

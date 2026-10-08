@@ -324,29 +324,64 @@ const (
 )
 
 // ReleaseAuthorizationPayload is uKYC asking an issuing institution to release
-// one credential to a relier's one-time key. It names the key, never the
-// relier.
+// one verification to a relier's one-time key. It names the key, never the
+// relier, and binds the exact credential, document, anchor and scope; the nonce
+// makes it single-use at the institution's store.
 type ReleaseAuthorizationPayload struct {
-	AuthorizationID string   `json:"authorization_id"`
-	RequestID       string   `json:"request_id"`
-	CredentialID    string   `json:"credential_id"`
-	Claims          []string `json:"claims"`
-	RecipientKey    string   `json:"recipient_key"`
-	ExpiresAt       string   `json:"expires_at"`
+	AuthorizationID  string   `json:"authorization_id"`
+	RequestID        string   `json:"request_id"`
+	CredentialID     string   `json:"credential_id"`
+	CredentialDigest string   `json:"credential_digest"`
+	DocumentDigest   string   `json:"document_digest"`
+	AnchorCommitment string   `json:"anchor_commitment"`
+	Claims           []string `json:"claims"`
+	RecipientKey     string   `json:"recipient_key"`
+	Nonce            string   `json:"nonce"`
+	ExpiresAt        string   `json:"expires_at"`
 }
 
 // ReuseReceiptPayload is uKYC's signed account of a reuse: what it resolved,
-// released and acted on. A relier checks the credential's anchor commitment
-// against AnchorCommitment, and its own consent artefact against
-// ConsentArtefactDigest.
+// released and acted on, and the fresh presence it checked. A relier compares
+// every field with what it holds.
 type ReuseReceiptPayload struct {
 	RequestID             string   `json:"request_id"`
 	AudienceInstitutionID string   `json:"audience_institution_id"`
+	IssuerInstitutionID   string   `json:"issuer_institution_id"`
 	PurposeCode           string   `json:"purpose_code"`
 	CredentialDigest      string   `json:"credential_digest"`
+	AttestationDigest     string   `json:"attestation_digest"`
 	AnchorCommitment      string   `json:"anchor_commitment"`
-	SourceDocumentDigest  string   `json:"source_document_digest"`
+	DocumentDigest        string   `json:"document_digest"`
+	ControlDocumentDigest string   `json:"control_document_digest"`
 	ConsentArtefactDigest string   `json:"consent_artefact_digest"`
+	NonceDigest           string   `json:"nonce_digest"`
+	CaptureDigest         string   `json:"capture_digest"`
+	Liveness              string   `json:"liveness"`
+	FaceMatch             string   `json:"face_match"`
+	PresenceProviderClass string   `json:"presence_provider_class"`
 	ReleasedClaims        []string `json:"released_claims"`
+	AuthorizationExpires  string   `json:"authorization_expires_at"`
 	IssuedAt              string   `json:"issued_at"`
+}
+
+// VerificationAttestationHeaderType is the attestation's header type.
+const VerificationAttestationHeaderType = "VerificationAttestation"
+
+// VerificationAttestationPayload is an institution's signed statement that it
+// verified one exact government-signed document and the person it names: the
+// document by its SHA-256, the government key that signed it, and the
+// credential it issued on that verification.
+type VerificationAttestationPayload struct {
+	AttestationID       string `json:"attestation_id"`
+	IssuerInstitutionID string `json:"issuer_institution_id"`
+	VerificationID      string `json:"verification_id"`
+	CredentialID        string `json:"credential_id"`
+	CredentialDigest    string `json:"credential_digest"`
+	DocumentDigest      string `json:"document_digest"`
+	DocumentIssuerKeyID string `json:"document_issuer_key_id"`
+	Result              string `json:"result"`
+	AssuranceLevel      string `json:"assurance_level"`
+	PolicyVersion       string `json:"policy_version"`
+	VerifiedAt          string `json:"verified_at"`
+	Environment         string `json:"environment"`
 }

@@ -254,7 +254,7 @@ const ReasonHolderChannelFrozen = "HOLDER_CHANNEL_FROZEN"
 // through /api/v1/reuse-requests. Existing transfers, consents and links stay
 // readable, withdrawable and challengeable.
 func (h *Handlers) holderFrozen() error {
-	if h.deps.Reuse == nil {
+	if !h.deps.HolderFrozen {
 		return nil
 	}
 	return fsm.PreconditionFailed(ReasonHolderChannelFrozen,

@@ -6,6 +6,7 @@ package service
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -132,6 +133,10 @@ type Settings struct {
 	// Institutions, when set, is where new documents, claims and credentials
 	// go: institution custody (Phase 2B, ADR-028). Nil keeps platform custody.
 	Institutions institution.Store
+	// ReusePresence is the fresh presence check at a relying institution
+	// (liveness, and a match to the government document photo). Without one,
+	// reuse is not offered: it is never run without a presence check.
+	ReusePresence institutionreuse.Presence
 
 	// KEKEpoch is how long one KEK version is current, and BackupWindow how
 	// long the longest-kept backup or WAL archive lives (R-18). Zero means a
@@ -465,8 +470,17 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		}
 		// Institution-driven reuse (Phase 2B, ADR-030): its release
 		// authorizations and receipts are signed by the same key.
-		if s.Institutions != nil && presentation != nil {
-			if reuseService, err = institutionreuse.New(pool, digests, verifier, s.Institutions, presentation); err != nil {
+		// The in-process mock institutions trust the platform's
+		// presentation_binding key for release authorizations; a real
+		// institution configures that key itself, from the registry.
+		if mock, ok := s.Institutions.(*institution.Mock); ok && presentation != nil {
+			if k, ok := presentation.(interface{ PublicKey() ed25519.PublicKey }); ok {
+				mock.TrustAuthorizations(institution.AuthorizationKey{KeyID: presentation.KeyID(), Public: k.PublicKey()})
+			}
+		}
+		if s.Institutions != nil && presentation != nil && s.ReusePresence != nil {
+			if reuseService, err = institutionreuse.New(pool, digests, verifier, s.Institutions, presentation,
+				s.ReusePresence); err != nil {
 				return nil, err
 			}
 		}
@@ -680,7 +694,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			Governance: gov, Registry: trustLog, Issuer: issuer, Statuses: statuses, Transfers: transfers,
 			Deliveries: deliveries, Notices: notices, Links: links, App: app, Changes: changes,
 			Propagations: propagations, Devices: devices, Webhooks: webhookEndpoints,
-			Evidence: checks, ReviewTasks: reviewTasks, Reuse: reuseService,
+			Evidence: checks, ReviewTasks: reviewTasks, Reuse: reuseService, HolderFrozen: s.Institutions != nil,
 		}),
 		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
 		Agents: agents, Receipts: receipts, Issuer: issuer, Statuses: statuses, Publisher: publisher,

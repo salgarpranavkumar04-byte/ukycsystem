@@ -3,10 +3,13 @@ package institution
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,6 +27,7 @@ type Mock struct {
 	mu     sync.RWMutex
 	vaults map[uuid.UUID]map[string][]byte
 	auth   AuthorizationKey
+	nonces map[string]bool
 	now    func() time.Time
 }
 
@@ -82,9 +86,12 @@ func (m *Mock) Count(institutionID uuid.UUID, kind Kind) int {
 	return n
 }
 
-// Release implements Store: the institution checks uKYC's authorization, keeps
-// only the authorized claim openings, and seals the result to the relier's
-// one-time key. It learns a request id and a key, never which relier asked.
+// Release implements Store: the institution's own release code. It checks
+// uKYC's authorization, then that what it is asked for is exactly what it
+// holds — the credential by digest, the document by digest — refuses a nonce
+// it has seen, keeps only the authorized claim openings, and seals everything
+// to the relier's one-time key. It learns a request id and a key, never which
+// relier asked.
 func (m *Mock) Release(ctx context.Context, institutionID uuid.UUID, sa SignedAuthorization) (hpke.Package, error) {
 	m.mu.RLock()
 	trusted := m.auth
@@ -93,7 +100,29 @@ func (m *Mock) Release(ctx context.Context, institutionID uuid.UUID, sa SignedAu
 	if err != nil {
 		return hpke.Package{}, err
 	}
+	m.mu.Lock()
+	if m.nonces == nil {
+		m.nonces = map[string]bool{}
+	}
+	if m.nonces[a.Nonce] {
+		m.mu.Unlock()
+		return hpke.Package{}, ErrReplayed
+	}
+	m.nonces[a.Nonce] = true
+	m.mu.Unlock()
+
 	cred, err := m.Get(ctx, institutionID, KindCredential, a.CredentialID)
+	if err != nil {
+		return hpke.Package{}, err
+	}
+	if digestOf(signedBytesOf(cred)) != a.CredentialDigest {
+		return hpke.Package{}, errors.New("institution: the authorization names another credential")
+	}
+	doc, err := m.documentByDigest(institutionID, a.DocumentDigest)
+	if err != nil {
+		return hpke.Package{}, err
+	}
+	attestation, err := m.Get(ctx, institutionID, KindAttestation, a.CredentialID)
 	if err != nil {
 		return hpke.Package{}, err
 	}
@@ -109,11 +138,44 @@ func (m *Mock) Release(ctx context.Context, institutionID uuid.UUID, sa SignedAu
 	if err != nil {
 		return hpke.Package{}, fmt.Errorf("institution: the recipient key: %w", err)
 	}
-	plain, err := json.Marshal(Released{Credential: cred, Openings: openings})
+	plain, err := json.Marshal(Released{SourceDocument: doc, Attestation: attestation, Credential: cred, Openings: openings})
 	if err != nil {
 		return hpke.Package{}, err
 	}
 	return hpke.Seal(RecipientLabel, a.RequestID, pub, Binding(a), plain)
+}
+
+// ErrReplayed refuses an authorization whose nonce the store has already
+// honoured.
+var ErrReplayed = errors.New("institution: this release authorization was already used")
+
+// documentByDigest finds the stored government-signed document whose signed
+// bytes hash to the digest.
+func (m *Mock) documentByDigest(institutionID uuid.UUID, digest string) ([]byte, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	prefix := string(KindSourceDocument) + "/"
+	for k, v := range m.vaults[institutionID] {
+		if strings.HasPrefix(k, prefix) && digestOf(signedBytesOf(v)) == digest {
+			return slices.Clone(v), nil
+		}
+	}
+	return nil, errors.New("institution: no document with the authorized digest")
+}
+
+// signedBytesOf reads the signed_bytes field both documents and credentials
+// are stored with.
+func signedBytesOf(raw []byte) []byte {
+	var v struct {
+		SignedBytes []byte `json:"signed_bytes"`
+	}
+	_ = json.Unmarshal(raw, &v)
+	return v.SignedBytes
+}
+
+func digestOf(b []byte) string {
+	sum := sha256.Sum256(b)
+	return base64.RawURLEncoding.EncodeToString(sum[:])
 }
 
 // RecipientLabel stands where a package would name its recipient institution:
@@ -141,7 +203,8 @@ func VerifyAuthorization(k AuthorizationKey, sa SignedAuthorization, now time.Ti
 	if err != nil || !now.Before(expires) {
 		return Authorization{}, errors.New("institution: the release authorization has expired")
 	}
-	if a.CredentialID == "" || a.RequestID == "" || a.AuthorizationID == "" || len(a.Claims) == 0 {
+	if a.CredentialID == "" || a.RequestID == "" || a.AuthorizationID == "" || len(a.Claims) == 0 || a.Nonce == "" ||
+		a.CredentialDigest == "" || a.DocumentDigest == "" {
 		return Authorization{}, errors.New("institution: the release authorization is incomplete")
 	}
 	return a, nil

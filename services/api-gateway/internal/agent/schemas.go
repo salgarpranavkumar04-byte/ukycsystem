@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,6 +48,40 @@ var schemas = map[signing.Context]schema{
 	signing.CtxReleaseAuthorization: {typ: portable.ReleaseAuthorizationHeaderType, modes: []Mode{ModeTrust},
 		check: checkReleaseAuthorization},
 	signing.CtxReuseReceipt: {typ: portable.ReuseReceiptHeaderType, modes: []Mode{ModeTrust}, check: checkReuseReceipt},
+	signing.CtxVerificationAttestation: {typ: portable.VerificationAttestationHeaderType, modes: []Mode{ModeInstitution},
+		check: checkVerificationAttestation},
+}
+
+// checkVerificationAttestation checks an institution's verification
+// attestation: it names its institution, verification and credential, binds
+// a document by digest and the government key that signed it, and states a
+// VERIFIED result in this agent's environment.
+func checkVerificationAttestation(cfg Config, payload json.RawMessage) error {
+	var p portable.VerificationAttestationPayload
+	if err := strict(payload, &p); err != nil {
+		return err
+	}
+	for field, id := range map[string]string{"attestation_id": p.AttestationID, "verification_id": p.VerificationID,
+		"credential_id": p.CredentialID, "issuer_institution_id": p.IssuerInstitutionID} {
+		if _, err := uuid.Parse(id); err != nil {
+			return fmt.Errorf("agent: %s is not a uuid", field)
+		}
+	}
+	if p.IssuerInstitutionID != cfg.InstitutionID {
+		return errors.New("agent: an attestation speaks only for this agent's institution")
+	}
+	if p.Environment != cfg.Environment {
+		return errors.New("agent: an attestation is for this agent's environment")
+	}
+	if p.Result != "VERIFIED" || !slices.Contains([]string{portable.AL1, portable.AL2, portable.AL3}, p.AssuranceLevel) || p.DocumentIssuerKeyID == "" {
+		return errors.New("agent: an attestation states a VERIFIED result, an assurance level and the document's key")
+	}
+	for field, d := range map[string]string{"credential_digest": p.CredentialDigest, "document_digest": p.DocumentDigest} {
+		if err := digest32(field, d); err != nil {
+			return err
+		}
+	}
+	return timestamp("verified_at", p.VerifiedAt)
 }
 
 // checkReleaseAuthorization checks a release authorization (Phase 2B): ids,
@@ -62,8 +97,14 @@ func checkReleaseAuthorization(_ Config, payload json.RawMessage) error {
 			return fmt.Errorf("agent: %s is not a uuid", field)
 		}
 	}
-	if len(p.Claims) == 0 || p.RecipientKey == "" {
-		return errors.New("agent: a release names its claims and its recipient key")
+	if len(p.Claims) == 0 || p.RecipientKey == "" || p.Nonce == "" {
+		return errors.New("agent: a release names its claims, its recipient key and a nonce")
+	}
+	for field, d := range map[string]string{"credential_digest": p.CredentialDigest, "document_digest": p.DocumentDigest,
+		"anchor_commitment": p.AnchorCommitment} {
+		if err := digest32(field, d); err != nil {
+			return err
+		}
 	}
 	for _, c := range p.Claims {
 		if !claimPattern.MatchString(c) {
@@ -79,7 +120,8 @@ func checkReuseReceipt(_ Config, payload json.RawMessage) error {
 	if err := strict(payload, &p); err != nil {
 		return err
 	}
-	for field, id := range map[string]string{"request_id": p.RequestID, "audience_institution_id": p.AudienceInstitutionID} {
+	for field, id := range map[string]string{"request_id": p.RequestID, "audience_institution_id": p.AudienceInstitutionID,
+		"issuer_institution_id": p.IssuerInstitutionID} {
 		if _, err := uuid.Parse(id); err != nil {
 			return fmt.Errorf("agent: %s is not a uuid", field)
 		}
@@ -88,7 +130,9 @@ func checkReuseReceipt(_ Config, payload json.RawMessage) error {
 		return errors.New("agent: purpose_code is not a purpose code")
 	}
 	for field, d := range map[string]string{"credential_digest": p.CredentialDigest, "anchor_commitment": p.AnchorCommitment,
-		"source_document_digest": p.SourceDocumentDigest, "consent_artefact_digest": p.ConsentArtefactDigest} {
+		"attestation_digest": p.AttestationDigest, "document_digest": p.DocumentDigest,
+		"control_document_digest": p.ControlDocumentDigest, "consent_artefact_digest": p.ConsentArtefactDigest,
+		"nonce_digest": p.NonceDigest, "capture_digest": p.CaptureDigest} {
 		if err := digest32(field, d); err != nil {
 			return err
 		}

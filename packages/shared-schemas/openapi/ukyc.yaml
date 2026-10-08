@@ -903,11 +903,12 @@ paths:
     post:
       summary: Reuse another institution's verification of a customer in your own app
       description: >-
-        The relier brings the government-signed document it pulled with the customer's consent, a one-time
-        HPKE key and the consent it captured. uKYC verifies the government signature, resolves the person,
-        and asks the issuing institution to release its credential, sealed to the one-time key. The relier
-        then verifies the government signature, the issuer's signature and receipt, the document binding,
-        the claims and uKYC's reuse receipt itself.
+        The relier brings the government-signed document it pulled now with the customer's consent (proof of
+        control), a reference to its fresh short video and its SHA-256, a nonce, a one-time HPKE key and the
+        consent it captured. uKYC verifies the government signature, checks liveness and a match of the live
+        face to the document photo before anything is released, resolves the person, and asks the issuing
+        institution to release the exact document it verified, its signed attestation, the credential and the
+        authorized openings, sealed to the one-time key. The relier verifies the whole chain itself.
       operationId: CreateReuseRequest
       parameters:
         - { $ref: '#/components/parameters/IdempotencyKey' }
@@ -917,17 +918,21 @@ paths:
           application/json:
             schema:
               type: object
-              required: [purpose_code, requested_claims, source_document, recipient_key, consent_artefact]
+              required: [purpose_code, requested_claims, control_document, capture_ref, capture_digest, nonce,
+                recipient_key, consent_artefact]
               properties:
                 purpose_code: { type: string }
                 requested_claims: { type: array, items: { type: string }, minItems: 1 }
-                source_document:
+                control_document:
                   type: object
                   required: [signed_bytes, signature, key_id]
                   properties:
                     signed_bytes: { description: base64url of exactly what the government signed, type: string }
                     signature: { description: base64url, type: string }
                     key_id: { type: string }
+                capture_ref: { description: The fresh short video in the relier's capture store, type: string }
+                capture_digest: { description: base64url SHA-256 of the capture, type: string }
+                nonce: { description: base64url, at least 16 bytes, never reused, type: string }
                 recipient_key: { description: The relier's one-time HPKE public key, type: string }
                 consent_artefact: { description: base64url of the consent captured in the relier's app, type: string }
       responses:
@@ -936,6 +941,43 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ReuseResultView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/reuse-requests/{request_id}/acceptance:
+    post:
+      summary: Report the relier's own verdict on a released reuse
+      description: >-
+        After verifying the package itself, the relier accepts or rejects. On acceptance uKYC records the
+        relier's own pairwise relationship and returns its reference — the only identifier it is given.
+      operationId: AcceptReuseRequest
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - name: request_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [accepted]
+              properties:
+                accepted: { type: boolean }
+                reason_codes: { type: array, items: { type: string } }
+      responses:
+        '200':
+          description: The verdict recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id, outcome]
+                properties:
+                  request_id: { type: string, format: uuid }
+                  outcome: { type: string, enum: [ACCEPTED, REJECTED] }
+                  relationship_ref: { type: string }
         default: { $ref: '#/components/responses/Error' }
 
   /api/v1/review-tasks:

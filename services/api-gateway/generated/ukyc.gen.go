@@ -1359,6 +1359,24 @@ func (e InvalidateEvidenceJSONBodyReasonCode) Valid() bool {
 	}
 }
 
+// Defines values for AcceptReuseRequest200JSONResponseBodyOutcome.
+const (
+	AcceptReuseRequest200JSONResponseBodyOutcomeACCEPTED AcceptReuseRequest200JSONResponseBodyOutcome = "ACCEPTED"
+	AcceptReuseRequest200JSONResponseBodyOutcomeREJECTED AcceptReuseRequest200JSONResponseBodyOutcome = "REJECTED"
+)
+
+// Valid indicates whether the value is a known member of the AcceptReuseRequest200JSONResponseBodyOutcome enum.
+func (e AcceptReuseRequest200JSONResponseBodyOutcome) Valid() bool {
+	switch e {
+	case AcceptReuseRequest200JSONResponseBodyOutcomeACCEPTED:
+		return true
+	case AcceptReuseRequest200JSONResponseBodyOutcomeREJECTED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ResolveReviewTaskJSONBodyResolution.
 const (
 	RELIANCEUPHELD    ResolveReviewTaskJSONBodyResolution = "RELIANCE_UPHELD"
@@ -3128,14 +3146,15 @@ type SuspendRelianceLinkParams struct {
 
 // CreateReuseRequestJSONBody defines parameters for CreateReuseRequest.
 type CreateReuseRequestJSONBody struct {
+	// CaptureDigest base64url SHA-256 of the capture
+	CaptureDigest string `json:"capture_digest"`
+
+	// CaptureRef The fresh short video in the relier's capture store
+	CaptureRef string `json:"capture_ref"`
+
 	// ConsentArtefact base64url of the consent captured in the relier's app
 	ConsentArtefact string `json:"consent_artefact"`
-	PurposeCode     string `json:"purpose_code"`
-
-	// RecipientKey The relier's one-time HPKE public key
-	RecipientKey    string   `json:"recipient_key"`
-	RequestedClaims []string `json:"requested_claims"`
-	SourceDocument  struct {
+	ControlDocument struct {
 		KeyId string `json:"key_id"`
 
 		// Signature base64url
@@ -3143,13 +3162,35 @@ type CreateReuseRequestJSONBody struct {
 
 		// SignedBytes base64url of exactly what the government signed
 		SignedBytes string `json:"signed_bytes"`
-	} `json:"source_document"`
+	} `json:"control_document"`
+
+	// Nonce base64url
+	Nonce       string `json:"nonce"`
+	PurposeCode string `json:"purpose_code"`
+
+	// RecipientKey The relier's one-time HPKE public key
+	RecipientKey    string   `json:"recipient_key"`
+	RequestedClaims []string `json:"requested_claims"`
 }
 
 // CreateReuseRequestParams defines parameters for CreateReuseRequest.
 type CreateReuseRequestParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
+
+// AcceptReuseRequestJSONBody defines parameters for AcceptReuseRequest.
+type AcceptReuseRequestJSONBody struct {
+	Accepted    bool      `json:"accepted"`
+	ReasonCodes *[]string `json:"reason_codes,omitempty"`
+}
+
+// AcceptReuseRequestParams defines parameters for AcceptReuseRequest.
+type AcceptReuseRequestParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// AcceptReuseRequest200JSONResponseBodyOutcome defines parameters for AcceptReuseRequest.
+type AcceptReuseRequest200JSONResponseBodyOutcome string
 
 // ListReviewTasksParams defines parameters for ListReviewTasks.
 type ListReviewTasksParams struct {
@@ -3356,6 +3397,9 @@ type SuspendRelianceLinkJSONRequestBody = RelianceLinkReasonRequest
 
 // CreateReuseRequestJSONRequestBody defines body for CreateReuseRequest for application/json ContentType.
 type CreateReuseRequestJSONRequestBody CreateReuseRequestJSONBody
+
+// AcceptReuseRequestJSONRequestBody defines body for AcceptReuseRequest for application/json ContentType.
+type AcceptReuseRequestJSONRequestBody AcceptReuseRequestJSONBody
 
 // ResolveReviewTaskJSONRequestBody defines body for ResolveReviewTask for application/json ContentType.
 type ResolveReviewTaskJSONRequestBody ResolveReviewTaskJSONBody
@@ -3584,6 +3628,9 @@ type ServerInterface interface {
 	// CreateReuseRequest Reuse another institution's verification of a customer in your own app
 	// (POST /api/v1/reuse-requests)
 	CreateReuseRequest(w http.ResponseWriter, r *http.Request, params CreateReuseRequestParams)
+	// AcceptReuseRequest Report the relier's own verdict on a released reuse
+	// (POST /api/v1/reuse-requests/{request_id}/acceptance)
+	AcceptReuseRequest(w http.ResponseWriter, r *http.Request, requestId openapi_types.UUID, params AcceptReuseRequestParams)
 	// ListReviewTasks Review tasks this institution has been asked to answer, newest first
 	// (GET /api/v1/review-tasks)
 	ListReviewTasks(w http.ResponseWriter, r *http.Request, params ListReviewTasksParams)
@@ -6924,6 +6971,60 @@ func (siw *ServerInterfaceWrapper) CreateReuseRequest(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// AcceptReuseRequest operation middleware
+func (siw *ServerInterfaceWrapper) AcceptReuseRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "request_id" -------------
+	var requestId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "request_id", r.PathValue("request_id"), &requestId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "request_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AcceptReuseRequestParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AcceptReuseRequest(w, r, requestId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListReviewTasks operation middleware
 func (siw *ServerInterfaceWrapper) ListReviewTasks(w http.ResponseWriter, r *http.Request) {
 
@@ -8110,6 +8211,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/notices/{notice_id}/acknowledge", wrapper.AcknowledgeNotice)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/evidence/{evidence_id}/invalidate", wrapper.InvalidateEvidence)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/reuse-requests", wrapper.CreateReuseRequest)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/reuse-requests/{request_id}/acceptance", wrapper.AcceptReuseRequest)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/review-tasks", wrapper.ListReviewTasks)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/review-tasks/{task_id}/resolve", wrapper.ResolveReviewTask)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/trust/registry/checkpoints/latest", wrapper.GetLatestRegistryCheckpoint)
@@ -10692,6 +10794,51 @@ func (response CreateReuseRequestdefaultJSONResponse) VisitCreateReuseRequestRes
 	return err
 }
 
+type AcceptReuseRequestRequestObject struct {
+	RequestId openapi_types.UUID `json:"request_id"`
+	Params    AcceptReuseRequestParams
+	Body      *AcceptReuseRequestJSONRequestBody
+}
+
+type AcceptReuseRequestResponseObject interface {
+	VisitAcceptReuseRequestResponse(w http.ResponseWriter) error
+}
+
+type AcceptReuseRequest200JSONResponse struct {
+	Outcome         AcceptReuseRequest200JSONResponseBodyOutcome `json:"outcome"`
+	RelationshipRef *string                                      `json:"relationship_ref,omitempty"`
+	RequestId       openapi_types.UUID                           `json:"request_id"`
+}
+
+func (response AcceptReuseRequest200JSONResponse) VisitAcceptReuseRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptReuseRequestdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response AcceptReuseRequestdefaultJSONResponse) VisitAcceptReuseRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListReviewTasksRequestObject struct {
 	Params ListReviewTasksParams
 }
@@ -11840,6 +11987,9 @@ type StrictServerInterface interface {
 	// CreateReuseRequest Reuse another institution's verification of a customer in your own app
 	// (POST /api/v1/reuse-requests)
 	CreateReuseRequest(ctx context.Context, request CreateReuseRequestRequestObject) (CreateReuseRequestResponseObject, error)
+	// AcceptReuseRequest Report the relier's own verdict on a released reuse
+	// (POST /api/v1/reuse-requests/{request_id}/acceptance)
+	AcceptReuseRequest(ctx context.Context, request AcceptReuseRequestRequestObject) (AcceptReuseRequestResponseObject, error)
 	// ListReviewTasks Review tasks this institution has been asked to answer, newest first
 	// (GET /api/v1/review-tasks)
 	ListReviewTasks(ctx context.Context, request ListReviewTasksRequestObject) (ListReviewTasksResponseObject, error)
@@ -13856,6 +14006,40 @@ func (sh *strictHandler) CreateReuseRequest(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateReuseRequestResponseObject); ok {
 		if err := validResponse.VisitCreateReuseRequestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AcceptReuseRequest operation middleware
+func (sh *strictHandler) AcceptReuseRequest(w http.ResponseWriter, r *http.Request, requestId openapi_types.UUID, params AcceptReuseRequestParams) {
+	var request AcceptReuseRequestRequestObject
+
+	request.RequestId = requestId
+	request.Params = params
+
+	var body AcceptReuseRequestJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AcceptReuseRequest(ctx, request.(AcceptReuseRequestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AcceptReuseRequest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AcceptReuseRequestResponseObject); ok {
+		if err := validResponse.VisitAcceptReuseRequestResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
