@@ -221,9 +221,19 @@ func (is *Issuer) complete(ctx context.Context, j job, rec trust.Receipt) error 
 				return err
 			}
 		}
+		cols := map[string]any{"receipt": receipt, "receipt_log_seq": rec.Payload.LogSeq}
+		if custody == CustodyInstitution {
+			// The issuer holds the credential now; the job keeps its claim
+			// names and lets the signed bytes and signature go.
+			names, err := ClaimNames(j.signingObject)
+			if err != nil {
+				return err
+			}
+			cols["signing_object"], cols["signature"], cols["claim_names"], cols["handed_off_at"] = nil, nil, names, applier.Now
+		}
 		_, err = applier.ApplyIn(ctx, u, applier.Change[JobState]{
 			Machine: JobMachine, Table: "issuance_jobs", IDColumn: "issuance_job_id", ID: j.id, TenantID: j.tenant,
-			Columns: map[string]any{"receipt": receipt, "receipt_log_seq": rec.Payload.LogSeq},
+			Columns: cols,
 			Command: applier.Command{Trigger: TriggerComplete, Actor: is.service(), CommandID: "complete:" + j.id.String(),
 				Payload: map[string]any{"credential_id": j.credentialID.String(), "receipt_log_seq": rec.Payload.LogSeq}},
 		})

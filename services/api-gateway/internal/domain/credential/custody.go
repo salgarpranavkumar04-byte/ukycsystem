@@ -132,3 +132,21 @@ func (is *Issuer) attest(ctx context.Context, j job) ([]byte, error) {
 }
 
 var attestationSpace = uuid.MustParse("8a1c4e2f-6b3d-4f5a-9c7e-0d1b2a3c4d5e")
+
+// ClaimNames are the claims a credential states, read from its own signed
+// bytes: names only — the bytes carry commitments, never values.
+func ClaimNames(signed []byte) ([]string, error) {
+	var obj signing.Object
+	if err := portable.Strict(signed, &obj); err != nil {
+		return nil, fmt.Errorf("credential: read a credential's signed bytes: %w", err)
+	}
+	p, err := portable.ParsePayload(obj.Payload)
+	if err != nil {
+		return nil, fmt.Errorf("credential: read a credential's payload: %w", err)
+	}
+	names := make([]string, 0, len(p.Assurance.Claims))
+	for _, claim := range p.Assurance.Claims {
+		names = append(names, claim.Name)
+	}
+	return names, nil
+}

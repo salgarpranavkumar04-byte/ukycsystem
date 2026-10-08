@@ -25,6 +25,7 @@ import (
 
 	"ukyc/services/api-gateway/internal/crypto/envelope"
 	"ukyc/services/api-gateway/internal/crypto/hpke"
+	"ukyc/services/api-gateway/internal/crypto/signing"
 	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/custodymigration"
 	"ukyc/services/api-gateway/internal/domain/institutionreuse"
@@ -363,6 +364,38 @@ func TestInstitutionNodes(t *testing.T) {
 			legacyCred).Scan(&mode, &held))
 		if mode != "PLATFORM_LEGACY" || !held {
 			t.Fatalf("the legacy record changed: %s %v", mode, held)
+		}
+	})
+	t.Run("governance", func(t *testing.T) {
+		// Registration starts provisioning in the same unit; approval refuses
+		// ACTIVE until the institution's node is up, then moves both.
+		gov := s.Governance.WithInstitutionNodes()
+		admin := testenv.LocalKey(t, "admin-"+uuid.NewString()[:8], signing.PurposeInstitutionAdmin)
+		reg, err := gov.Register(ctx, trust.RegisterRequest{LegalEntityRef: "LEI-" + uuid.NewString(),
+			DisplayName: "Orbit Credit", Environment: "dev", AdminKeyID: admin.KeyID(), AdminPublicKey: admin.PublicKey(),
+			CanIssue: true, CanRely: true, Principal: "prin_gov", CommandID: uuid.NewString()})
+		must(t, err)
+		r, err := provision.Load(ctx, s.Pool, reg.InstitutionID)
+		if err != nil || r.State != provision.StateProvisioning {
+			t.Fatalf("after registration the runtime is %+v, %v", r, err)
+		}
+		pop, err := trust.PoPFor(s.Registry.RegistryID(), reg.InstitutionID, admin.KeyID(), signing.PurposeInstitutionAdmin,
+			admin.PublicKey(), "dev", reg.Nonce)
+		must(t, err)
+		popSig, err := admin.Sign(pop)
+		must(t, err)
+		must(t, gov.SubmitAdminProof(ctx, trust.AdminProofRequest{InstitutionID: reg.InstitutionID, Nonce: reg.Nonce,
+			Signature: popSig, Principal: "prin_gov", CommandID: uuid.NewString()}))
+		approve := trust.DecisionRequest{InstitutionID: reg.InstitutionID, ReasonCode: "DUE_DILIGENCE_COMPLETE",
+			CanIssue: true, CanRely: true, Principal: "prin_gov", CommandID: uuid.NewString()}
+		if err := gov.Approve(ctx, approve); err == nil || !strings.Contains(err.Error(), trust.ReasonRuntimeNotReady) {
+			t.Fatalf("approved without a node: %v", err)
+		}
+		start(reg.InstitutionID, reg.TenantID, "Orbit Credit")
+		approve.CommandID = uuid.NewString()
+		must(t, gov.Approve(ctx, approve))
+		if r, err := provision.Load(ctx, s.Pool, reg.InstitutionID); err != nil || r.State != provision.StateActive {
+			t.Fatalf("after approval the runtime is %+v, %v", r, err)
 		}
 	})
 	t.Run("mtls", func(t *testing.T) {

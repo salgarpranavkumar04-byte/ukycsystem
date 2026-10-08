@@ -66,6 +66,16 @@ func TestInstitutionCustodyLeavesUKYCHoldingNoKYCData(t *testing.T) {
 	if p.Schema != portable.SchemaV2 || p.AnchorCommitment == "" {
 		t.Fatalf("the credential is %s with anchor %q, want v2 carrying the block's anchor", p.Schema, p.AnchorCommitment)
 	}
+	// Nor does the issuance job keep it: the signed bytes and signature went to
+	// the issuer, and the job keeps the claim names.
+	var jobBytes, jobSig bool
+	var names []string
+	must(t, s.Pool.QueryRow(ctx, `SELECT j.signing_object IS NOT NULL, j.signature IS NOT NULL, j.claim_names
+		FROM issuance_jobs j JOIN credentials c ON c.issuance_job_id = j.issuance_job_id WHERE c.credential_id = $1`,
+		credID).Scan(&jobBytes, &jobSig, &names))
+	if jobBytes || jobSig || len(names) == 0 {
+		t.Fatalf("the issuance job keeps bytes %v, signature %v, names %v", jobBytes, jobSig, names)
+	}
 	// Another institution holds none of it.
 	if s.InstitutionMock.Count(uuid.New(), institution.KindCredential) != 0 {
 		t.Fatal("an unrelated institution holds credentials")

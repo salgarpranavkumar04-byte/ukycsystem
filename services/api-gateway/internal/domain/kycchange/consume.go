@@ -9,10 +9,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"ukyc/services/api-gateway/internal/crypto/signing"
+	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
 	"ukyc/services/api-gateway/internal/kernel/outbox"
-	"ukyc/services/api-gateway/internal/portable"
 )
 
 // What a change waits for (§D.2's worker rows).
@@ -172,11 +171,10 @@ func (c *Changes) affected(ctx context.Context, ch Change) ([]Affected, error) {
 	// any other reason is not: the issuer ended it, and a change does not
 	// resurrect what an issuer ended.
 	rows, err := c.db.Query(ctx, `
-		SELECT c.lineage_id, c.credential_id, COALESCE(c.signed_bytes, j.signing_object)
+		SELECT c.lineage_id, c.credential_id, c.signed_bytes, j.claim_names
 		  FROM credentials c
 		  -- In institution custody the credential's bytes are the issuer's; the
-		  -- job kept what was signed, which states claim names and commitments,
-		  -- never values.
+		  -- job kept the names of the claims it states, never their values.
 		  JOIN issuance_jobs j ON j.issuance_job_id = c.issuance_job_id
 		 WHERE c.block_id = $1 AND c.tenant_id = $2 AND c.block_version < $3
 		   AND NOT EXISTS (SELECT 1 FROM credentials s WHERE s.supersedes = c.credential_id)
@@ -194,13 +192,17 @@ func (c *Changes) affected(ctx context.Context, ch Change) ([]Affected, error) {
 		var (
 			a      Affected
 			signed []byte
+			names  []string
 		)
-		if err := rows.Scan(&a.LineageID, &a.CredentialID, &signed); err != nil {
+		if err := rows.Scan(&a.LineageID, &a.CredentialID, &signed, &names); err != nil {
 			return nil, fmt.Errorf("kycchange: read a live credential: %w", err)
 		}
-		claims, err := claimNames(signed)
-		if err != nil {
-			return nil, err
+		claims := names
+		if signed != nil {
+			var err error
+			if claims, err = credential.ClaimNames(signed); err != nil {
+				return nil, err
+			}
 		}
 		a.Claims = claims
 		if ch.Material || intersects(claims, ch.ChangedClaims) {
@@ -208,23 +210,6 @@ func (c *Changes) affected(ctx context.Context, ch Change) ([]Affected, error) {
 		}
 	}
 	return out, rows.Err()
-}
-
-// claimNames are the claims a credential states, from its own signed bytes.
-func claimNames(signed []byte) ([]string, error) {
-	var obj signing.Object
-	if err := portable.Strict(signed, &obj); err != nil {
-		return nil, fmt.Errorf("kycchange: read a credential's signed bytes: %w", err)
-	}
-	p, err := portable.ParsePayload(obj.Payload)
-	if err != nil {
-		return nil, fmt.Errorf("kycchange: read a credential's payload: %w", err)
-	}
-	names := make([]string, 0, len(p.Assurance.Claims))
-	for _, claim := range p.Assurance.Claims {
-		names = append(names, claim.Name)
-	}
-	return names, nil
 }
 
 // versionOrZero is the version the change appended; a change that has not
