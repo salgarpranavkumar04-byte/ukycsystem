@@ -257,9 +257,23 @@ onboarding:
     manual_review: { sla_hours: 72, four_eyes: true }
 ```
 
-**Phase 1B additions** (not yet accepted by the schema): `issue_credential`, `portable_claims`,
-`max_credential_age_days`, the `relying` section (`accepted_issuers`, per-purpose assurance, reliance and
-provenance acceptance, status and snapshot freshness) and `reuse_onboarding`.
+**Phase 1B additions.**
+
+- **Accepted since Sprint 1.5.** An `issuance` section, which a policy may omit (no section means the
+  institution does not issue):
+
+  ```yaml
+  issuance:
+    issue_credential: true
+    portable_claims: [legal_name, date_of_birth, address, nationality]   # committed where the block holds them
+    max_credential_age_days: 365                                          # 1–730; bounds valid_until (04 §14.4)
+    require_holder_binding: true                                          # no ACTIVE holder reference → no credential
+  ```
+
+  - `subject_token`, a stand-in fixture's subject, is a portable claim in dev only.
+  - Issuance is direct-verification only. A reliance basis is an unknown key until P1.11.
+- **Not yet accepted by the schema.** The `relying` section (`accepted_issuers`, per-purpose assurance,
+  reliance and provenance acceptance, status and snapshot freshness) and `reuse_onboarding`.
 
 ### 28.4 Decision Rules v1
 

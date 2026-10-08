@@ -11,6 +11,7 @@
 //	trustctl registry verify   — verify the registry against pinned roots
 //	trustctl registry reconcile — compare a signing agent's log with the registry
 //	trustctl audit verify      — recompute a tenant's audit chain and check its signed checkpoints
+//	trustctl credential verify — a relying party's verifier, from the registry's API alone
 //
 // Both are deliberately separate from the service binary. Generating keys is not
 // something a running gateway should ever do, and verifying an audit chain is
@@ -79,6 +80,8 @@ func run(args []string) error {
 		return principalCreate(ctx, args[2:])
 	case "audit verify":
 		return auditVerify(ctx, args[2:])
+	case "credential verify":
+		return credentialVerify(ctx, args[2:])
 	default:
 		usage()
 		return fmt.Errorf("unknown command %q", strings.Join(args[:2], " "))
@@ -171,6 +174,13 @@ func usage() {
         Recompute a tenant's audit hash chain from the stored rows and report
         the first record that does not match. From genesis, also verify every
         signed checkpoint against the pinned registry_ops public key.
+
+  trustctl credential verify --gateway <url> --credential <file> [--registry <id>] [--roots <pins>] [--env <env>] [--state <file>]
+        A relying party's verifier, from the registry's API alone (UKYC_API_KEY
+        of any tenant): verify the registry against the pinned roots, then the
+        credential (V1–V10), its status list and its validity, and print the
+        verdict as JSON. --state keeps the last accepted checkpoint and list
+        versions between runs, so a rollback since the last run is refused.
 
 Environment:
   SECRETS_PATH   keyring root (default $HOME/.ukyc/secrets)

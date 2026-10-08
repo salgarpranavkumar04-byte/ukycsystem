@@ -1,0 +1,221 @@
+// Package portable is the PortableCredential v1 format
+// (docs/phase-1/04-credential-and-presentation.md §14.2): what an issuer signs
+// and a relying party verifies.
+//
+// It is a contract, not a domain: the issuer builds these values, the isolated
+// verifier parses them, and neither needs anything else from the other. So it
+// imports nothing from the domain or the database.
+//
+// What is absent is as deliberate as what is present. A portable credential
+// carries no score, tier, decision or internal reason code — no implicit global
+// score (ADR-016) — and no subject reference, block id or session id, which
+// would make it a cross-bank correlator. Claims appear only as salted
+// commitments; a relier learns a value only when the holder discloses it.
+package portable
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// Schema names this payload layout; HeaderType is its signing header type.
+const (
+	Schema     = "ukyc.portable-credential.v1"
+	HeaderType = "PortableCredential"
+	// SchemaVersion is provenance.credential_schema_version.
+	SchemaVersion = "1"
+)
+
+// Evidence bases.
+const (
+	BasisDirect   = "DIRECT_VERIFICATION"
+	BasisReliance = "RELIANCE"
+)
+
+// Assurance levels (§14.2): claims about method, not a risk score.
+const (
+	AL1 = "AL1"
+	AL2 = "AL2"
+	AL3 = "AL3"
+)
+
+// Payload is the signed content of a PortableCredential.
+type Payload struct {
+	Schema              string              `json:"schema"`
+	CredentialID        string              `json:"credential_id"`
+	CredentialLineageID string              `json:"credential_lineage_id"`
+	Supersedes          string              `json:"supersedes,omitempty"`
+	Environment         string              `json:"environment"`
+	IssuedAt            string              `json:"issued_at"`
+	ValidFrom           string              `json:"valid_from"`
+	ValidUntil          string              `json:"valid_until"`
+	EvidenceBasis       string              `json:"evidence_basis"`
+	Assurance           Assurance           `json:"assurance"`
+	VerificationSummary VerificationSummary `json:"verification_summary"`
+	HolderBinding       *HolderBinding      `json:"holder_binding,omitempty"`
+	Provenance          Provenance          `json:"provenance"`
+	DocumentCommitments []string            `json:"document_commitments"`
+	EvidenceCommitments []string            `json:"evidence_commitments"`
+	Status              StatusRef           `json:"status"`
+}
+
+// Assurance is the overall level and each claim's.
+type Assurance struct {
+	OverallLevel string           `json:"overall_level"`
+	Claims       []ClaimAssurance `json:"claims"`
+}
+
+// ClaimAssurance describes one claim: how it was verified, when, and the
+// salted commitment to its value.
+type ClaimAssurance struct {
+	Name       string   `json:"name"`
+	Level      string   `json:"level"`
+	Methods    []string `json:"methods"`
+	VerifiedAt string   `json:"verified_at"`
+	Commitment string   `json:"commitment"`
+}
+
+// VerificationSummary is results and methods, never scores or distances.
+type VerificationSummary struct {
+	Document        DocumentSummary  `json:"document"`
+	InitialLiveness *LivenessSummary `json:"initial_liveness,omitempty"`
+	IdentityMatch   *MatchSummary    `json:"identity_match,omitempty"`
+}
+
+// DocumentSummary is the documents' result.
+type DocumentSummary struct {
+	Result          string   `json:"result"`
+	OVDTypes        []string `json:"ovd_types"`
+	ProviderClasses []string `json:"provider_classes"`
+}
+
+// LivenessSummary is the initial liveness result.
+type LivenessSummary struct {
+	Result        string `json:"result"`
+	Context       string `json:"context"`
+	ProviderClass string `json:"provider_class"`
+	ObservedAt    string `json:"observed_at"`
+}
+
+// MatchSummary is the live-to-document match result.
+type MatchSummary struct {
+	Result        string `json:"result"`
+	Method        string `json:"method"`
+	ProviderClass string `json:"provider_class"`
+}
+
+// HolderBinding says how a relier's holder check is anchored.
+type HolderBinding struct {
+	Method              string `json:"method"`
+	EnrolledAt          string `json:"enrolled_at"`
+	ReferenceMaxAgeDays int    `json:"reference_max_age_days"`
+	EnrollmentAssurance string `json:"enrollment_assurance"`
+}
+
+// Provenance names every version that shaped the issuance, so a relier's
+// policy can refuse unvalidated ones.
+type Provenance struct {
+	CredentialSchemaVersion string   `json:"credential_schema_version"`
+	PolicyVersion           string   `json:"policy_version"`
+	ScoringEngineVersion    string   `json:"scoring_engine_version"`
+	FeatureSchemaVersion    string   `json:"feature_schema_version"`
+	ThresholdsVersion       string   `json:"thresholds_version"`
+	ModelVersions           []string `json:"model_versions"`
+}
+
+// StatusRef is the credential's place in its issuer's status list.
+type StatusRef struct {
+	ListID string `json:"list_id"`
+	Index  int    `json:"index"`
+}
+
+// ReceiptPayload is what the trust log signs for an issued credential
+// (ctx ukyc/issuance-receipt/v1): that this digest was logged at this
+// position. It says nothing about the content; Bank A's signature does.
+// RegistryID binds the receipt to its trust domain, beyond §14.2's example:
+// a receipt from one deployment's log cannot stand in another's.
+type ReceiptPayload struct {
+	RegistryID          string `json:"registry_id"`
+	LogSeq              int64  `json:"log_seq"`
+	CredentialDigest    string `json:"credential_digest"`
+	IssuerInstitutionID string `json:"issuer_institution_id"`
+	KeyID               string `json:"key_id"`
+	LoggedAt            string `json:"logged_at"`
+}
+
+// ReceiptHeaderType is the receipt's signing header type.
+const ReceiptHeaderType = "IssuanceReceipt"
+
+// Status list encoding (08 §25.2).
+const (
+	StatusListHeaderType = "StatusList"
+	StatusListEncoding   = "gzip+base64url"
+	BitsPerEntry         = 2
+	// MinStatusListSize is the herd: at least this many entries per list.
+	MinStatusListSize = 131072
+)
+
+// Status values, two bits per entry.
+const (
+	StatusActive     = 0 // 00
+	StatusSuspended  = 1 // 01
+	StatusRevoked    = 2 // 10
+	StatusSuperseded = 3 // 11
+)
+
+// StatusListPayload is an issuer's signed status list (ctx
+// ukyc/status-list/v1): every entry of one list, so the index a relier
+// checks is never revealed.
+type StatusListPayload struct {
+	ListID            string `json:"list_id"`
+	ListVersion       int64  `json:"list_version"`
+	BitsPerEntry      int    `json:"bits_per_entry"`
+	Size              int    `json:"size"`
+	Encoding          string `json:"encoding"`
+	Bits              string `json:"bits"`
+	PublishedAt       string `json:"published_at"`
+	NextPublicationBy string `json:"next_publication_by"`
+}
+
+// Signed is a signing object and its detached signature, both base64url.
+type Signed struct {
+	// Signed is the exact JCS signing object that was signed.
+	Signed json.RawMessage `json:"signed"`
+	Sig    string          `json:"sig"`
+}
+
+// Envelope is a PortableCredential as transmitted: the issuer-signed object
+// and its transparency receipt.
+type Envelope struct {
+	Signed  json.RawMessage `json:"signed"`
+	Sig     string          `json:"sig"`
+	Receipt Signed          `json:"receipt"`
+}
+
+// Strict decodes JSON into v, refusing fields v does not declare.
+func Strict(raw []byte, v any) error {
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if dec.More() {
+		return errors.New("portable: trailing data")
+	}
+	return nil
+}
+
+// ParsePayload reads a payload strictly: an unknown field is refused, not
+// ignored, so nothing unsigned-for can ride along.
+func ParsePayload(raw []byte) (Payload, error) {
+	var p Payload
+	if err := Strict(raw, &p); err != nil {
+		return Payload{}, fmt.Errorf("portable: payload: %w", err)
+	}
+	if p.Schema != Schema {
+		return Payload{}, fmt.Errorf("portable: schema %q is not %s", p.Schema, Schema)
+	}
+	return p, nil
+}

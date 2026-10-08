@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"ukyc/services/api-gateway/internal/domain/identityblock"
+	"ukyc/services/api-gateway/internal/domain/policy"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
 )
 
@@ -134,5 +135,31 @@ func TestADuplicateIsNotALostRace(t *testing.T) {
 	}
 	if !raced(fsm.Conflict("version moved")) {
 		t.Fatal("an ordinary version conflict is reported as a failure")
+	}
+}
+
+// Only a policy that issues on its own is swept for VERIFIED sessions; one
+// that issues on request, or not at all, is left to the institution.
+func TestOnlyAutoIssuingPoliciesAreSwept(t *testing.T) {
+	parse := func(section string) *policy.Policy {
+		t.Helper()
+		raw, err := os.ReadFile("../domain/policy/testdata/policy-dev.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(raw)
+		s = s[:strings.Index(s, "# What a VERIFIED onboarding issues")] + section
+		s = strings.Replace(s, "0192f000-0000-7000-8000-00000000a001", uuid.NewString(), 1)
+		p, err := policy.Parse([]byte(s), "dev")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	const section = "issuance:\n  issue_credential: %t\n  portable_claims: [subject_token]\n  max_credential_age_days: 30\n  require_holder_binding: false\n"
+	auto, manual, none := parse(fmt.Sprintf(section, true)), parse(fmt.Sprintf(section, false)), parse("")
+	got := autoIssuing([]*policy.Policy{auto, manual, none})
+	if len(got) != 1 || got[0].InstitutionID != auto.InstitutionID() || got[0].Version != auto.Version() {
+		t.Fatalf("swept %+v", got)
 	}
 }

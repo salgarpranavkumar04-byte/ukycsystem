@@ -12,12 +12,12 @@ import (
 	"github.com/google/uuid"
 
 	"ukyc/services/api-gateway/internal/crypto/signing"
+	"ukyc/services/api-gateway/internal/portable"
 )
 
 // A context the agent has no schema for is refused. That is what keeps the
 // agent from being a signing oracle: it signs only artefacts it can read, and
-// only fields of the right shape (§20.3). The credential and status-list
-// schemas arrive with issuance (P1.7); until then those contexts fail closed.
+// only fields of the right shape (§20.3).
 
 // schema validates one context's payload for an agent in a given mode.
 type schema struct {
@@ -36,6 +36,9 @@ var schemas = map[signing.Context]schema{
 	// key they name, in Sign.
 	signing.CtxKeyRegistrationPoP: {typ: signing.HeaderPoP, modes: []Mode{ModeInstitution}, check: checkPoP},
 	signing.CtxKeyContinuity:      {typ: signing.HeaderContinuity, modes: []Mode{ModeInstitution}, check: checkContinuity},
+	signing.CtxCredential:         {typ: portable.HeaderType, modes: []Mode{ModeInstitution}, check: checkCredential},
+	signing.CtxStatusList:         {typ: portable.StatusListHeaderType, modes: []Mode{ModeInstitution}, check: checkStatusList},
+	signing.CtxIssuanceReceipt:    {typ: portable.ReceiptHeaderType, modes: []Mode{ModeTrust}, check: checkReceipt},
 }
 
 // strict decodes a payload into v, refusing unknown fields.
@@ -221,4 +224,112 @@ func checkContinuity(cfg Config, payload json.RawMessage) error {
 		return errors.New("agent: successor_key_id is not another key id")
 	}
 	return digest32("record_digest", p.RecordDigest)
+}
+
+// checkCredential checks a PortableCredential payload (04 §14.2): the v1
+// schema exactly, in this agent's environment, with well-formed times,
+// levels, commitments and status reference. The agent cannot know whether the
+// claims are true — the issuance job does — but it will not sign anything that
+// is not a credential of this shape.
+func checkCredential(cfg Config, payload json.RawMessage) error {
+	p, err := portable.ParsePayload(payload)
+	if err != nil {
+		return err
+	}
+	if p.Environment != cfg.Environment {
+		return fmt.Errorf("agent: a %s credential, and this agent signs in %s", p.Environment, cfg.Environment)
+	}
+	if strings.TrimSpace(p.CredentialID) == "" || strings.TrimSpace(p.CredentialLineageID) == "" {
+		return errors.New("agent: a credential names itself and its lineage")
+	}
+	switch p.EvidenceBasis {
+	case portable.BasisDirect, portable.BasisReliance:
+	default:
+		return fmt.Errorf("agent: evidence_basis %q", p.EvidenceBasis)
+	}
+	if err := timestamp("issued_at", p.IssuedAt); err != nil {
+		return err
+	}
+	from, err1 := time.Parse(time.RFC3339Nano, p.ValidFrom)
+	until, err2 := time.Parse(time.RFC3339Nano, p.ValidUntil)
+	if err1 != nil || err2 != nil || !until.After(from) {
+		return errors.New("agent: valid_from and valid_until are RFC 3339 times, the second later")
+	}
+	level := func(l string) bool { return l == portable.AL1 || l == portable.AL2 || l == portable.AL3 }
+	if !level(p.Assurance.OverallLevel) || len(p.Assurance.Claims) == 0 {
+		return errors.New("agent: a credential has an assurance level and at least one claim")
+	}
+	seen := map[string]bool{}
+	for _, c := range p.Assurance.Claims {
+		if c.Name == "" || seen[c.Name] || !level(c.Level) || len(c.Methods) == 0 {
+			return fmt.Errorf("agent: claim %q is malformed or repeated", c.Name)
+		}
+		seen[c.Name] = true
+		if err := digest32("claim commitment", c.Commitment); err != nil {
+			return err
+		}
+		if err := timestamp("verified_at", c.VerifiedAt); err != nil {
+			return err
+		}
+	}
+	for _, list := range [][]string{p.DocumentCommitments, p.EvidenceCommitments} {
+		for _, c := range list {
+			if err := digest32("commitment", c); err != nil {
+				return err
+			}
+		}
+	}
+	if p.Provenance.CredentialSchemaVersion != portable.SchemaVersion {
+		return fmt.Errorf("agent: credential_schema_version %q", p.Provenance.CredentialSchemaVersion)
+	}
+	if !keyIDPattern.MatchString(p.Status.ListID) || p.Status.Index < 0 {
+		return errors.New("agent: the status reference is malformed")
+	}
+	return nil
+}
+
+// checkStatusList checks a status list: a 2-bit list of at least the herd
+// size, whose compressed bits hold exactly what its size says.
+func checkStatusList(_ Config, payload json.RawMessage) error {
+	var p portable.StatusListPayload
+	if err := strict(payload, &p); err != nil {
+		return err
+	}
+	if !keyIDPattern.MatchString(p.ListID) || p.ListVersion < 1 {
+		return errors.New("agent: a status list names itself and its version")
+	}
+	if _, err := portable.DecodeBits(p); err != nil {
+		return err
+	}
+	published, err1 := time.Parse(time.RFC3339Nano, p.PublishedAt)
+	next, err2 := time.Parse(time.RFC3339Nano, p.NextPublicationBy)
+	if err1 != nil || err2 != nil || !next.After(published) {
+		return errors.New("agent: published_at and next_publication_by are RFC 3339 times, the second later")
+	}
+	return nil
+}
+
+// checkReceipt checks an issuance receipt: for this agent's registry, naming a
+// log position, a digest, an issuer and a key.
+func checkReceipt(cfg Config, payload json.RawMessage) error {
+	var p portable.ReceiptPayload
+	if err := strict(payload, &p); err != nil {
+		return err
+	}
+	if err := sameRegistry(cfg, p.RegistryID); err != nil {
+		return err
+	}
+	if p.LogSeq < 1 {
+		return errors.New("agent: log_seq starts at 1")
+	}
+	if _, err := uuid.Parse(p.IssuerInstitutionID); err != nil {
+		return errors.New("agent: issuer_institution_id is not a uuid")
+	}
+	if !keyIDPattern.MatchString(p.KeyID) {
+		return errors.New("agent: key_id is not a key id")
+	}
+	if err := digest32("credential_digest", p.CredentialDigest); err != nil {
+		return err
+	}
+	return timestamp("logged_at", p.LoggedAt)
 }

@@ -31,6 +31,19 @@ linters:
             - pkg: github.com/redis/go-redis/v9
               desc: "verifier must not read caches; status data is passed in (ADR-011)"
 
+        # The snapshot is the verifier's input: plain values, so it may import no
+        # more than the verifier may (06 §21.5).
+        snapshot-isolation:
+          files:
+            - "**/internal/snapshot/**"
+          deny:
+            - pkg: ukyc/services/api-gateway/internal/domain
+              desc: "the snapshot is plain values; it must not import domain packages (ADR-008)"
+            - pkg: ukyc/services/api-gateway/internal/db
+              desc: "the snapshot must not touch the database (ADR-008)"
+            - pkg: github.com/jackc/pgx/v5
+              desc: "the snapshot must not touch the database (ADR-008)"
+
         # The signing agent holds keys and signs; it must never reach into the
         # domain or the database. Its whole attack surface is its API and its
         # keyring (docs/phase-1/06-signatures-trust-registry-keys.md §20.3).

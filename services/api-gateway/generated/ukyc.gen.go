@@ -50,19 +50,19 @@ func (e AuditEventActorType) Valid() bool {
 
 // Defines values for AuditEventOutcome.
 const (
-	DENIED  AuditEventOutcome = "DENIED"
-	FAILED  AuditEventOutcome = "FAILED"
-	SUCCESS AuditEventOutcome = "SUCCESS"
+	AuditEventOutcomeDENIED  AuditEventOutcome = "DENIED"
+	AuditEventOutcomeFAILED  AuditEventOutcome = "FAILED"
+	AuditEventOutcomeSUCCESS AuditEventOutcome = "SUCCESS"
 )
 
 // Valid indicates whether the value is a known member of the AuditEventOutcome enum.
 func (e AuditEventOutcome) Valid() bool {
 	switch e {
-	case DENIED:
+	case AuditEventOutcomeDENIED:
 		return true
-	case FAILED:
+	case AuditEventOutcomeFAILED:
 		return true
-	case SUCCESS:
+	case AuditEventOutcomeSUCCESS:
 		return true
 	default:
 		return false
@@ -117,6 +117,33 @@ func (e CreateVerificationSessionRequestSubtype) Valid() bool {
 	case CreateVerificationSessionRequestSubtypeCDDREFRESH:
 		return true
 	case CreateVerificationSessionRequestSubtypeINITIAL:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CredentialViewState.
+const (
+	CredentialViewStateACTIVE     CredentialViewState = "ACTIVE"
+	CredentialViewStateEXPIRED    CredentialViewState = "EXPIRED"
+	CredentialViewStateREVOKED    CredentialViewState = "REVOKED"
+	CredentialViewStateSUPERSEDED CredentialViewState = "SUPERSEDED"
+	CredentialViewStateSUSPENDED  CredentialViewState = "SUSPENDED"
+)
+
+// Valid indicates whether the value is a known member of the CredentialViewState enum.
+func (e CredentialViewState) Valid() bool {
+	switch e {
+	case CredentialViewStateACTIVE:
+		return true
+	case CredentialViewStateEXPIRED:
+		return true
+	case CredentialViewStateREVOKED:
+		return true
+	case CredentialViewStateSUPERSEDED:
+		return true
+	case CredentialViewStateSUSPENDED:
 		return true
 	default:
 		return false
@@ -423,6 +450,39 @@ func (e EvidenceStatus) Valid() bool {
 	case EvidenceStatusINVALIDATED:
 		return true
 	case EvidenceStatusSUPERSEDED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for IssuanceJobViewState.
+const (
+	IssuanceJobViewStateCANCELLED        IssuanceJobViewState = "CANCELLED"
+	IssuanceJobViewStateCOMPLETED        IssuanceJobViewState = "COMPLETED"
+	IssuanceJobViewStateFAILED           IssuanceJobViewState = "FAILED"
+	IssuanceJobViewStatePAYLOADASSEMBLED IssuanceJobViewState = "PAYLOAD_ASSEMBLED"
+	IssuanceJobViewStateRECEIPTPENDING   IssuanceJobViewState = "RECEIPT_PENDING"
+	IssuanceJobViewStateREQUESTED        IssuanceJobViewState = "REQUESTED"
+	IssuanceJobViewStateSIGNATUREPENDING IssuanceJobViewState = "SIGNATURE_PENDING"
+)
+
+// Valid indicates whether the value is a known member of the IssuanceJobViewState enum.
+func (e IssuanceJobViewState) Valid() bool {
+	switch e {
+	case IssuanceJobViewStateCANCELLED:
+		return true
+	case IssuanceJobViewStateCOMPLETED:
+		return true
+	case IssuanceJobViewStateFAILED:
+		return true
+	case IssuanceJobViewStatePAYLOADASSEMBLED:
+		return true
+	case IssuanceJobViewStateRECEIPTPENDING:
+		return true
+	case IssuanceJobViewStateREQUESTED:
+		return true
+	case IssuanceJobViewStateSIGNATUREPENDING:
 		return true
 	default:
 		return false
@@ -1016,6 +1076,46 @@ type CreateVerificationSessionRequest struct {
 // CreateVerificationSessionRequestSubtype defines model for CreateVerificationSessionRequest.Subtype.
 type CreateVerificationSessionRequestSubtype string
 
+// CredentialReceipt defines model for CredentialReceipt.
+type CredentialReceipt struct {
+	// KeyId The trust_log key that signed it
+	KeyId  string `json:"key_id"`
+	LogSeq int64  `json:"log_seq"`
+	Sig    string `json:"sig"`
+
+	// SignedBytes base64url of the trust_log's signing object
+	SignedBytes string `json:"signed_bytes"`
+}
+
+// CredentialView A credential as its issuer sees it. The envelope and receipt are the PortableCredential a relier verifies; everything else is the issuer's own record and never leaves the issuer.
+type CredentialView struct {
+	BlockId      openapi_types.UUID `json:"block_id"`
+	BlockVersion int                `json:"block_version"`
+
+	// CredentialDigest base64url SHA-256 of the signed bytes
+	CredentialDigest string             `json:"credential_digest"`
+	CredentialId     openapi_types.UUID `json:"credential_id"`
+	DecisionId       openapi_types.UUID `json:"decision_id"`
+
+	// Envelope A signing object exactly as signed, and its detached signature — both base64url, so nothing in transit re-serialises what was signed
+	Envelope      SignedBytes         `json:"envelope"`
+	IssuanceJobId openapi_types.UUID  `json:"issuance_job_id"`
+	IssuedAt      time.Time           `json:"issued_at"`
+	KeyId         string              `json:"key_id"`
+	LineageId     openapi_types.UUID  `json:"lineage_id"`
+	PolicyVersion string              `json:"policy_version"`
+	Receipt       CredentialReceipt   `json:"receipt"`
+	SessionId     openapi_types.UUID  `json:"session_id"`
+	State         CredentialViewState `json:"state"`
+	StatusIndex   int                 `json:"status_index"`
+	StatusListId  string              `json:"status_list_id"`
+	Supersedes    *openapi_types.UUID `json:"supersedes,omitempty"`
+	ValidUntil    time.Time           `json:"valid_until"`
+}
+
+// CredentialViewState defines model for CredentialView.State.
+type CredentialViewState string
+
 // Decision Policy outcome with the gate results and versions that produced it.
 // See docs/phase-1/09-scoring-and-policy-boundaries.md §28.5.
 type Decision struct {
@@ -1217,6 +1317,24 @@ type InstitutionView struct {
 	RegisteredLogSeq int64              `json:"registered_log_seq"`
 	State            string             `json:"state"`
 }
+
+// IssuanceJobView defines model for IssuanceJobView.
+type IssuanceJobView struct {
+	Attempts      int                  `json:"attempts"`
+	BlockId       openapi_types.UUID   `json:"block_id"`
+	BlockVersion  int                  `json:"block_version"`
+	CreatedAt     time.Time            `json:"created_at"`
+	CredentialId  *openapi_types.UUID  `json:"credential_id,omitempty"`
+	FailureReason *string              `json:"failure_reason,omitempty"`
+	IssuanceJobId openapi_types.UUID   `json:"issuance_job_id"`
+	PolicyVersion string               `json:"policy_version"`
+	SessionId     openapi_types.UUID   `json:"session_id"`
+	State         IssuanceJobViewState `json:"state"`
+	UpdatedAt     time.Time            `json:"updated_at"`
+}
+
+// IssuanceJobViewState defines model for IssuanceJobView.State.
+type IssuanceJobViewState string
 
 // KeyCompromiseRequest defines model for KeyCompromiseRequest.
 type KeyCompromiseRequest struct {
@@ -1484,6 +1602,12 @@ type SelfSuspensionRequest struct {
 	ReasonCode     string `json:"reason_code"`
 }
 
+// SignedBytes A signing object exactly as signed, and its detached signature — both base64url, so nothing in transit re-serialises what was signed
+type SignedBytes struct {
+	Sig         string `json:"sig"`
+	SignedBytes string `json:"signed_bytes"`
+}
+
 // SigningKeyView defines model for SigningKeyView.
 type SigningKeyView struct {
 	ActivatedLogSeq        *int64 `json:"activated_log_seq,omitempty"`
@@ -1513,6 +1637,23 @@ type SigningKeyView struct {
 	State            string    `json:"state"`
 	SuccessorKeyId   *string   `json:"successor_key_id,omitempty"`
 	ValidUntil       time.Time `json:"valid_until"`
+}
+
+// StatusListView defines model for StatusListView.
+type StatusListView struct {
+	IssuerInstitutionId openapi_types.UUID `json:"issuer_institution_id"`
+
+	// KeyId The issuer's status_signing key
+	KeyId       string `json:"key_id"`
+	ListId      string `json:"list_id"`
+	ListVersion int64  `json:"list_version"`
+
+	// RegistryLogSeq The STATUS_LIST_PUBLISHED entry anchoring this version
+	RegistryLogSeq int64  `json:"registry_log_seq"`
+	Sig            string `json:"sig"`
+
+	// SignedBytes base64url of the issuer-signed list
+	SignedBytes string `json:"signed_bytes"`
 }
 
 // SubmitCaptureRequest defines model for SubmitCaptureRequest.
@@ -1597,11 +1738,17 @@ type VerificationSessionViewSubtype string
 // BlockId defines model for BlockId.
 type BlockId = openapi_types.UUID
 
+// CredentialId defines model for CredentialId.
+type CredentialId = openapi_types.UUID
+
 // IdempotencyKey defines model for IdempotencyKey.
 type IdempotencyKey = string
 
 // InstitutionId defines model for InstitutionId.
 type InstitutionId = openapi_types.UUID
+
+// JobId defines model for JobId.
+type JobId = openapi_types.UUID
 
 // KeyId defines model for KeyId.
 type KeyId = string
@@ -1611,6 +1758,9 @@ type OvdId = openapi_types.UUID
 
 // SessionId defines model for SessionId.
 type SessionId = openapi_types.UUID
+
+// Credential A credential as its issuer sees it. The envelope and receipt are the PortableCredential a relier verifies; everything else is the issuer's own record and never leaves the issuer.
+type Credential = CredentialView
 
 // Error Shared error model for every non-2xx response (roadmap §76).
 // `details` never carries personal data; it carries reason codes and
@@ -1622,6 +1772,9 @@ type IdentityBlock = IdentityBlockView
 
 // Institution defines model for Institution.
 type Institution = InstitutionView
+
+// IssuanceJob defines model for IssuanceJob.
+type IssuanceJob = IssuanceJobView
 
 // SigningKey defines model for SigningKey.
 type SigningKey = SigningKeyView
@@ -1688,6 +1841,21 @@ type AcknowledgeAuditCheckpointParams struct {
 type ListAuditRecordsParams struct {
 	AfterSeq *int64 `form:"after_seq,omitempty" json:"after_seq,omitempty"`
 	Limit    *int   `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ReinstateCredentialParams defines parameters for ReinstateCredential.
+type ReinstateCredentialParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// RevokeCredentialParams defines parameters for RevokeCredential.
+type RevokeCredentialParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// SuspendCredentialParams defines parameters for SuspendCredential.
+type SuspendCredentialParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // ReadIdentityBlockClaimsParams defines parameters for ReadIdentityBlockClaims.
@@ -1766,6 +1934,11 @@ type RecordSessionConsentParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// RequestIssuanceParams defines parameters for RequestIssuance.
+type RequestIssuanceParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
 // ResolveManualReviewParams defines parameters for ResolveManualReview.
 type ResolveManualReviewParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
@@ -1808,6 +1981,15 @@ type RejectSigningKeyJSONRequestBody = LifecycleRequest
 
 // AcknowledgeAuditCheckpointJSONRequestBody defines body for AcknowledgeAuditCheckpoint for application/json ContentType.
 type AcknowledgeAuditCheckpointJSONRequestBody = AcknowledgeCheckpointRequest
+
+// ReinstateCredentialJSONRequestBody defines body for ReinstateCredential for application/json ContentType.
+type ReinstateCredentialJSONRequestBody = LifecycleRequest
+
+// RevokeCredentialJSONRequestBody defines body for RevokeCredential for application/json ContentType.
+type RevokeCredentialJSONRequestBody = LifecycleRequest
+
+// SuspendCredentialJSONRequestBody defines body for SuspendCredential for application/json ContentType.
+type SuspendCredentialJSONRequestBody = LifecycleRequest
 
 // ReadIdentityBlockClaimsJSONRequestBody defines body for ReadIdentityBlockClaims for application/json ContentType.
 type ReadIdentityBlockClaimsJSONRequestBody = ClaimsReadRequest
@@ -1892,6 +2074,18 @@ type ServerInterface interface {
 	// ListAuditRecords The tenant's own audit chain records, in order, for independent verification
 	// (GET /api/v1/audit/records)
 	ListAuditRecords(w http.ResponseWriter, r *http.Request, params ListAuditRecordsParams)
+	// GetCredential One of the caller's credentials — the portable envelope, its status and the issuer's own record
+	// (GET /api/v1/credentials/{credential_id})
+	GetCredential(w http.ResponseWriter, r *http.Request, credentialId CredentialId)
+	// ReinstateCredential Reinstate a suspended credential; past its validity it becomes EXPIRED instead
+	// (POST /api/v1/credentials/{credential_id}/reinstate)
+	ReinstateCredential(w http.ResponseWriter, r *http.Request, credentialId CredentialId, params ReinstateCredentialParams)
+	// RevokeCredential Revoke one of the caller's credentials (ISSUER_REVOKED, KEY_COMPROMISE_REISSUED, HOLDER_REFERENCE_REVOKED, ADMINISTRATIVE)
+	// (POST /api/v1/credentials/{credential_id}/revoke)
+	RevokeCredential(w http.ResponseWriter, r *http.Request, credentialId CredentialId, params RevokeCredentialParams)
+	// SuspendCredential Suspend one of the caller's credentials (INVESTIGATION, HOLDER_REQUEST)
+	// (POST /api/v1/credentials/{credential_id}/suspend)
+	SuspendCredential(w http.ResponseWriter, r *http.Request, credentialId CredentialId, params SuspendCredentialParams)
 	// GetIdentityBlock Block state, current version and claim names; never claim values
 	// (GET /api/v1/identity-blocks/{block_id})
 	GetIdentityBlock(w http.ResponseWriter, r *http.Request, blockId BlockId)
@@ -1910,6 +2104,9 @@ type ServerInterface interface {
 	// SuspendIdentityBlock Suspend a block and what depends on it
 	// (POST /api/v1/identity-blocks/{block_id}/suspend)
 	SuspendIdentityBlock(w http.ResponseWriter, r *http.Request, blockId BlockId, params SuspendIdentityBlockParams)
+	// GetIssuanceJob One of the caller's issuance jobs
+	// (GET /api/v1/issuance-jobs/{job_id})
+	GetIssuanceJob(w http.ResponseWriter, r *http.Request, jobId JobId)
 	// GetOvd Document record metadata; claim names and masked number only
 	// (GET /api/v1/ovds/{ovd_id})
 	GetOvd(w http.ResponseWriter, r *http.Request, ovdId OvdId)
@@ -1934,6 +2131,9 @@ type ServerInterface interface {
 	// IssueRegistryNonce Issue a single-use registry nonce for a new key's proof of possession (the caller's own institution)
 	// (POST /api/v1/trust/registry/nonces)
 	IssueRegistryNonce(w http.ResponseWriter, r *http.Request, params IssueRegistryNonceParams)
+	// GetStatusList An issuer's status list, whole — never one index, which would reveal the credential checked (any authenticated tenant)
+	// (GET /api/v1/trust/status-lists/{issuer_institution_id}/{list_id})
+	GetStatusList(w http.ResponseWriter, r *http.Request, issuerInstitutionId openapi_types.UUID, listId string)
 	// SuspendOwnInstitution The caller's own institution suspends itself, co-signed by its institution_admin key; governance reinstates
 	// (POST /api/v1/trust/suspensions)
 	SuspendOwnInstitution(w http.ResponseWriter, r *http.Request, params SuspendOwnInstitutionParams)
@@ -1955,6 +2155,9 @@ type ServerInterface interface {
 	// RecordSessionConsent Record an onboarding consent collected in the institution's channel
 	// (POST /api/v1/verification-sessions/{session_id}/consents)
 	RecordSessionConsent(w http.ResponseWriter, r *http.Request, sessionId SessionId, params RecordSessionConsentParams)
+	// RequestIssuance Request the credential of a VERIFIED session's block version, under the policy its decision used
+	// (POST /api/v1/verification-sessions/{session_id}/issuance-jobs)
+	RequestIssuance(w http.ResponseWriter, r *http.Request, sessionId SessionId, params RequestIssuanceParams)
 	// ResolveManualReview Resolve a session in manual review, request a re-check, or request a re-score
 	// (POST /api/v1/verification-sessions/{session_id}/manual-review-resolutions)
 	ResolveManualReview(w http.ResponseWriter, r *http.Request, sessionId SessionId, params ResolveManualReviewParams)
@@ -2620,6 +2823,194 @@ func (siw *ServerInterfaceWrapper) ListAuditRecords(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// GetCredential operation middleware
+func (siw *ServerInterfaceWrapper) GetCredential(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "credential_id" -------------
+	var credentialId CredentialId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "credential_id", r.PathValue("credential_id"), &credentialId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "credential_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCredential(w, r, credentialId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReinstateCredential operation middleware
+func (siw *ServerInterfaceWrapper) ReinstateCredential(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "credential_id" -------------
+	var credentialId CredentialId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "credential_id", r.PathValue("credential_id"), &credentialId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "credential_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReinstateCredentialParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReinstateCredential(w, r, credentialId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokeCredential operation middleware
+func (siw *ServerInterfaceWrapper) RevokeCredential(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "credential_id" -------------
+	var credentialId CredentialId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "credential_id", r.PathValue("credential_id"), &credentialId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "credential_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RevokeCredentialParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokeCredential(w, r, credentialId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SuspendCredential operation middleware
+func (siw *ServerInterfaceWrapper) SuspendCredential(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "credential_id" -------------
+	var credentialId CredentialId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "credential_id", r.PathValue("credential_id"), &credentialId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "credential_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SuspendCredentialParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SuspendCredential(w, r, credentialId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetIdentityBlock operation middleware
 func (siw *ServerInterfaceWrapper) GetIdentityBlock(w http.ResponseWriter, r *http.Request) {
 
@@ -2907,6 +3298,32 @@ func (siw *ServerInterfaceWrapper) SuspendIdentityBlock(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SuspendIdentityBlock(w, r, blockId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetIssuanceJob operation middleware
+func (siw *ServerInterfaceWrapper) GetIssuanceJob(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "job_id" -------------
+	var jobId JobId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "job_id", r.PathValue("job_id"), &jobId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "job_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetIssuanceJob(w, r, jobId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3226,6 +3643,41 @@ func (siw *ServerInterfaceWrapper) IssueRegistryNonce(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// GetStatusList operation middleware
+func (siw *ServerInterfaceWrapper) GetStatusList(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "issuer_institution_id" -------------
+	var issuerInstitutionId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "issuer_institution_id", r.PathValue("issuer_institution_id"), &issuerInstitutionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "issuer_institution_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "list_id" -------------
+	var listId string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "list_id", r.PathValue("list_id"), &listId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "list_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetStatusList(w, r, issuerInstitutionId, listId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SuspendOwnInstitution operation middleware
 func (siw *ServerInterfaceWrapper) SuspendOwnInstitution(w http.ResponseWriter, r *http.Request) {
 
@@ -3530,6 +3982,60 @@ func (siw *ServerInterfaceWrapper) RecordSessionConsent(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// RequestIssuance operation middleware
+func (siw *ServerInterfaceWrapper) RequestIssuance(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "session_id" -------------
+	var sessionId SessionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "session_id", r.PathValue("session_id"), &sessionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "session_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RequestIssuanceParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RequestIssuance(w, r, sessionId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ResolveManualReview operation middleware
 func (siw *ServerInterfaceWrapper) ResolveManualReview(w http.ResponseWriter, r *http.Request) {
 
@@ -3809,15 +4315,26 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/admin/trust/keys/{key_id}/compromise", wrapper.DeclareSigningKeyCompromise)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/trust/registry/entries", wrapper.ListRegistryEntries)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/trust/registry/checkpoints/latest", wrapper.GetLatestRegistryCheckpoint)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/issuance-jobs", wrapper.RequestIssuance)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/issuance-jobs/{job_id}", wrapper.GetIssuanceJob)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/credentials/{credential_id}", wrapper.GetCredential)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/credentials/{credential_id}/suspend", wrapper.SuspendCredential)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/credentials/{credential_id}/reinstate", wrapper.ReinstateCredential)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/credentials/{credential_id}/revoke", wrapper.RevokeCredential)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/trust/status-lists/{issuer_institution_id}/{list_id}", wrapper.GetStatusList)
 
 	return m
 }
+
+type CredentialJSONResponse CredentialView
 
 type ErrorJSONResponse ErrorResponse
 
 type IdentityBlockJSONResponse IdentityBlockView
 
 type InstitutionJSONResponse InstitutionView
+
+type IssuanceJobJSONResponse IssuanceJobView
 
 type SigningKeyJSONResponse SigningKeyView
 
@@ -4348,6 +4865,168 @@ func (response ListAuditRecordsdefaultJSONResponse) VisitListAuditRecordsRespons
 	return err
 }
 
+type GetCredentialRequestObject struct {
+	CredentialId CredentialId `json:"credential_id"`
+}
+
+type GetCredentialResponseObject interface {
+	VisitGetCredentialResponse(w http.ResponseWriter) error
+}
+
+type GetCredential200JSONResponse struct{ CredentialJSONResponse }
+
+func (response GetCredential200JSONResponse) VisitGetCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCredentialdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetCredentialdefaultJSONResponse) VisitGetCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReinstateCredentialRequestObject struct {
+	CredentialId CredentialId `json:"credential_id"`
+	Params       ReinstateCredentialParams
+	Body         *ReinstateCredentialJSONRequestBody
+}
+
+type ReinstateCredentialResponseObject interface {
+	VisitReinstateCredentialResponse(w http.ResponseWriter) error
+}
+
+type ReinstateCredential200JSONResponse struct{ CredentialJSONResponse }
+
+func (response ReinstateCredential200JSONResponse) VisitReinstateCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReinstateCredentialdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ReinstateCredentialdefaultJSONResponse) VisitReinstateCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeCredentialRequestObject struct {
+	CredentialId CredentialId `json:"credential_id"`
+	Params       RevokeCredentialParams
+	Body         *RevokeCredentialJSONRequestBody
+}
+
+type RevokeCredentialResponseObject interface {
+	VisitRevokeCredentialResponse(w http.ResponseWriter) error
+}
+
+type RevokeCredential200JSONResponse struct{ CredentialJSONResponse }
+
+func (response RevokeCredential200JSONResponse) VisitRevokeCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeCredentialdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RevokeCredentialdefaultJSONResponse) VisitRevokeCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuspendCredentialRequestObject struct {
+	CredentialId CredentialId `json:"credential_id"`
+	Params       SuspendCredentialParams
+	Body         *SuspendCredentialJSONRequestBody
+}
+
+type SuspendCredentialResponseObject interface {
+	VisitSuspendCredentialResponse(w http.ResponseWriter) error
+}
+
+type SuspendCredential200JSONResponse struct{ CredentialJSONResponse }
+
+func (response SuspendCredential200JSONResponse) VisitSuspendCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuspendCredentialdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response SuspendCredentialdefaultJSONResponse) VisitSuspendCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetIdentityBlockRequestObject struct {
 	BlockId BlockId `json:"block_id"`
 }
@@ -4581,6 +5260,45 @@ type SuspendIdentityBlockdefaultJSONResponse struct {
 }
 
 func (response SuspendIdentityBlockdefaultJSONResponse) VisitSuspendIdentityBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetIssuanceJobRequestObject struct {
+	JobId JobId `json:"job_id"`
+}
+
+type GetIssuanceJobResponseObject interface {
+	VisitGetIssuanceJobResponse(w http.ResponseWriter) error
+}
+
+type GetIssuanceJob200JSONResponse struct{ IssuanceJobJSONResponse }
+
+func (response GetIssuanceJob200JSONResponse) VisitGetIssuanceJobResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetIssuanceJobdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetIssuanceJobdefaultJSONResponse) VisitGetIssuanceJobResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -4908,6 +5626,46 @@ func (response IssueRegistryNoncedefaultJSONResponse) VisitIssueRegistryNonceRes
 	return err
 }
 
+type GetStatusListRequestObject struct {
+	IssuerInstitutionId openapi_types.UUID `json:"issuer_institution_id"`
+	ListId              string             `json:"list_id"`
+}
+
+type GetStatusListResponseObject interface {
+	VisitGetStatusListResponse(w http.ResponseWriter) error
+}
+
+type GetStatusList200JSONResponse StatusListView
+
+func (response GetStatusList200JSONResponse) VisitGetStatusListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetStatusListdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetStatusListdefaultJSONResponse) VisitGetStatusListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SuspendOwnInstitutionRequestObject struct {
 	Params SuspendOwnInstitutionParams
 	Body   *SuspendOwnInstitutionJSONRequestBody
@@ -5188,6 +5946,46 @@ func (response RecordSessionConsentdefaultJSONResponse) VisitRecordSessionConsen
 	return err
 }
 
+type RequestIssuanceRequestObject struct {
+	SessionId SessionId `json:"session_id"`
+	Params    RequestIssuanceParams
+}
+
+type RequestIssuanceResponseObject interface {
+	VisitRequestIssuanceResponse(w http.ResponseWriter) error
+}
+
+type RequestIssuance201JSONResponse struct{ IssuanceJobJSONResponse }
+
+func (response RequestIssuance201JSONResponse) VisitRequestIssuanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RequestIssuancedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RequestIssuancedefaultJSONResponse) VisitRequestIssuanceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ResolveManualReviewRequestObject struct {
 	SessionId SessionId `json:"session_id"`
 	Params    ResolveManualReviewParams
@@ -5346,6 +6144,18 @@ type StrictServerInterface interface {
 	// ListAuditRecords The tenant's own audit chain records, in order, for independent verification
 	// (GET /api/v1/audit/records)
 	ListAuditRecords(ctx context.Context, request ListAuditRecordsRequestObject) (ListAuditRecordsResponseObject, error)
+	// GetCredential One of the caller's credentials — the portable envelope, its status and the issuer's own record
+	// (GET /api/v1/credentials/{credential_id})
+	GetCredential(ctx context.Context, request GetCredentialRequestObject) (GetCredentialResponseObject, error)
+	// ReinstateCredential Reinstate a suspended credential; past its validity it becomes EXPIRED instead
+	// (POST /api/v1/credentials/{credential_id}/reinstate)
+	ReinstateCredential(ctx context.Context, request ReinstateCredentialRequestObject) (ReinstateCredentialResponseObject, error)
+	// RevokeCredential Revoke one of the caller's credentials (ISSUER_REVOKED, KEY_COMPROMISE_REISSUED, HOLDER_REFERENCE_REVOKED, ADMINISTRATIVE)
+	// (POST /api/v1/credentials/{credential_id}/revoke)
+	RevokeCredential(ctx context.Context, request RevokeCredentialRequestObject) (RevokeCredentialResponseObject, error)
+	// SuspendCredential Suspend one of the caller's credentials (INVESTIGATION, HOLDER_REQUEST)
+	// (POST /api/v1/credentials/{credential_id}/suspend)
+	SuspendCredential(ctx context.Context, request SuspendCredentialRequestObject) (SuspendCredentialResponseObject, error)
 	// GetIdentityBlock Block state, current version and claim names; never claim values
 	// (GET /api/v1/identity-blocks/{block_id})
 	GetIdentityBlock(ctx context.Context, request GetIdentityBlockRequestObject) (GetIdentityBlockResponseObject, error)
@@ -5364,6 +6174,9 @@ type StrictServerInterface interface {
 	// SuspendIdentityBlock Suspend a block and what depends on it
 	// (POST /api/v1/identity-blocks/{block_id}/suspend)
 	SuspendIdentityBlock(ctx context.Context, request SuspendIdentityBlockRequestObject) (SuspendIdentityBlockResponseObject, error)
+	// GetIssuanceJob One of the caller's issuance jobs
+	// (GET /api/v1/issuance-jobs/{job_id})
+	GetIssuanceJob(ctx context.Context, request GetIssuanceJobRequestObject) (GetIssuanceJobResponseObject, error)
 	// GetOvd Document record metadata; claim names and masked number only
 	// (GET /api/v1/ovds/{ovd_id})
 	GetOvd(ctx context.Context, request GetOvdRequestObject) (GetOvdResponseObject, error)
@@ -5388,6 +6201,9 @@ type StrictServerInterface interface {
 	// IssueRegistryNonce Issue a single-use registry nonce for a new key's proof of possession (the caller's own institution)
 	// (POST /api/v1/trust/registry/nonces)
 	IssueRegistryNonce(ctx context.Context, request IssueRegistryNonceRequestObject) (IssueRegistryNonceResponseObject, error)
+	// GetStatusList An issuer's status list, whole — never one index, which would reveal the credential checked (any authenticated tenant)
+	// (GET /api/v1/trust/status-lists/{issuer_institution_id}/{list_id})
+	GetStatusList(ctx context.Context, request GetStatusListRequestObject) (GetStatusListResponseObject, error)
 	// SuspendOwnInstitution The caller's own institution suspends itself, co-signed by its institution_admin key; governance reinstates
 	// (POST /api/v1/trust/suspensions)
 	SuspendOwnInstitution(ctx context.Context, request SuspendOwnInstitutionRequestObject) (SuspendOwnInstitutionResponseObject, error)
@@ -5409,6 +6225,9 @@ type StrictServerInterface interface {
 	// RecordSessionConsent Record an onboarding consent collected in the institution's channel
 	// (POST /api/v1/verification-sessions/{session_id}/consents)
 	RecordSessionConsent(ctx context.Context, request RecordSessionConsentRequestObject) (RecordSessionConsentResponseObject, error)
+	// RequestIssuance Request the credential of a VERIFIED session's block version, under the policy its decision used
+	// (POST /api/v1/verification-sessions/{session_id}/issuance-jobs)
+	RequestIssuance(ctx context.Context, request RequestIssuanceRequestObject) (RequestIssuanceResponseObject, error)
 	// ResolveManualReview Resolve a session in manual review, request a re-check, or request a re-score
 	// (POST /api/v1/verification-sessions/{session_id}/manual-review-resolutions)
 	ResolveManualReview(ctx context.Context, request ResolveManualReviewRequestObject) (ResolveManualReviewResponseObject, error)
@@ -5882,6 +6701,134 @@ func (sh *strictHandler) ListAuditRecords(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// GetCredential operation middleware
+func (sh *strictHandler) GetCredential(w http.ResponseWriter, r *http.Request, credentialId CredentialId) {
+	var request GetCredentialRequestObject
+
+	request.CredentialId = credentialId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetCredential(ctx, request.(GetCredentialRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetCredential")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetCredentialResponseObject); ok {
+		if err := validResponse.VisitGetCredentialResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReinstateCredential operation middleware
+func (sh *strictHandler) ReinstateCredential(w http.ResponseWriter, r *http.Request, credentialId CredentialId, params ReinstateCredentialParams) {
+	var request ReinstateCredentialRequestObject
+
+	request.CredentialId = credentialId
+	request.Params = params
+
+	var body ReinstateCredentialJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReinstateCredential(ctx, request.(ReinstateCredentialRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReinstateCredential")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReinstateCredentialResponseObject); ok {
+		if err := validResponse.VisitReinstateCredentialResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeCredential operation middleware
+func (sh *strictHandler) RevokeCredential(w http.ResponseWriter, r *http.Request, credentialId CredentialId, params RevokeCredentialParams) {
+	var request RevokeCredentialRequestObject
+
+	request.CredentialId = credentialId
+	request.Params = params
+
+	var body RevokeCredentialJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RevokeCredential(ctx, request.(RevokeCredentialRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeCredential")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RevokeCredentialResponseObject); ok {
+		if err := validResponse.VisitRevokeCredentialResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SuspendCredential operation middleware
+func (sh *strictHandler) SuspendCredential(w http.ResponseWriter, r *http.Request, credentialId CredentialId, params SuspendCredentialParams) {
+	var request SuspendCredentialRequestObject
+
+	request.CredentialId = credentialId
+	request.Params = params
+
+	var body SuspendCredentialJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SuspendCredential(ctx, request.(SuspendCredentialRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SuspendCredential")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SuspendCredentialResponseObject); ok {
+		if err := validResponse.VisitSuspendCredentialResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetIdentityBlock operation middleware
 func (sh *strictHandler) GetIdentityBlock(w http.ResponseWriter, r *http.Request, blockId BlockId) {
 	var request GetIdentityBlockRequestObject
@@ -6071,6 +7018,32 @@ func (sh *strictHandler) SuspendIdentityBlock(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SuspendIdentityBlockResponseObject); ok {
 		if err := validResponse.VisitSuspendIdentityBlockResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetIssuanceJob operation middleware
+func (sh *strictHandler) GetIssuanceJob(w http.ResponseWriter, r *http.Request, jobId JobId) {
+	var request GetIssuanceJobRequestObject
+
+	request.JobId = jobId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetIssuanceJob(ctx, request.(GetIssuanceJobRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetIssuanceJob")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetIssuanceJobResponseObject); ok {
+		if err := validResponse.VisitGetIssuanceJobResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -6307,6 +7280,33 @@ func (sh *strictHandler) IssueRegistryNonce(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+// GetStatusList operation middleware
+func (sh *strictHandler) GetStatusList(w http.ResponseWriter, r *http.Request, issuerInstitutionId openapi_types.UUID, listId string) {
+	var request GetStatusListRequestObject
+
+	request.IssuerInstitutionId = issuerInstitutionId
+	request.ListId = listId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetStatusList(ctx, request.(GetStatusListRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetStatusList")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetStatusListResponseObject); ok {
+		if err := validResponse.VisitGetStatusListResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // SuspendOwnInstitution operation middleware
 func (sh *strictHandler) SuspendOwnInstitution(w http.ResponseWriter, r *http.Request, params SuspendOwnInstitutionParams) {
 	var request SuspendOwnInstitutionRequestObject
@@ -6513,6 +7513,33 @@ func (sh *strictHandler) RecordSessionConsent(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RecordSessionConsentResponseObject); ok {
 		if err := validResponse.VisitRecordSessionConsentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RequestIssuance operation middleware
+func (sh *strictHandler) RequestIssuance(w http.ResponseWriter, r *http.Request, sessionId SessionId, params RequestIssuanceParams) {
+	var request RequestIssuanceRequestObject
+
+	request.SessionId = sessionId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RequestIssuance(ctx, request.(RequestIssuanceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RequestIssuance")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RequestIssuanceResponseObject); ok {
+		if err := validResponse.VisitRequestIssuanceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

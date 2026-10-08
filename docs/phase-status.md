@@ -1,10 +1,12 @@
 # uKYC — Project Phase Status
 
-_Last updated: 2026-09-18 — **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** by product-owner acceptance.
-**Phase 1B IN PROGRESS: Sprint 1.4 (P1.6, trust registry and signing agents) complete locally, seven
-batches plus a correctness pass (batch 8); branch not yet pushed**, plan and review in `docs/phase-1/sprint-1.4-plan.md`. Next: push and
-CI, then Sprint 1.5 (P1.7 issuance). Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness
-adapter), ask the product owner for the current liveness engine path._
+_Last updated: 2026-09-19 — **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** by product-owner acceptance.
+**Phase 1B IN PROGRESS: Sprint 1.4 (P1.6, trust registry and signing agents) complete and pushed; its PR
+and CI are pending.** Plan and review in `docs/phase-1/sprint-1.4-plan.md`. **Sprint 1.5 (P1.7 issuance,
+P1.8 verifier) built: all 8 batches committed locally, reviewed against the design; not yet pushed**, plan,
+review and retrospective in `docs/phase-1/sprint-1.5-plan.md`.
+Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness adapter), ask the product owner
+for the current liveness engine path._
 
 **Bring this file into any new planning chat**, along with `identity-gateway-tech-stack.md`,
 `identity-gateway-roadmap.md`, and `cloud-development-production-plan.md`. Together they're
@@ -232,9 +234,70 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
         - Completed: admin key rotation (§26.2), self-suspension (§30.1), the emergency path recorded
           with its delay modelled, each key's latest-entry hash.
         - Migration 000020. `verify.sh` green: 597 + 36 tests; drill 25/25; 21 mutations.
-- [ ] Next: push the branch, open the PR, CI green. Then Sprint 1.5 — P1.7 issuance (credentials,
-      receipts, status lists), which joins issuance receipts to reconciliation. Before P1.12 (liveness
-      adapter), ask the product owner for the liveness engine's current path.
+- [x] Branch pushed 2026-09-19; PR to be opened from the pull/new link (no `gh` CLI on this machine); CI
+      result to be confirmed on GitHub.
+- [ ] Sprint 1.5 — P1.7 issuance and status lists, P1.8 the isolated verifier (8 batches). Plan:
+      `docs/phase-1/sprint-1.5-plan.md`. Branch `feature/phase-1b-sprint-1.5-issuance-verifier`, stacked on
+      the Sprint 1.4 branch.
+  - [x] Batch 1: credential foundations.
+        - Issuance Job and Credential machines (a kernel rule for re-enterable initial states).
+        - Migration 000021 with invariant I1 and immutable credentials.
+        - The PortableCredential v1 format and the document and evidence commitments.
+        - T-SM-11 and T-TR-25 green; `verify.sh` 606 + 36.
+  - [x] Batch 2: signing through each bank's agent.
+        - Agent schemas for credentials and status lists (institution mode) and issuance receipts
+          (trust mode). An institution agent is bound to its environment.
+        - `INSTITUTION_AGENTS` routing, each connection pinned to that agent's certificate.
+        - The status-list format and codec; receipts bound to their registry.
+        - `verify.sh` 613 + 36; drill 25/25; 12 mutations caught.
+  - [x] Batch 3: receipts.
+        - The registry logs a credential only after verifying its issuer's signature under an ACTIVE
+          `credential_signing` key, and returns a `trust_log`-signed receipt naming the position.
+        - Replays return the same receipt. The projection re-checks every `CREDENTIAL_LOGGED`, and the
+          trust agent's receipts are reconciled.
+        - Migration 000022. `verify.sh` 621 + 37; 19 mutations caught.
+  - [x] Batch 4: the issuance pipeline.
+        - The policy `issuance` section.
+        - Request, assembly (commitments, encrypted disclosures, random status index, §14.4 validity),
+          signing in the bank's own agent, receipt and completion. A leased worker with backoff.
+        - Failures leave no credential and keep orphan signature digests; cancellation follows the block.
+        - T-FR-08…10 green; an end-to-end issuance over mTLS. `verify.sh` 638 + 38;
+          drill 25/25; 30 of 31 mutations caught (one layered survivor).
+  - [x] Batch 5: credential status and lists.
+        - Issuer suspend, reinstate and revoke; expiry; block cascades to credentials (with the archive
+          guard).
+        - Status lists published on change and on a 15-minute heartbeat: signed in the bank's agent,
+          anchored as `STATUS_LIST_PUBLISHED`.
+        - Migration 000023. `verify.sh` 651 + 38; drill 25/25; 28 of 31 mutations caught (three layered).
+  - [x] Batch 6: API and receipt reconciliation.
+        - Credential and issuance-job routes for the issuer, and the whole-list status route for every
+          tenant; the BOLA suite covers them.
+        - Institution reconciliation of credential and status-list signatures (T-SIG-15 complete).
+        - `verify.sh` 656 + 38; drill 25/25; 12 mutations caught.
+  - [x] Batch 7: the isolated verifier.
+        - `internal/snapshot` (plain values) and `internal/verifier` (V1–V10, status, validity), with no
+          domain or database reachable (T-SIG-16).
+        - `trust.SnapshotProvider` builds snapshots from the verified registry.
+        - T-SIG-02…12 green, plus integration tests on real issuance, revocation, rotation and compromise.
+        - `verify.sh` 674 + 38; drill 25/25; 37 of 42 mutations caught (five equivalent or layered).
+  - [x] Batch 8: drills, docs, and the pass against the design.
+        - `scripts/drills/issuance.sh`: the real binaries. Bank A issues through its agent; Bank B verifies
+          from outside with `trustctl credential verify` over the registry's API. Rotation, CDD refresh,
+          compromise (SUSPECT) and revocation each change the verdict. 23 checks.
+        - The pass found five gaps in committed code, all built:
+          - `agent_counter` stored;
+          - a 422 for an institution's request;
+          - assembly's own budget and the 24 h retry budget;
+          - §30.10's holder-reference cascade: a revoked reference revokes bound credentials, and a closed
+            block keeps a reference its credentials need (migration 000024).
+        - `verify.sh` 683 + 38; drills 25/25 and 23/23; 25 of 27 mutations caught (two equivalent or layered).
+        - Deferred with reasons (review in the plan): notices to reliers and authorization invalidation
+          (Sprint 1.6–1.7), an issuer cancel route (design decision), re-issuance on holder re-enrollment
+          (no re-enrollment path yet), `ukyc_verifier`'s own login (Sprint 1.6).
+- [ ] Next: open the Sprint 1.4 and 1.5 PRs (1.5 is stacked on 1.4) and get CI green. Then Sprint 1.6:
+      P1.9 (holder channel, consent and authorization) and P1.10 (transfer, holder verification and
+      delivery). Before P1.12 (liveness adapter, Sprint 1.8), ask the product owner for the liveness
+      engine's current path.
 
 ## Decisions Log
 

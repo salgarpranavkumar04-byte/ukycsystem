@@ -91,6 +91,23 @@ create arbitrary check types or skip gates.
 | POST | `/api/v1/credentials/{credential_id}/suspend` · `/reinstate` · `/revoke` | ISSUER | Status change with reason | IK |
 | POST | `/api/v1/credentials/{credential_id}/share-codes` | ISSUER | Issue a one-time holder share code (after the institution authenticated its customer in its own channel) | IK |
 
+**Phase 1B implementation notes (group C, Sprint 1.5 batch 6)** (`internal/api/credentials.go`).
+
+- **Built.** Issuance jobs (request, read), credentials (read, suspend, reinstate, revoke) and, in group H,
+  the status list. Share codes arrive with the holder channel (Sprint 1.6).
+- **Access.**
+  - `credential.issue`, `credential.read` and `credential.status` need `issuer_admin` and an institution
+    with `can_issue` (§24.3).
+  - Every read is tenant-scoped, and another tenant's job, credential or session answers exactly as a
+    missing one (the BOLA suite covers all six routes).
+  - The status list is read by any tenant, under the issuer that published it.
+- **Envelopes are bytes.** A credential's `envelope` and `receipt` carry `signed_bytes` as base64url, exactly
+  as signed, rather than the signed object re-serialised as JSON. What a relier verifies is what the key
+  signed.
+- **Explicit request.** A policy's `issuance` section makes it issue; `issue_credential` makes it issue on
+  its own. Under a policy with the section but not the flag, `POST …/issuance-jobs` is how the institution
+  issues.
+
 #### D. Credential Transfer — Relying Party (Phase 1B)
 
 | Method | Path | Actor | Purpose / guard | Idem. |

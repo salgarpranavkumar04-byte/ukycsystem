@@ -51,7 +51,7 @@
    7. inserts `domain_events`, `audit_records`, `outbox`, all in the same transaction.
 3. **Command idempotency.** Every command carries `command_id` (from the `Idempotency-Key`, the outbox message id, or the timer run id). `domain_events` has a unique `(aggregate_id, command_id)`. A replayed command returns the original outcome without re-applying.
 4. **Cross-aggregate transitions** in one transaction lock rows in a fixed order: `(tenant_id, aggregate_type_rank, id)`. Audit chain heads are locked in ascending `tenant_id` order.
-5. **Terminal states are immutable.** No transition leaves a terminal state. **Initial states are entered only by creation**, or by a loop on themselves: a transition that changes the row but not the state, such as a provisional block reserving its subject ([§30.9](#309-identity-block)). Kinds used below: `initial`, `intermediate`, `terminal`.
+5. **Terminal states are immutable.** No transition leaves a terminal state. **Initial states are entered only by creation**, or by a loop on themselves: a transition that changes the row but not the state, such as a provisional block reserving its subject ([§30.9](#309-identity-block)). The one exception is an initial state the table declares *re-enterable*, one that is also a resting state: a credential is created ACTIVE and reinstated to ACTIVE ([§30.13](#3013-credential)). Kinds used below: `initial`, `intermediate`, `terminal`.
 6. **Time** comes from PostgreSQL `now()` inside the transaction. Timers (sweepers) select due rows with `FOR UPDATE SKIP LOCKED` in batches.
 7. **Provider calls, signing calls and other I/O never run inside a transaction.** Workers claim outbox rows, mark leases, call out, and apply the result in a new transaction.
 8. **Structured errors:** `{code, message, retryable, request_id}` with codes `ILLEGAL_TRANSITION` (409), `PRECONDITION_FAILED` (422), `CONFLICT` (409, retryable), `FORBIDDEN` / `NOT_FOUND` (404 for non-owned).
@@ -538,10 +538,29 @@ stateDiagram-v2
 - **Revoking consent.** A revoked enrollment consent destroys an ENROLLED reference at once and revokes an
   ACTIVE or SUSPENDED one.
 - **Closing a block.** With no credentials to outlive in Phase 1A, closing a block revokes its reference
-  as revoking the block does. Phase 1B keeps it until the last credential's `valid_until`.
+  as revoking the block does. Phase 1B keeps it until the last credential's `valid_until` (below).
 - **Destruction.** It erases the ciphertext as well as destroying the key; the database refuses a
   destroyed reference that keeps template bytes. The "no in-flight `HOLDER_MATCH` lease" guard arrives
   with holder matching in Phase 1B.
+
+**Phase 1B implementation notes (§30.10, Sprint 1.5 batch 8).**
+
+- **A credential records its binding.** A credential issued with holder binding names its reference
+  (`credentials.holder_reference_id`, taken from its job). K1 requires it to be the job's, and K2 keeps it.
+- **A revoked reference revokes its credentials.** Withdrawing enrollment consent revokes the reference. In
+  the same unit, every ACTIVE or SUSPENDED credential bound to it is REVOKED (`HOLDER_REFERENCE_REVOKED`),
+  through a consent dependent in the credential package.
+  - A SUPERSEDED or EXPIRED credential keeps its state: revoking one of those is the issuer's "later fraud
+    finding" (§30.13).
+  - A block's revocation revokes its credentials through the block cascade (`BLOCK_REVOKED`), and the
+    reference with them.
+- **A closed block keeps the reference its credentials need.** The reference stays ACTIVE while a
+  credential bound to it is live (ACTIVE or SUSPENDED, within validity).
+  - The block is archived only once none is (§30.9's guard), and archiving revokes what remains
+    (`BLOCK_CLOSED`).
+  - A closed block with no live bound credential ends its reference at once, as in Phase 1A.
+- **A lapsed consent** expires the reference and leaves its credentials to run to their validity, which
+  §14.4 already bounds by the reference's expiry.
 
 ### 30.11 Reliance Link
 
@@ -620,6 +639,36 @@ stateDiagram-v2
 | RECEIPT_PENDING | COMPLETED | Receipt returned | SYS:issuance (from TRUST) | Receipt valid; key not revoked at receipt `log_seq`; block still `ACTIVE` | `STD` + insert `credentials` (signed bytes, signature, receipt, IssuerCredentialRecord refs) + status event ACTIVE + status list marked dirty | CredentialIssued | CREDENTIAL_ISSUED | WORKER(backoff ≤ 24 h) | NAT(credential_digest) | Block not ACTIVE → FAILED; signed-but-unissued digest recorded for reconciliation |
 | REQUESTED, PAYLOAD_ASSEMBLED, SIGNATURE_PENDING, RECEIPT_PENDING | FAILED | Non-retryable error or retry budget exhausted | SYS:issuance | — | `STD` + release status index; destroy C5 DEK; if signed: record `orphan_signature_digest` for reconciliation | IssuanceFailed | ISSUANCE_FAILED | NONE | CMD | Alert when a signature exists without a credential |
 | REQUESTED, PAYLOAD_ASSEMBLED | CANCELLED | Block suspended / revoked / closed, or issuer cancels | SYS:orchestrator / ISSUER | Not yet dispatched to agent | `STD` + release index; destroy C5 DEK | IssuanceCancelled | ISSUANCE_CANCELLED | CLIENT / NONE | IK / CMD | Already dispatched → cannot cancel; goes FAILED on completion check |
+
+**Implementation note (Sprint 1.5 batch 4).** The request row's issuer, key and holder-reference
+preconditions are evaluated at assembly for jobs the orchestrator requests. A job that cannot proceed
+then ends FAILED with its reason (`ISSUER_CANNOT_ISSUE`, `NO_ACTIVE_KEY`, `NO_HOLDER_REFERENCE`) rather
+than being silently not requested. A job for a block version a refresh has since replaced fails
+`BLOCK_VERSION_SUPERSEDED`. The agent's dedupe on `job_id` is Ed25519's determinism: a retried request
+signs the same bytes to the same signature, logged again under the same job.
+
+**Implementation note (Sprint 1.5 batch 8).**
+
+- **An institution's request is answered at once.** For an explicit request (actor `ISSUER`), each of the
+  following is a 422 with its reason, and no job is made:
+  - an issuer that may not issue;
+  - no ACTIVE `credential_signing` key in this environment;
+  - no ACTIVE holder reference when policy requires one.
+  Asking again for a job that exists returns it. The orchestrator's own requests still leave these checks to
+  assembly.
+- **Budgets.** Assembly is retried at most 5 times (`WORKER(5)`). Signing and receipting back off from 5 s,
+  doubling to an hour, for 33 attempts: about a day (`WORKER(backoff ≤ 24 h)`).
+- **`agent_counter`.** The signed step stores the counter of the agent's signing-log line beside the
+  signature.
+- **The holder binding.**
+  - Assembly records the reference it bound (`holder_reference_id`).
+  - Completion locks that reference and requires it still ACTIVE.
+  - A reference revoked while the job was being signed fails the job `HOLDER_REFERENCE_REVOKED`, keeping the
+    orphan digest.
+
+**Implementation note (Sprint 1.5 batch 1).** `complete` emits `IssuanceCompleted` / `ISSUANCE_COMPLETED`.
+The credential it creates emits `CredentialIssued` in the same unit, and an event name belongs to one
+aggregate.
 
 ### 30.13 Credential
 

@@ -291,6 +291,28 @@ func (k *RootedKeys) RegistryOpsKey(keyID string, atSeq int64) (ed25519.PublicKe
 	return k.Key(keyID, signing.PurposeRegistryOps, atSeq)
 }
 
+// CertifiedKey is one root-certified window of a platform key: where it may
+// sign, log positions [FromSeq, UntilSeq), UntilSeq 0 meaning open.
+type CertifiedKey struct {
+	KeyID    string
+	Purpose  signing.Purpose
+	Public   ed25519.PublicKey
+	FromSeq  int64
+	UntilSeq int64
+}
+
+// Certified lists every certified window, sorted by key id, for a verifier's
+// snapshot.
+func (k *RootedKeys) Certified() []CertifiedKey {
+	var out []CertifiedKey
+	for _, id := range k.KeyIDs() {
+		for _, w := range k.windows[id] {
+			out = append(out, CertifiedKey{KeyID: id, Purpose: w.purpose, Public: w.public, FromSeq: w.from, UntilSeq: w.until})
+		}
+	}
+	return out
+}
+
 // KeyIDs lists the certified platform keys, for reports.
 func (k *RootedKeys) KeyIDs() []string {
 	out := make([]string, 0, len(k.windows))

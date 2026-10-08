@@ -139,6 +139,9 @@ func (c *Client) Signer(ctx context.Context, purpose signing.Purpose) (*Signer, 
 	return nil, fmt.Errorf("agentclient: the agent holds %d %s keys; name one", len(found), purpose)
 }
 
+// ErrKeyNotHeld means the agent does not hold the key asked for.
+var ErrKeyNotHeld = errors.New("agentclient: the agent holds no key")
+
 // SignerFor returns a signer for one named key the agent holds.
 func (c *Client) SignerFor(ctx context.Context, keyID string) (*Signer, error) {
 	keys, err := c.Keys(ctx)
@@ -150,7 +153,7 @@ func (c *Client) SignerFor(ctx context.Context, keyID string) (*Signer, error) {
 			return c.signerOf(k)
 		}
 	}
-	return nil, fmt.Errorf("agentclient: the agent holds no key %q", keyID)
+	return nil, fmt.Errorf("%w %q", ErrKeyNotHeld, keyID)
 }
 
 func (c *Client) signerOf(k agent.PublicKey) (*Signer, error) {
@@ -217,18 +220,25 @@ func (e *ErrRefused) Error() string {
 
 // SignFor signs with an explicit authorization.
 func (s *Signer) SignFor(ctx context.Context, signed []byte, az agent.Authorization) ([]byte, error) {
+	sig, _, err := s.SignCounted(ctx, signed, az)
+	return sig, err
+}
+
+// SignCounted signs with an explicit authorization, and returns the counter of
+// the agent's signing-log line that records the signature.
+func (s *Signer) SignCounted(ctx context.Context, signed []byte, az agent.Authorization) ([]byte, int64, error) {
 	body, err := json.Marshal(agent.SignRequest{SigningObject: base64.RawURLEncoding.EncodeToString(signed), Authorization: az})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.c.base+"/v1/sign", bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	res, err := s.c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("agentclient: sign: %w", err)
+		return nil, 0, fmt.Errorf("agentclient: sign: %w", err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 64*1024))
@@ -240,23 +250,23 @@ func (s *Signer) SignFor(ctx context.Context, signed []byte, az agent.Authorizat
 		if e.Code == agent.ReasonWrongKey && s.follow {
 			s.refresh(ctx)
 		}
-		return nil, &ErrRefused{Status: res.StatusCode, Code: e.Code}
+		return nil, 0, &ErrRefused{Status: res.StatusCode, Code: e.Code}
 	}
 	var out agent.SignResponse
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, fmt.Errorf("agentclient: sign: %w", err)
+		return nil, 0, fmt.Errorf("agentclient: sign: %w", err)
 	}
 	sig, err := base64.RawURLEncoding.DecodeString(out.Signature)
 	if err != nil {
-		return nil, fmt.Errorf("agentclient: sign: %w", err)
+		return nil, 0, fmt.Errorf("agentclient: sign: %w", err)
 	}
 	// Trust nothing on the wire: the signature must verify under the key the
 	// agent advertised, over exactly the bytes sent.
 	keyID, public := s.current()
 	if out.KeyID != keyID || !ed25519.Verify(public, signed, sig) {
-		return nil, errors.New("agentclient: the agent's signature does not verify under its advertised key")
+		return nil, 0, errors.New("agentclient: the agent's signature does not verify under its advertised key")
 	}
-	return sig, nil
+	return sig, out.AgentCounter, nil
 }
 
 // KeyID implements signing.Signer.

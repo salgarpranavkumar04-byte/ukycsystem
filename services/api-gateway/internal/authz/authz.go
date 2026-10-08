@@ -33,9 +33,9 @@ import (
 // operation, not one per endpoint — so the table stays readable.
 type Action string
 
-// The Phase 1A action set. Phase 1B adds issuance, transfer and reliance
-// actions; they are deliberately absent rather than declared and denied, so
-// that an attempt to use one now fails as an unknown action.
+// The action set. Phase 1B's issuance actions are here; its transfer and
+// reliance actions are deliberately absent rather than declared and denied,
+// so that an attempt to use one now fails as an unknown action.
 const (
 	ActionSessionCreate   Action = "session.create"
 	ActionSessionRead     Action = "session.read"
@@ -67,6 +67,11 @@ const (
 	ActionKeyActivate   Action = "key.activate"
 	ActionKeyReject     Action = "key.reject"
 	ActionKeyCompromise Action = "key.compromise"
+
+	// Credentials (Phase 1B, §34.2 C).
+	ActionCredentialIssue  Action = "credential.issue"
+	ActionCredentialRead   Action = "credential.read"
+	ActionCredentialStatus Action = "credential.status"
 )
 
 // Capability is a requirement drawn from the institution row rather than the key.
@@ -93,7 +98,7 @@ type rule struct {
 	doc string
 }
 
-// rules is the authorization matrix of §24.3, restricted to Phase 1A.
+// rules is the authorization matrix of §24.3, as far as it is built.
 //
 // Every entry names the role that may attempt the action. Ownership is not
 // expressed here: it is enforced by tenant-scoped queries, which is why the
@@ -136,6 +141,10 @@ var rules = map[Action]rule{
 	ActionKeyActivate:   {anyRole: []auth.Role{auth.RoleGovernance}, doc: "§21.4 step 7 activate a registered key"},
 	ActionKeyReject:     {anyRole: []auth.Role{auth.RoleGovernance}, doc: "§30.2 reject a registered key"},
 	ActionKeyCompromise: {anyRole: []auth.Role{auth.RoleGovernance}, doc: "§21.6 emergency compromise declaration"},
+
+	ActionCredentialIssue:  {anyRole: []auth.Role{auth.RoleIssuerAdmin}, capability: CapIssue, doc: "§24.3 request issuance of own credential"},
+	ActionCredentialRead:   {anyRole: []auth.Role{auth.RoleIssuerAdmin}, capability: CapIssue, doc: "§24.3 read own credentials"},
+	ActionCredentialStatus: {anyRole: []auth.Role{auth.RoleIssuerAdmin}, capability: CapIssue, doc: "§24.3 suspend / reinstate / revoke own credential"},
 }
 
 // Reason is why a decision went the way it did. It names a rule, never data,

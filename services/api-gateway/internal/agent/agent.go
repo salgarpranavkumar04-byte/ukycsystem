@@ -58,6 +58,9 @@ type Config struct {
 	InstitutionID string
 	// RegistryID is the trust domain a trust agent signs for.
 	RegistryID string
+	// Environment is dev, test or prod: an institution agent signs credentials
+	// for this environment only (§20.3).
+	Environment string
 	// PerMinute and PerDay cap signatures; a breach refuses and alerts (§20.3).
 	PerMinute int
 	PerDay    int
@@ -92,6 +95,8 @@ func New(cfg Config, keys []Key, log *SigningLog) (*Agent, error) {
 		return nil, fmt.Errorf("agent: unknown mode %q", cfg.Mode)
 	case cfg.Mode == ModeInstitution && strings.TrimSpace(cfg.InstitutionID) == "":
 		return nil, errors.New("agent: an institution agent names its institution")
+	case cfg.Mode == ModeInstitution && cfg.Environment != "dev" && cfg.Environment != "test" && cfg.Environment != "prod":
+		return nil, errors.New("agent: an institution agent names its environment: dev, test or prod")
 	case cfg.Mode == ModeTrust && !registryIDPattern.MatchString(cfg.RegistryID):
 		return nil, errors.New("agent: a trust agent names its registry")
 	case log == nil:

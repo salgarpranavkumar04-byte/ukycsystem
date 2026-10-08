@@ -34,7 +34,11 @@ func TestEveryActionAndRoleCombinationIsDecided(t *testing.T) {
 		}
 
 		for _, role := range auth.Roles() {
-			decision := authz.Decide(principal(role), action)
+			// Capabilities are the institution's, tested on their own below;
+			// here the institution has both.
+			p := principal(role)
+			p.CanIssue, p.CanRely = true, true
+			decision := authz.Decide(p, action)
 			if decision.Allowed != permitted[role] {
 				t.Errorf("%s with role %s: allowed=%v, want %v (%s)",
 					action, role, decision.Allowed, permitted[role], authz.Doc(action))
@@ -49,7 +53,7 @@ func TestEveryActionAndRoleCombinationIsDecided(t *testing.T) {
 func TestAnActionWithNoRuleIsDenied(t *testing.T) {
 	// The property the whole package rests on: adding a handler without adding
 	// its rule must fail closed, not open.
-	decision := authz.Decide(principal(auth.Roles()...), authz.Action("credential.issue"))
+	decision := authz.Decide(principal(auth.Roles()...), authz.Action("transfer.create"))
 	if decision.Allowed {
 		t.Fatal("an action with no rule was allowed")
 	}
@@ -142,12 +146,31 @@ func TestDeniedDecisionsNameTheRuleAndNotTheData(t *testing.T) {
 	}
 }
 
-func TestPhase1BActionsAreAbsentRatherThanDeclaredAndDenied(t *testing.T) {
-	// Issuance, transfer and reliance belong to Phase 1B. Declaring them now
-	// and denying them would make it look as though the rule had been
-	// considered; leaving them out makes any use fail as unknown.
+// §24.3: issuing, reading and changing credentials needs the issuer_admin
+// role and an institution that may issue. The role alone is not enough.
+func TestCredentialActionsNeedTheIssueCapability(t *testing.T) {
+	for _, action := range []authz.Action{authz.ActionCredentialIssue, authz.ActionCredentialRead, authz.ActionCredentialStatus} {
+		p := principal(auth.RoleIssuerAdmin)
+		if d := authz.Decide(p, action); d.Allowed || d.Reason != authz.ReasonCapabilityDenied {
+			t.Errorf("%s without can_issue: %+v", action, d)
+		}
+		p.CanIssue = true
+		if d := authz.Decide(p, action); !d.Allowed {
+			t.Errorf("%s with can_issue: %+v", action, d)
+		}
+		p.InstitutionID = nil
+		if d := authz.Decide(p, action); d.Allowed || d.Reason != authz.ReasonNoInstitution {
+			t.Errorf("%s with no institution: %+v", action, d)
+		}
+	}
+}
+
+func TestLaterPhase1BActionsAreAbsentRatherThanDeclaredAndDenied(t *testing.T) {
+	// Transfer, share codes and reliance come with Sprints 1.6 and 1.7.
+	// Declaring them now and denying them would make it look as though the
+	// rule had been considered; leaving them out makes any use fail as unknown.
 	for _, action := range []authz.Action{
-		"credential.issue", "transfer.create", "link.create", "sharecode.issue",
+		"transfer.create", "link.create", "sharecode.issue",
 	} {
 		d := authz.Decide(principal(auth.Roles()...), action)
 		if d.Reason != authz.ReasonUnknownAction {

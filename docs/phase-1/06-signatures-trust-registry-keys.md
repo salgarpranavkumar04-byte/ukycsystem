@@ -293,6 +293,38 @@ deterministically from entries. The log is the source of truth.
 - **Two-pass verification.** Certifications are collected before entries are verified, so a later revocation
   applies to entries already appended after its cutoff.
 
+**Phase 1B implementation notes (Sprint 1.5 batches 2–3)** (`internal/domain/trust/receipts.go`, migration
+000022, `internal/agent/schemas.go`).
+
+- **Agent schemas.** An institution agent signs `ukyc/credential/v1` and `ukyc/status-list/v1`; a trust agent
+  signs `ukyc/issuance-receipt/v1`. Each is checked against its schema. An institution agent is bound to its
+  environment (`AGENT_ENVIRONMENT`) and refuses a credential for another.
+- **Logging a credential.** Under the registry head lock, the registry checks, in order:
+  - the credential is canonical and a strict PortableCredential v1;
+  - its key is the issuer's `credential_signing` key;
+  - the signature verifies under that key;
+  - for a credential not yet logged: the key is ACTIVE, within its `valid_until` and in the credential's
+    environment, and the issuer is ACTIVE and `can_issue`.
+  - Only then does it append `CREDENTIAL_LOGGED` with exactly the four fields above.
+- **The receipt.** It is signed by the trust agent's `trust_log` key, which must be root-certified at the
+  entry's position.
+  - Its payload names `registry_id`, beyond the example in 04 §14.2, so a receipt cannot stand in for another
+    deployment's.
+  - `logged_at` is the entry's database time.
+- **Replays.** Receipts are kept in `registry_receipts`, beside their entry: one per digest, and only for a
+  `CREDENTIAL_LOGGED` entry that logged that digest (trigger). Logging the same credential again returns the
+  same receipt, even after its key is revoked, because its position is already fixed.
+- **Projection.** It re-checks every `CREDENTIAL_LOGGED` from the log alone: a digest logged once, under the
+  issuer's ACTIVE `credential_signing` key while the issuer is ACTIVE and may issue. The issuer's signature is
+  not in the log (the credential never is), so it is the one check a replay cannot repeat.
+- **Reconciliation.** The trust agent's receipt signatures are reconciled like its entries and checkpoints.
+  An institution's agent log is reconciled against what the registry holds in its name (T-SIG-15,
+  Sprint 1.5 batch 6):
+  - a `CREDENTIAL_LOGGED` or `STATUS_LIST_PUBLISHED` its agent never signed is critical;
+  - a credential it signed that was never logged is critical, unless it is one of the issuer's recorded
+    orphans (an issuance that failed after signing), which is a warning;
+  - `trustctl registry reconcile --institution` passes those orphans from the issuer's own jobs.
+
 ### 21.3 Checkpoints and Consistency
 
 - The trust signer issues a **checkpoint** every 100 entries or 60 seconds (whichever first):
@@ -393,6 +425,58 @@ type SnapshotProvider interface {
     Latest(ctx context.Context, lastAccepted Checkpoint) (Snapshot, error)
 }
 ```
+
+**Phase 1B implementation notes (Sprint 1.5 batch 7)** (`internal/snapshot`, `internal/verifier`,
+`internal/domain/trust/snapshot.go`).
+
+- **The snapshot is values.** `internal/snapshot` depends on the standard library alone (depguard keeps it
+  free of the domain and the database). It carries:
+  - the signed checkpoint;
+  - the headers of the entries since the verifier's last accepted checkpoint (the consistency proof for a
+    hash chain);
+  - institutions, with their `can_issue` history by position and revocation position;
+  - keys, with every lifecycle position;
+  - root-certified platform-key windows;
+  - every anchored status-list version.
+- **The provider.** `trust.SnapshotProvider` verifies the registry from genesis against the pinned roots up
+  to its latest checkpoint and projects it. It refuses to serve a registry behind the verifier's last
+  checkpoint.
+- **What the verifier checks for itself.**
+  - The checkpoint's signature, under a root-certified `registry_ops` key, over what the snapshot says.
+  - That the checkpoint extends the last one it accepted: a smaller registry, a different head at the same
+    size, or links that do not grow from it is `TRUST_SNAPSHOT_ROLLBACK`.
+  - Freshness (10 minutes).
+  - V1–V10 as §20.4 has them. V1 also refuses strings that are not NFC: the verifier never normalises, so
+    it refuses rather than repairs.
+  - Issuer capability (V4) and key windows (V8, V9) are judged by the receipt's position.
+- **Status (08 §25.2).** The list must be:
+  - the issuer's, for the credential's list;
+  - a version anchored in the snapshot with exactly these bytes;
+  - signed by a `status_signing` key valid at the anchor's position;
+  - fresh (15 minutes, and not past its promised next publication);
+  - never older than a version this verifier has seen.
+- **Validity (§14.4).** `valid_from` and `valid_until` are checked with 60 s of tolerance.
+- **Isolation (T-SIG-16).** depguard refuses a direct import of the domain, the database, the kernel or the
+  HTTP layer from the verifier or the snapshot. A test refuses one reached through any dependency
+  (`go list -deps`). Both were checked by adding such an import.
+
+**Phase 1B implementation notes (Sprint 1.5 batch 8)** (`cmd/trustctl/verify.go`, `trust.SnapshotAt`).
+
+- **A relier's verifier, from outside.** `trustctl credential verify --gateway <url> --credential <file>
+  [--state <file>]` runs Bank B's verifier as a separate process. It reads the credential it was handed and
+  what the registry's API serves every tenant: the entries, the latest checkpoint and the issuer's status
+  list. It verifies the registry from genesis against the pinned roots (`TRUST_ROOT_PUBKEYS`) and prints the
+  verdict, status and validity as JSON.
+- **A snapshot is its checkpoint's.** `trust.SnapshotAt` builds a snapshot from a checkpoint and the entries
+  it covers, wherever they were read. The provider reads them from the database; `trustctl` from the API.
+  - Entries past the checkpoint are left out, so a credential logged after it is `UNKNOWN`
+    (`RECEIPT_AHEAD_OF_SNAPSHOT`) until a newer checkpoint covers it.
+  - Fewer entries than the checkpoint covers is an error, and so is a checkpoint behind the verifier's last.
+- **The verifier's state survives a restart.** `Verifier.State` and `Restore` carry the last accepted
+  checkpoint and the newest version of each list. `--state` keeps them in a 0600 file between runs, so a
+  registry or a list rolled back since the last run is refused. Restoring never moves the verifier back.
+- **How soon a relier sees a compromise.** Once a checkpoint covers it: within the registry's checkpoint
+  interval (60 s, or 100 entries) and the sweep that issues checkpoints. The issuance drill allows 90 s.
 
 ### 21.6 Governance
 

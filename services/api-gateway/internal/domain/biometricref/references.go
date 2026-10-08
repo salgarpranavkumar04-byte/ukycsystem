@@ -340,12 +340,18 @@ func (r *References) live(ctx context.Context, tx pgx.Tx, where string, args ...
 func lockRefs(tenantID uuid.UUID, refs []reference) []applier.LockRef {
 	out := make([]applier.LockRef, 0, len(refs))
 	for _, ref := range refs {
-		out = append(out, applier.LockRef{
-			Ref:   applier.Ref{TenantID: tenantID, AggregateType: Machine.Name(), ID: ref.id},
-			Table: "holder_biometric_references", IDColumn: "reference_id",
-		})
+		out = append(out, LockRef(tenantID, ref.id))
 	}
 	return out
+}
+
+// LockRef is a reference's row lock, for a unit that must see its state hold
+// — issuance completing a credential bound to it.
+func LockRef(tenantID, referenceID uuid.UUID) applier.LockRef {
+	return applier.LockRef{
+		Ref:   applier.Ref{TenantID: tenantID, AggregateType: Machine.Name(), ID: referenceID},
+		Table: "holder_biometric_references", IDColumn: "reference_id",
+	}
 }
 
 func (r *References) change(tenantID, referenceID uuid.UUID, trigger fsm.Trigger, commandID string, cols map[string]any, reason string) applier.Change[State] {
@@ -449,17 +455,31 @@ func (d blockDependent) apply(ctx context.Context, u *applier.Unit, c identitybl
 		}
 		return do(r.change(c.TenantID, ref.id, TriggerReinstate, cmd, map[string]any{"suspension_id": nil}, ""))
 
-	case identityblock.TriggerClose, identityblock.TriggerRevoke:
-		// Phase 1A has no credentials for a closed relationship's reference to
-		// outlive (§7.4 keeps it to the last credential's expiry), so both end it.
-		if ref.state == StateActive || ref.state == StateSuspended {
-			reason := ReasonBlockClosed
-			if c.Trigger == identityblock.TriggerRevoke {
-				reason = ReasonBlockRevoked
-			}
-			return do(r.change(c.TenantID, ref.id, TriggerRevoke, cmd,
-				map[string]any{"suspension_id": nil, "revocation_reason": reason}, reason))
+	case identityblock.TriggerClose, identityblock.TriggerRevoke, identityblock.TriggerArchive:
+		if ref.state != StateActive && ref.state != StateSuspended {
+			return nil
 		}
+		reason := ReasonBlockClosed
+		if c.Trigger == identityblock.TriggerRevoke {
+			reason = ReasonBlockRevoked
+		}
+		// A closed relationship's credentials run to their validity (§7.4), and
+		// the reference is kept for them until the last ends; the block is
+		// archived only then, which ends the reference.
+		if c.Trigger == identityblock.TriggerClose {
+			var bound bool
+			if err := u.Tx().QueryRow(ctx, `
+				SELECT EXISTS (SELECT 1 FROM credentials
+				                WHERE holder_reference_id = $1 AND state IN ('ACTIVE', 'SUSPENDED') AND valid_until > now())`,
+				ref.id).Scan(&bound); err != nil {
+				return fmt.Errorf("biometricref: read the reference's credentials: %w", err)
+			}
+			if bound {
+				return nil
+			}
+		}
+		return do(r.change(c.TenantID, ref.id, TriggerRevoke, cmd,
+			map[string]any{"suspension_id": nil, "revocation_reason": reason}, reason))
 
 	case identityblock.TriggerPurge:
 		if ref.state == StateExpired || ref.state == StateRevoked {

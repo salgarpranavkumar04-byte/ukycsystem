@@ -182,6 +182,13 @@ func (l *Log) lockHead(ctx context.Context, u *applier.Unit) error {
 // the key that signs it — and a certification the roots did not sign is
 // refused before it is written.
 func (l *Log) requireCertified(ctx context.Context, db DB, atSeq int64, pending *Entry) error {
+	return l.requireCertifiedKey(ctx, db, l.signer, signing.PurposeRegistryOps, atSeq, pending)
+}
+
+// requireCertifiedKey refuses to sign with a platform key at a log position
+// unless a pinned root certified it for that purpose there, within its
+// not_after.
+func (l *Log) requireCertifiedKey(ctx context.Context, db DB, signer Signer, purpose signing.Purpose, atSeq int64, pending *Entry) error {
 	entries, err := entriesOfType(ctx, db, l.registryID, EntryRootCertification)
 	if err != nil {
 		return err
@@ -197,7 +204,7 @@ func (l *Log) requireCertified(ctx context.Context, db DB, atSeq int64, pending 
 	if err := db.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
 		return fmt.Errorf("trust: read the database clock: %w", err)
 	}
-	return keys.SigningAllowed(l.signer.KeyID(), l.signer.PublicKey(), signing.PurposeRegistryOps, atSeq, now)
+	return keys.SigningAllowed(signer.KeyID(), signer.PublicKey(), purpose, atSeq, now)
 }
 
 // ErrSignerUnavailable means the registry_ops signer did not answer. The
@@ -208,6 +215,12 @@ var ErrSignerUnavailable = errors.New("trust: the registry signer is unavailable
 var signTimeout = 5 * time.Second
 
 func (l *Log) sign(ctx context.Context, sctx signing.Context, typ string, payload any) (signing.Signature, error) {
+	return signBounded(ctx, l.signer, sctx, typ, payload)
+}
+
+// signBounded signs within signTimeout: a platform signer is called while the
+// registry head is locked.
+func signBounded(ctx context.Context, signer Signer, sctx signing.Context, typ string, payload any) (signing.Signature, error) {
 	ctx, cancel := context.WithTimeout(ctx, signTimeout)
 	defer cancel()
 	done := make(chan struct{})
@@ -217,7 +230,7 @@ func (l *Log) sign(ctx context.Context, sctx signing.Context, typ string, payloa
 	)
 	go func() {
 		defer close(done)
-		sig, err = signing.Sign(l.signer, sctx, signing.Header{Typ: typ}, payload)
+		sig, err = signing.Sign(signer, sctx, signing.Header{Typ: typ}, payload)
 	}()
 	select {
 	case <-done:

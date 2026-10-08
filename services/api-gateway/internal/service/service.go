@@ -26,6 +26,7 @@ import (
 	"ukyc/services/api-gateway/internal/crypto/signing"
 	"ukyc/services/api-gateway/internal/domain/biometricref"
 	"ukyc/services/api-gateway/internal/domain/consent"
+	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/custody"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
@@ -81,6 +82,10 @@ type Settings struct {
 	// RegistryCheckpoint is the registry's checkpoint cadence; zero means
 	// §21.3's every 100 entries or 60 seconds.
 	RegistryCheckpoint trust.CheckpointPolicy
+	// InstitutionAgents routes each institution to its own signing agent,
+	// reached with the trust agent's mTLS material. Issuing needs the registry
+	// that receipts it.
+	InstitutionAgents []agentclient.Route
 
 	// JobInterval scales every timer job; zero means the defaults.
 	JobInterval time.Duration
@@ -106,6 +111,17 @@ type Service struct {
 	Idempotency   *idempotency.Store
 	Orchestrator  *onboarding.Orchestrator
 	Checkpoints   *checkpoint.Issuer
+	// Agents reaches each institution's own signing agent.
+	Agents *agentclient.Directory
+	// Receipts logs issued credentials and signs their receipts with the
+	// trust agent's trust_log key; nil unless institutions issue.
+	Receipts *trust.Receipts
+	// Issuer runs issuance jobs; nil unless institutions issue.
+	Issuer *credential.Issuer
+	// Statuses changes credentials' status.
+	Statuses *credential.Statuses
+	// Publisher signs and anchors status lists; nil unless institutions issue.
+	Publisher *credential.Publisher
 
 	pool   *pgxpool.Pool
 	worker *outbox.Worker
@@ -191,11 +207,11 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			identityblock.RiskLow: 10 * year, identityblock.RiskMedium: 8 * year, identityblock.RiskHigh: 2 * year,
 		},
 		Retention: 5 * year,
-	}, references.BlockDependent())
+	}, references.BlockDependent(), credential.BlockDependent(issuanceActor))
 	if err != nil {
 		return nil, err
 	}
-	consents, err := consent.NewConsents(app, pool, actor, references.ConsentDependent())
+	consents, err := consent.NewConsents(app, pool, actor, references.ConsentDependent(), credential.ConsentDependent(issuanceActor))
 	if err != nil {
 		return nil, err
 	}
@@ -289,6 +305,46 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			return nil, err
 		}
 	}
+	if len(s.InstitutionAgents) > 0 && trustLog == nil {
+		return nil, errors.New("service: institution agents sign credentials the trust registry receipts; set TRUST_REGISTRY_ID")
+	}
+	agents, err := agentclient.NewDirectory(s.InstitutionAgents, agentclient.TLS{
+		CAFile: s.TrustAgent.CAFile, CertFile: s.TrustAgent.CertFile, KeyFile: s.TrustAgent.KeyFile,
+	}, actor)
+	if err != nil {
+		return nil, err
+	}
+	var receipts *trust.Receipts
+	if len(s.InstitutionAgents) > 0 {
+		trustLogSigner, err := trustAgent.Signer(ctx, signing.PurposeTrustLog)
+		if err != nil {
+			return nil, fmt.Errorf("%w (issuance receipts are signed by the trust agent's trust_log key: "+
+				"trustctl keyring platform --purpose trust_log, then trustctl root certify --purpose trust_log)", err)
+		}
+		if receipts, err = trust.NewReceipts(trustLog, trustLogSigner); err != nil {
+			return nil, err
+		}
+	}
+	statuses, err := credential.NewStatuses(app, pool, issuanceActor)
+	if err != nil {
+		return nil, err
+	}
+	var (
+		issuer    *credential.Issuer
+		publisher *credential.Publisher
+	)
+	if receipts != nil {
+		if issuer, err = credential.NewIssuer(app, pool, keys, blocks, policies, agentSigners{agents: agents}, receipts, credential.Options{
+			Env: s.Env, RegistryID: s.RegistryID, ActorID: issuanceActor, Name: s.Name,
+		}); err != nil {
+			return nil, err
+		}
+		if publisher, err = credential.NewPublisher(app, pool, agentSigners{agents: agents}, trustLog, credential.PublisherOptions{
+			RegistryID: s.RegistryID,
+		}); err != nil {
+			return nil, err
+		}
+	}
 	authn, err := auth.NewStore(pool)
 	if err != nil {
 		return nil, err
@@ -321,15 +377,17 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		API: api.New(api.Deps{
 			DB: pool, Orchestrator: orch, Consents: consents, Records: records,
 			Blocks: blocks, Checkpoints: checkpoints, Source: s.Source,
-			Governance: gov, Registry: trustLog,
+			Governance: gov, Registry: trustLog, Issuer: issuer, Statuses: statuses,
 		}),
 		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
+		Agents: agents, Receipts: receipts, Issuer: issuer, Statuses: statuses, Publisher: publisher,
 		pool: pool, worker: worker, logger: s.Logger,
 	}
 	svc.jobs = jobs(s.JobInterval, sweeps{
 		pool: pool, tenants: s.Tenants, orch: orch, consents: consents, references: references, blocks: blocks,
 		materials: materials, checkpoints: checkpoints, idempotency: idem, leases: sweeper, registry: trustLog,
-		registryCadence: s.RegistryCheckpoint, governance: gov, reconciler: reconciler,
+		registryCadence: s.RegistryCheckpoint, governance: gov, reconciler: reconciler, issuer: issuer, policies: policies,
+		statuses: statuses, publisher: publisher,
 	})
 	return svc, nil
 }

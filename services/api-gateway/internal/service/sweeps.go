@@ -11,9 +11,11 @@ import (
 
 	"ukyc/services/api-gateway/internal/domain/biometricref"
 	"ukyc/services/api-gateway/internal/domain/consent"
+	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
+	"ukyc/services/api-gateway/internal/domain/policy"
 	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/idempotency"
@@ -40,6 +42,12 @@ type sweeps struct {
 	governance *trust.Governance
 	// reconciler compares the trust agent's signing log with the registry.
 	reconciler *reconcile.Runner
+	// issuer requests and advances issuance jobs, when institutions issue.
+	issuer   *credential.Issuer
+	policies *onboarding.PolicySet
+	// statuses records credential expiry; publisher publishes status lists.
+	statuses  *credential.Statuses
+	publisher *credential.Publisher
 }
 
 const (
@@ -91,12 +99,49 @@ func jobs(unit time.Duration, s sweeps) []Job {
 			return s.governance.RetireDue(ctx, trust.DefaultRetireGrace, 100)
 		}})
 	}
+	if s.issuer != nil {
+		// 04 §14.7: a VERIFIED session under an issuing policy gets its job,
+		// and due jobs move through assembly, signing and receipt.
+		all = append(all,
+			Job{Name: "issuance-requests", Every: unit, Run: s.requestIssuance},
+			Job{Name: "issuance-worker", Every: unit, Run: func(ctx context.Context) (int, error) {
+				return s.issuer.RunDue(ctx, s.tenants, batch)
+			}})
+	}
+	if s.statuses != nil {
+		// §30.13: time enforces expiry; the event records it.
+		all = append(all, Job{Name: "credential-expiry", Every: 12 * unit, Run: func(ctx context.Context) (int, error) {
+			return s.statuses.ExpireDue(ctx, s.tenants, batch)
+		}})
+	}
+	if s.publisher != nil {
+		// 08 §25.2: within minutes of a change, and at least every heartbeat.
+		all = append(all, Job{Name: "status-list-publication", Every: unit, Run: func(ctx context.Context) (int, error) {
+			return s.publisher.PublishDue(ctx, s.tenants, batch)
+		}})
+	}
 	if s.reconciler != nil {
 		// T-SIG-15: every registry signature the trust agent's key made must be
 		// in its signing log, and every logged signature in the registry.
 		all = append(all, Job{Name: "signing-log-reconciliation", Every: 60 * unit, Run: s.reconciler.Run})
 	}
 	return all
+}
+
+func (s sweeps) requestIssuance(ctx context.Context) (int, error) {
+	return s.issuer.RequestDue(ctx, autoIssuing(s.policies.All()), s.tenants, batch)
+}
+
+// autoIssuing are the policy versions under which a VERIFIED onboarding issues
+// on its own. A policy that issues only on request is not among them.
+func autoIssuing(policies []*policy.Policy) []credential.IssuingPolicy {
+	var out []credential.IssuingPolicy
+	for _, p := range policies {
+		if iss, ok := p.Issuance(); ok && iss.IssueCredential {
+			out = append(out, credential.IssuingPolicy{InstitutionID: p.InstitutionID(), Version: p.Version()})
+		}
+	}
+	return out
 }
 
 type item struct{ tenant, id uuid.UUID }

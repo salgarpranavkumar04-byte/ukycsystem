@@ -64,6 +64,20 @@ func (s *PolicySet) Current(institutionID uuid.UUID) (*policy.Policy, error) {
 	return p, nil
 }
 
+// All lists every loaded policy version, for work that spans them — such as
+// finding the versions under which credentials are issued.
+func (s *PolicySet) All() []*policy.Policy {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var out []*policy.Policy
+	for _, versions := range s.versions {
+		for _, p := range versions {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // Version is the policy a session was created under.
 func (s *PolicySet) Version(institutionID uuid.UUID, version string) (*policy.Policy, error) {
 	s.mu.RLock()

@@ -75,6 +75,12 @@ type StateSpec[S ~string] struct {
 	// so the table is readable on its own and so generated diagrams and
 	// constraint comments do not have to be written twice.
 	Doc string
+	// Reenterable marks an initial state that is also where the aggregate
+	// rests between excursions, so a transition may return to it: a credential
+	// is created ACTIVE and reinstated to ACTIVE (§30.13). Only an initial state
+	// may declare it, and each must be declared: the default stays "entered
+	// only by creation".
+	Reenterable bool
 }
 
 // Transition declares one legal state change.
@@ -149,6 +155,7 @@ func New[S ~string](def Definition[S]) (*Machine[S], error) {
 		transitions: make([]Transition[S], 0, len(def.Transitions)),
 	}
 
+	reenterable := make(map[S]bool, len(def.States))
 	for _, spec := range def.States {
 		if strings.TrimSpace(string(spec.State)) == "" {
 			return nil, fmt.Errorf("fsm[%s]: a state has an empty name", def.Name)
@@ -156,8 +163,12 @@ func New[S ~string](def Definition[S]) (*Machine[S], error) {
 		if _, dup := m.kinds[spec.State]; dup {
 			return nil, fmt.Errorf("fsm[%s]: state %q declared twice", def.Name, spec.State)
 		}
+		if spec.Reenterable && spec.Kind != KindInitial {
+			return nil, fmt.Errorf("fsm[%s]: state %q is re-enterable but not initial", def.Name, spec.State)
+		}
 		m.kinds[spec.State] = spec.Kind
 		m.docs[spec.State] = spec.Doc
+		reenterable[spec.State] = spec.Reenterable
 		m.ordered = append(m.ordered, spec.State)
 	}
 
@@ -211,8 +222,9 @@ func New[S ~string](def Definition[S]) (*Machine[S], error) {
 		// An initial state is entered only by creation. It may loop on itself —
 		// a transition that changes the row but not the state, such as a
 		// provisional block reserving its subject — because a loop enters it
-		// from nowhere else.
-		if m.kinds[tr.To] == KindInitial && !selfLoop(tr) {
+		// from nowhere else. A state declared re-enterable is also a resting
+		// state, and may be returned to.
+		if m.kinds[tr.To] == KindInitial && !selfLoop(tr) && !reenterable[tr.To] {
 			return nil, fmt.Errorf("%s: targets initial state %q; initial states are reached only by creation, or by a loop on themselves", where, tr.To)
 		}
 

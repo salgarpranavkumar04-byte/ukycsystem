@@ -55,7 +55,7 @@ func startBankAgent(t *testing.T, keyring *keyprovider.LocalKeyringProvider, nam
 	b := &bankAgent{keyring: keyring, name: name, logPath: filepath.Join(t.TempDir(), "signing-log.jsonl")}
 	signLog, err := agent.OpenSigningLog(b.logPath)
 	must(t, err)
-	b.agent, err = agent.New(agent.Config{Mode: agent.ModeInstitution, InstitutionID: institutionID, PerMinute: 100, PerDay: 1000},
+	b.agent, err = agent.New(agent.Config{Mode: agent.ModeInstitution, InstitutionID: institutionID, Environment: "dev", PerMinute: 100, PerDay: 1000},
 		b.keys(t), signLog)
 	must(t, err)
 	tlsConfig, err := agent.ServerTLS(filepath.Join(pki, "agent-bank.pem"), filepath.Join(pki, "agent-bank.key"), filepath.Join(pki, "ca.pem"))

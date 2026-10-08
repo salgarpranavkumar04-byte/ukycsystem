@@ -336,6 +336,20 @@ func activeKey(ctx context.Context, db DB, institutionID uuid.UUID, purpose stri
 	return k, true, nil
 }
 
+// ActiveKey is an institution's ACTIVE key of a purpose in a registry, if it
+// has one: the key issuance signs with.
+func ActiveKey(ctx context.Context, db DB, registryID string, institutionID uuid.UUID, purpose signing.Purpose) (KeyRow, bool, error) {
+	k, err := scanKey(db.QueryRow(ctx, `SELECT `+keyColumns+` FROM signing_keys
+		WHERE registry_id = $1 AND institution_id = $2 AND purpose = $3 AND state = 'ACTIVE'`, registryID, institutionID, string(purpose)))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return KeyRow{}, false, nil
+	}
+	if err != nil {
+		return KeyRow{}, false, fmt.Errorf("trust: read active key: %w", err)
+	}
+	return k, true, nil
+}
+
 // openKeys are an institution's keys not yet in a terminal state.
 func openKeys(ctx context.Context, db DB, registryID string, institutionID uuid.UUID) ([]KeyRow, error) {
 	rows, err := db.Query(ctx, `SELECT `+keyColumns+` FROM signing_keys

@@ -30,7 +30,7 @@ func newBank(t *testing.T, id uuid.UUID) *bank {
 	admin := key(t, id.String()+".institution_admin.v1", signing.PurposeInstitutionAdmin)
 	log, err := agent.OpenSigningLog(filepath.Join(t.TempDir(), "signing-log.jsonl"))
 	must(t, err)
-	a, err := agent.New(agent.Config{Mode: agent.ModeInstitution, InstitutionID: id.String(), PerMinute: 100, PerDay: 1000},
+	a, err := agent.New(agent.Config{Mode: agent.ModeInstitution, InstitutionID: id.String(), Environment: "dev", PerMinute: 100, PerDay: 1000},
 		[]agent.Key{admin}, log)
 	must(t, err)
 	return &bank{id: id, admin: admin, agent: a}
@@ -83,7 +83,7 @@ func register(t *testing.T, g *trust.Governance, name string) (trust.Registratio
 	b := &bank{id: reg.InstitutionID, admin: pending.admin}
 	log, err := agent.OpenSigningLog(filepath.Join(t.TempDir(), "signing-log.jsonl"))
 	must(t, err)
-	b.agent, err = agent.New(agent.Config{Mode: agent.ModeInstitution, InstitutionID: reg.InstitutionID.String(), PerMinute: 100, PerDay: 1000},
+	b.agent, err = agent.New(agent.Config{Mode: agent.ModeInstitution, InstitutionID: reg.InstitutionID.String(), Environment: "dev", PerMinute: 100, PerDay: 1000},
 		[]agent.Key{pending.admin}, log)
 	must(t, err)
 	return reg, b
