@@ -76,6 +76,7 @@ type file struct {
 		CDDRefresh *contextFile `yaml:"cdd_refresh"`
 	} `yaml:"onboarding"`
 	ReuseOnboarding *reuseFile    `yaml:"reuse_onboarding"`
+	KYCChange       *changeFile   `yaml:"kyc_change"`
 	Issuance        *issuanceFile `yaml:"issuance"`
 	Relying         *relyingFile  `yaml:"relying"`
 }
@@ -86,11 +87,23 @@ type reuseFile struct {
 	LinkOnly *contextFile `yaml:"link_only"`
 }
 
+type changeFile struct {
+	Types []struct {
+		Type   string   `yaml:"type"`
+		Claims []string `yaml:"claims"`
+	} `yaml:"types"`
+	RateLimit *struct {
+		Changes int `yaml:"changes"`
+		Days    int `yaml:"days"`
+	} `yaml:"rate_limit"`
+}
+
 type relyingFile struct {
 	AcceptedIssuers        map[string][]string `yaml:"accepted_issuers"`
 	AllowedProviderClasses []string            `yaml:"allowed_provider_classes"`
 	AcceptRelianceBasis    bool                `yaml:"accept_reliance_basis"`
 	MaxStatusAgeMinutes    int                 `yaml:"max_status_age_minutes"`
+	ChangeClasses          *[]string           `yaml:"change_classes"`
 }
 
 // Relying is what an institution accepts when it relies on another's
@@ -110,6 +123,24 @@ type Relying struct {
 	AcceptRelianceBasis bool
 	// MaxStatusAge bounds how old the status list behind an acceptance may be.
 	MaxStatusAge time.Duration
+	// ChangeClasses are the classes of upstream change this institution has
+	// subscribed to (18 §G.1). Nil means it has said nothing, and hears about
+	// re-issuances; an empty list means it has opted out of them.
+	ChangeClasses []string
+}
+
+// Subscribes reports whether this institution is told about a class of upstream
+// change. A revocation, a suspension and a reinstatement are always delivered:
+// a relier may not opt out of being told that what it relied on is no longer
+// valid. Only a re-issuance — an offer of a newer credential — is a choice.
+func (r Relying) Subscribes(class string) bool {
+	if class != "REISSUED" {
+		return true
+	}
+	if r.ChangeClasses == nil {
+		return true
+	}
+	return slices.Contains(r.ChangeClasses, class)
 }
 
 // ReusePurposes are the purposes this institution onboards by reuse for
@@ -192,6 +223,49 @@ type Policy struct {
 	issuance      *Issuance
 	relying       *Relying
 	reusePurposes []string
+	change        *Changes
+}
+
+// Changes is what an institution will record a KYC change for (18 §C, §D):
+// which change types, the claim names each may touch, and how often one
+// customer's block may change. An institution with no such section records no
+// changes at all — re-verifying a customer and re-issuing what was signed is a
+// deliberate capability, not a default.
+type Changes struct {
+	// Claims maps a change type to the claim names it may change.
+	Claims map[string][]string
+	// RateLimit is how many changes one block may have in Window. Zero means
+	// the institution set none.
+	RateLimit int
+	Window    time.Duration
+}
+
+// Allows reports whether a change type may change exactly these claim names.
+// An unlisted type allows nothing, and a claim outside the type's own list is
+// a change the institution did not say it would make.
+func (c Changes) Allows(changeType string, claims []string) bool {
+	allowed, ok := c.Claims[changeType]
+	if !ok || len(claims) == 0 {
+		return false
+	}
+	for _, claim := range claims {
+		if !slices.Contains(allowed, claim) {
+			return false
+		}
+	}
+	return true
+}
+
+// KYCChange is the policy's change section; false when it has none.
+func (p *Policy) KYCChange() (Changes, bool) {
+	if p.change == nil {
+		return Changes{}, false
+	}
+	out := Changes{Claims: map[string][]string{}, RateLimit: p.change.RateLimit, Window: p.change.Window}
+	for t, claims := range p.change.Claims {
+		out.Claims[t] = slices.Clone(claims)
+	}
+	return out, true
 }
 
 // Relying is the policy's relying section; false when it has none, which means
@@ -206,6 +280,7 @@ func (p *Policy) Relying() (Relying, bool) {
 		out.AcceptedIssuers[purpose] = slices.Clone(issuers)
 	}
 	out.AllowedProviderClasses = slices.Clone(p.relying.AllowedProviderClasses)
+	out.ChangeClasses = slices.Clone(p.relying.ChangeClasses)
 	return out, true
 }
 
@@ -346,6 +421,23 @@ func Parse(raw []byte, deploymentEnv string) (*Policy, error) {
 		}
 	}
 
+	var change *Changes
+	if f.KYCChange != nil {
+		change = &Changes{Claims: map[string][]string{}}
+		for _, t := range f.KYCChange.Types {
+			if _, seen := change.Claims[t.Type]; seen {
+				return nil, fmt.Errorf("%w: kyc_change: change type %s is listed twice", ErrInvalid, t.Type)
+			}
+			claims := slices.Clone(t.Claims)
+			sort.Strings(claims)
+			change.Claims[t.Type] = claims
+		}
+		if f.KYCChange.RateLimit != nil {
+			change.RateLimit = f.KYCChange.RateLimit.Changes
+			change.Window = time.Duration(f.KYCChange.RateLimit.Days) * 24 * time.Hour
+		}
+	}
+
 	var relying *Relying
 	if f.Relying != nil {
 		classes := make([]verification.ProviderClass, 0, len(f.Relying.AllowedProviderClasses))
@@ -369,6 +461,10 @@ func Parse(raw []byte, deploymentEnv string) (*Policy, error) {
 			AcceptRelianceBasis: f.Relying.AcceptRelianceBasis,
 			MaxStatusAge:        time.Duration(f.Relying.MaxStatusAgeMinutes) * time.Minute,
 		}
+		if f.Relying.ChangeClasses != nil {
+			relying.ChangeClasses = slices.Clone(*f.Relying.ChangeClasses)
+			sort.Strings(relying.ChangeClasses)
+		}
 	}
 
 	sum := sha256.Sum256(raw)
@@ -381,6 +477,7 @@ func Parse(raw []byte, deploymentEnv string) (*Policy, error) {
 		issuance:      issuance,
 		relying:       relying,
 		reusePurposes: reusePurposes,
+		change:        change,
 	}, nil
 }
 

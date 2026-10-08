@@ -27,7 +27,11 @@ import (
 
 // Given is one consent the holder gave for this lineage, and what came of it.
 type Given struct {
-	ConsentID   uuid.UUID
+	ConsentID uuid.UUID
+	// Type is what the holder permitted: TRANSFER_DISCLOSURE, the one
+	// disclosure, or UPDATE_DELIVERY, the standing permission to be updated
+	// (18 §G.3). A holder who gave both sees both, and can tell them apart.
+	Type        string
 	PurposeCode string
 	State       string
 	GrantedAt   *time.Time
@@ -49,7 +53,7 @@ func (l *Links) Consents(ctx context.Context, lineageID uuid.UUID) ([]Given, err
 		return nil, errors.New("reliance: a consent history is for one credential lineage")
 	}
 	rows, err := l.db.Query(ctx, `
-		SELECT c.consent_id, t.purpose_code, c.state, c.granted_at, c.withdrawn_at,
+		SELECT c.consent_id, c.consent_type, t.purpose_code, c.state, c.granted_at, c.withdrawn_at,
 		       i.display_name, i.institution_id, b.link_id, l.state
 		  FROM consents c
 		  JOIN credential_transfer_sessions t ON t.transfer_session_id = c.transfer_session_id
@@ -57,7 +61,7 @@ func (l *Links) Consents(ctx context.Context, lineageID uuid.UUID) ([]Given, err
 		  LEFT JOIN reliance_link_basis b ON b.consent_id = c.consent_id
 		  LEFT JOIN reliance_links l ON l.link_id = b.link_id
 		 WHERE t.credential_lineage_id = $1
-		 ORDER BY c.consent_id DESC`, lineageID)
+		 ORDER BY c.consent_id DESC, c.consent_type`, lineageID)
 	if err != nil {
 		return nil, fmt.Errorf("reliance: read the holder's consents: %w", err)
 	}
@@ -68,8 +72,8 @@ func (l *Links) Consents(ctx context.Context, lineageID uuid.UUID) ([]Given, err
 			g     Given
 			state *string
 		)
-		if err := rows.Scan(&g.ConsentID, &g.PurposeCode, &g.State, &g.GrantedAt, &g.WithdrawnAt, &g.Recipient,
-			&g.RecipientInstitution, &g.LinkID, &state); err != nil {
+		if err := rows.Scan(&g.ConsentID, &g.Type, &g.PurposeCode, &g.State, &g.GrantedAt, &g.WithdrawnAt,
+			&g.Recipient, &g.RecipientInstitution, &g.LinkID, &state); err != nil {
 			return nil, err
 		}
 		if state != nil {

@@ -1,14 +1,17 @@
 # uKYC — Project Phase Status
 
-_Last updated: 2026-09-19 — **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** by product-owner acceptance.
+_Last updated: 2026-09-30 — **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** by product-owner acceptance.
 **Phase 1B IN PROGRESS: Sprint 1.4 (P1.6, trust registry and signing agents) complete and pushed; its PR
 and CI are pending.** Plan and review in `docs/phase-1/sprint-1.4-plan.md`. **Sprint 1.5 (P1.7 issuance,
 P1.8 verifier) built: all 8 batches committed locally, reviewed against the design; not yet pushed**, plan,
 review and retrospective in `docs/phase-1/sprint-1.5-plan.md`. **Sprint 1.6 (P1.9 holder channel and consent,
 P1.10 transfer) complete (2026-09-26)**, review, design pass and retrospective in
 `docs/phase-1/sprint-1.6-plan.md`. **Sprint 1.7 (P1.11 reuse onboarding and the reliance graph) complete
-(2026-09-29)**, review, design pass and retrospective in `docs/phase-1/sprint-1.7-plan.md`. Next: Sprint
-1.8 (P1.12 liveness adapter, P1.14 KYC change propagation).
+(2026-09-29)**, review, design pass and retrospective in `docs/phase-1/sprint-1.7-plan.md`. **Sprint 1.8 (P1.14 KYC change
+propagation) complete (2026-10-02)**, review, design pass and retrospective in
+`docs/phase-1/sprint-1.8-plan.md`. **Next: P1.12, the liveness adapter — held at the product owner's
+request until they give the current engine's path** (asked and answered 2026-09-29: start with P1.14,
+hold liveness) — **then P1.13 (failure suite, end-to-end run and review) and Gate 1B.**
 Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness adapter), ask the product owner
 for the current liveness engine path._
 
@@ -26,7 +29,9 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 ```
 Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-16)
 Phase 1A — Core Onboarding Skeleton            COMPLETE (gate passed 2026-09-18)
-Phase 1B — Reusable Credential Core            IN PROGRESS — Sprints 1.4–1.6 done; next 1.7 (P1.11, P1.14)
+Phase 1B — Reusable Credential Core            IN PROGRESS — Sprints 1.4–1.8 done
+                                               (P1.6–P1.11, P1.14); P1.12 held for the
+                                               engine path; then P1.13 and Gate 1B
 Phase 2 — Core Hardening                       LOCKED
 Phase 3 — AI/ML Platform                       LOCKED
 Phase 4 — Mock Ecosystem                       LOCKED
@@ -421,6 +426,78 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
       challenge it, and nothing about it is ever deleted. Open question for the design: a block onboarded
       by reuse has no document, so its lookup index is not comparable with a directly onboarded block's,
       and a duplicate can exist between the two origins.
+
+- [x] Sprint 1.8 — P1.14 (KYC change propagation), 7 batches, complete 2026-10-02. Plan, review, design
+      pass and retrospective: `docs/phase-1/sprint-1.8-plan.md`.
+      Branch `feature/phase-1b-sprint-1.8-change-propagation`, stacked on the Sprint 1.7 branch. P1.12
+      (liveness) is deliberately not in it: the product owner holds the current engine elsewhere and asked
+      to be consulted first.
+  - [x] Batch 1 — foundations. The change (§D), propagation (§E) and notification (§F) machines in the
+        conformance suite, and migration 000034: `credentials.lineage_seq` with a database-enforced
+        lineage order that rests on no clock, `kyc_changes` with one open change per block,
+        `change_propagations` (one per source event), append-only `propagation_dependents` where a
+        dependent left out must say why, `change_notifications` and `dependent_states`. 29 mutants, all
+        killed; three found real gaps in the tests. `verify.sh` green (817 + 42).
+  - [x] Batch 2 — the issuer's change. `POST /api/v1/identity-blocks/{block_id}/changes` and its read; a
+        new `kyc_change` policy section (the types an institution records, the claims each may touch, a
+        rate limit); the change-scoped CDD refresh; a consumer of the institution's own outbox that
+        follows the session's end and the block's new version in either order; and the three ends —
+        rejected, not re-verified, and no credential to re-issue. 20 mutants, 17 killed and 3 recorded as
+        covered by a second mechanism. `verify.sh` green (835 + 42).
+  - [x] Batch 3 — re-issuance and the hand-off. The change requests a successor for every lineage it
+        touched, records what it replaces before the job exists, and ends at `NEW_CREDENTIAL_ISSUED` with
+        `KYCIdentityChanged` — lineage, sequence numbers, class and claim names, never a value. Material
+        changes revoke the predecessor as the version is appended; non-material ones supersede it when the
+        successor exists. A failed re-issuance carries the job's own reason and is the issuer's to retry.
+        Migration 000035 makes one-job-per-block-version apply to *live* jobs, without which §D.2's retry
+        row could not exist. 16 mutants, 14 killed, 2 recorded as equivalent. `verify.sh` green (844 + 42).
+  - [x] Batch 4 — impact analysis. The platform's propagation, started by the hand-off and by credential
+        status events, resolving the lineage through the router's mapping in the platform's tenant alone.
+        Every dependent considered is recorded with its eligibility reason (§G.1); notices carry names
+        intersected with what each relier was disclosed; a newer change supersedes an older unanswered
+        notification and leaves an answered one alone. T-KC-14 looks for any of it in the issuer's tenant
+        and finds nothing. Found and fixed a wiring clash from batch 3 (two consumers of one topic, the
+        second replacing the first). 22 mutants, 21 killed; the survivor is recorded as a test.
+        `verify.sh` green (856 + 42).
+  - [x] Batch 5 — the relier's inbox. Dispatch as writing the inbox (a pull, as notices are), the
+        acknowledgement window opening when the news becomes readable, `GET /api/v1/change-notifications`
+        in sequence order, the first read recording delivery, and `POST …/acknowledge` with an outcome and
+        a lineage position — only `APPLIED` moving `dependent_states`, under `GREATEST`. Found and fixed
+        two real gaps: a propagation that failed after its record was committed was never resumed, and the
+        test drain helper swallowed handler failures. 31 mutants, 18 killed, 5 masked by a second
+        mechanism, 2 carried to batch 6 (reachable only once a notice can expire). `verify.sh` green
+        (872 + 42).
+  - **Development database reset (2026-10-01, with the product owner's agreement):** the local Postgres
+        held 3.8M outbox rows, 4.7M audit records and 3.9M domain events from hundreds of test runs, and
+        the suite under `-race` had grown past forty minutes without finishing. Dropped, re-bootstrapped
+        from `scripts/db-bootstrap.sql` and re-migrated to version 35; the suite is back to about two
+        minutes. Worth repeating when it slows again — nothing in that database is anything but test
+        residue.
+  - [x] Batch 6 — retrieval and the ends. The holder's standing `UPDATE_DELIVERY` permission (its own
+        consent, drafted beside the disclosure, shown on its own page, bound to it by digest, never
+        consumed — migration 000036); `POST /api/v1/change-notifications/{id}/retrieve` with every release
+        re-check and the lineage-continuity check, delivering into the relier's own custody (migration
+        000037); the acknowledgement window closing itself, the stale report, and late answers still
+        counting. Resolved a tension between §8.4 and §C.3: a link the platform suspended for an upstream
+        revocation is still offered — and may collect — the successor, while one its own relier suspended
+        is not. Fixed two test-helper bugs: the drains were three competing workers rather than one
+        chained consumer set. 20 mutants, 18 killed; the survivor is unreachable while migration 000034
+        holds the lineage's order. `verify.sh` green (884 + 42).
+  - [x] Batch 7 — drill, docs, review. `scripts/drills/change.sh` (92 checks) with the real binaries: the
+        standing permission, the change, the successor, the notice, the collection, `trustctl update
+        verify`, the acknowledgement, a relier that never answers, and a withdrawn permission. T-KC-12 (a
+        presentation in flight fails closed, with no status oracle) and T-KC-15 (a stop between the
+        successor and the propagation loses nothing). The drill found five things the tests could not,
+        including an example policy that cannot record a change and a 409 whose reason code was the
+        generic `VERSION_MISMATCH`. Docs as built: README, 12 §34.2 group H. `verify.sh` green (886 + 42).
+
+**Sprint 1.8 complete (2026-10-02).** A customer's verified information can change after it has been
+verified, signed and relied upon, and the change reaches the institutions that relied on it without any
+record being rewritten. Deferred from this sprint and recorded here rather than silently dropped:
+§C.2's duplicate-onboarding routing to a change (with T-KC-17), §E's `run_no` operator re-run of a failed
+propagation, and §G.4's relier-side KYC change on the relier's *own* block — each is its own decision
+under its own policy, and none is needed for the goal above. Phase 1's non-material change branch is
+unreachable until a provider yields a claim that can change without changing identity (recorded as a test).
 
 ## Decisions Log
 

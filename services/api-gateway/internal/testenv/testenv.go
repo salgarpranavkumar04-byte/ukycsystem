@@ -38,6 +38,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/custody"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
+	"ukyc/services/api-gateway/internal/domain/kycchange"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
@@ -107,7 +108,15 @@ type Stack struct {
 	Reuse   *reuse.Onboarding
 	Router  *reliance.Router
 	Notices *reliance.Notices
-	Limiter *ratelimit.Memory
+	// Changes is an institution's own KYC changes, and Propagations the
+	// platform's half: what the institutions that relied on them are told.
+	Changes      *kycchange.Changes
+	Propagations *kycchange.Propagations
+
+	agents *Agents
+	// standingConsent makes holders grant the standing update permission too.
+	standingConsent bool
+	Limiter         *ratelimit.Memory
 	// startedAt is when this stack was built: what the database held before it
 	// belongs to another test.
 	startedAt time.Time
@@ -276,6 +285,11 @@ func New(t testing.TB) *Stack {
 		References: s.References, Templates: Templates{}, Reuse: s.Reuse,
 	}, onboarding.Config{Env: "dev", ActorID: "svc_orchestrator", Routes: routes})
 	must(t, err)
+	s.Changes, err = kycchange.NewChanges(s.App, pool, s.Policies, s.Orchestrator, "svc_change")
+	must(t, err)
+	s.Propagations, err = kycchange.NewPropagations(s.App, pool, s.Links, s.Policies, s.Platform, "svc_router")
+	must(t, err)
+	s.Propagations = s.Propagations.WithUpdater(s.Deliveries)
 	return s
 }
 
@@ -317,6 +331,13 @@ reuse_onboarding:
     insufficient_evidence: { default: MANUAL_REVIEW }
     scoring: { model_version: score-stub-v0, use_score: false }
     manual_review: { sla_hours: 72, four_eyes: true }
+kyc_change:
+  types:
+    - { type: ADDRESS_CHANGE, claims: [address] }
+    - { type: NAME_CHANGE, claims: [legal_name] }
+    - { type: DOCUMENT_CHANGE, claims: [primary_ovd, ovd_references] }
+    - { type: CONTACT_CHANGE, claims: [address, subject_token] }
+  rate_limit: { changes: 5, days: 30 }
 %s`
 
 // relyingDefault is what a test relier accepts: any registered issuer, for any
@@ -332,6 +353,10 @@ const relyingDefault = `relying:
   accept_reliance_basis: false
   max_status_age_minutes: 15
 `
+
+// StartedAt is when this stack was built, which is what tells its own rows
+// from those of other tests in a shared database.
+func (s *Stack) StartedAt() time.Time { return s.startedAt }
 
 // Tenant creates an institution tenant: rows, key-encryption keys and policy.
 func (s *Stack) Tenant(t testing.TB) Tenant {
@@ -379,20 +404,147 @@ func (s *Stack) Route(t testing.TB, tenants ...uuid.UUID) int {
 		UPDATE outbox SET published_at = now()
 		 WHERE published_at IS NULL AND tenant_id = ANY($1) AND created_at < $2`, tenants, s.startedAt)
 	must(t, err)
-	worker, err := outbox.NewWorker(s.Pool, outbox.Config{Name: "testenv-router-" + uuid.NewString()[:8],
-		Tenants: tenants, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}, s.Router.Handlers())
+	// Other tests are writing to that shared tenant while this one runs, so the
+	// work to do is what was queued by now; a message this worker's own handlers
+	// go on to write is not an event of the issuer's to route.
+	boundary := time.Now()
+	return s.drain(t, "router", s.consumers(), tenants, boundary)
+}
+
+// consumers is every handler the service's own worker runs, chained per topic
+// exactly as the service chains them. More than one consumer reads an issuer's
+// credential events — the notice router, the change and the propagation — and
+// a test where one worker stole another's messages would prove nothing about
+// the deployment, where they all run in one.
+func (s *Stack) consumers() map[string]outbox.Handler {
+	all := map[string]outbox.Handler{}
+	for _, set := range []map[string]outbox.Handler{
+		s.Router.Handlers(), s.Changes.Handlers(), s.Propagations.Handlers(),
+	} {
+		for topic, h := range set {
+			if existing, ok := all[topic]; ok {
+				first, second := existing, h
+				all[topic] = func(ctx context.Context, m outbox.Message) error {
+					if err := first(ctx, m); err != nil {
+						return err
+					}
+					return second(ctx, m)
+				}
+				continue
+			}
+			all[topic] = h
+		}
+	}
+	return all
+}
+
+// Follow runs the change consumer over the institution's own outbox, as the
+// service's worker does: a change waits for its re-verification and for the
+// block version it produced, and both arrive as events.
+func (s *Stack) Follow(t testing.TB, tenants ...uuid.UUID) int {
+	t.Helper()
+	return s.drain(t, "changes", s.consumers(), tenants, time.Now())
+}
+
+// FollowOnly runs the change consumer and nothing else, leaving the hand-off
+// for a caller that wants to propagate it itself. It is deliberately narrower
+// than a deployment, where one worker runs every consumer; a test that needs
+// the ordinary behaviour uses Follow.
+func (s *Stack) FollowOnly(t testing.TB, tenants ...uuid.UUID) int {
+	t.Helper()
+	return s.drain(t, "changes-only", s.Changes.Handlers(), tenants, time.Now())
+}
+
+// Propagate runs the platform's propagation over the issuer's outbox, as the
+// service's worker does: the issuer's hand-off and its credentials' status
+// events become the dependents' notifications. The tenants are whose events to
+// read, which keeps a test to its own rows in a shared database.
+func (s *Stack) Propagate(t testing.TB, tenants ...uuid.UUID) int {
+	t.Helper()
+	// Anything queued before this stack existed belongs to a test that has
+	// finished, as in Route.
+	_, err := s.Pool.Exec(context.Background(), `
+		UPDATE outbox SET published_at = now()
+		 WHERE published_at IS NULL AND tenant_id = ANY($1) AND created_at < $2`, tenants, s.startedAt)
+	must(t, err)
+	return s.drain(t, "propagation", s.consumers(), tenants, time.Now())
+}
+
+// drain runs one set of handlers over these tenants' outbox until the work that
+// was queued by the boundary is done.
+func (s *Stack) drain(t testing.TB, name string, handlers map[string]outbox.Handler, tenants []uuid.UUID,
+	boundary time.Time) int {
+	t.Helper()
+	// A worker logs a handler's failure and carries on, which is right in a
+	// deployment and invisible in a test: the log goes to the test, so what
+	// failed is in the output next to the assertion that failed because of it.
+	worker, err := outbox.NewWorker(s.Pool, outbox.Config{Name: "testenv-" + name + "-" + uuid.NewString()[:8],
+		Tenants: tenants, Logger: slog.New(slog.NewTextHandler(testWriter{t}, &slog.HandlerOptions{
+			Level: slog.LevelWarn}))}, handlers)
 	must(t, err)
 	handled := 0
-	for range 20 {
+	for range 50 {
 		n, err := worker.RunOnce(context.Background())
 		must(t, err)
 		handled += n
-		if n == 0 {
+		if n == 0 || !s.queued(t, tenants, boundary) {
+			s.noHandlerFailed(t, name, handlers, tenants, boundary)
 			return handled
 		}
 	}
 	t.Fatal("testenv: the outbox did not drain")
 	return handled
+}
+
+// noHandlerFailed fails the test when a handler errored. A worker records the
+// failure, backs off and carries on — which is right in a deployment and wrong
+// in a test, where it looks exactly like work that was never queued.
+func (s *Stack) noHandlerFailed(t testing.TB, name string, handlers map[string]outbox.Handler,
+	tenants []uuid.UUID, boundary time.Time) {
+	t.Helper()
+	topics := make([]string, 0, len(handlers))
+	for topic := range handlers {
+		topics = append(topics, topic)
+	}
+	// attempts counts claims, not failures: a message is claimed once and
+	// attempted once. What says a handler failed is the error it recorded.
+	rows, err := s.Pool.Query(context.Background(), `
+		SELECT topic, attempts, last_error FROM outbox
+		 WHERE tenant_id = ANY($1) AND topic = ANY($2) AND created_at <= $3
+		   AND last_error IS NOT NULL AND last_error <> ''
+		 ORDER BY outbox_id`, tenants, topics, boundary)
+	must(t, err)
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			topic, failure string
+			attempts       int
+		)
+		must(t, rows.Scan(&topic, &attempts, &failure))
+		t.Errorf("testenv: the %s consumer failed on a %s message after %d attempts: %s",
+			name, topic, attempts, failure)
+	}
+	must(t, rows.Err())
+}
+
+// testWriter sends a worker's log to the test's own output.
+type testWriter struct{ t testing.TB }
+
+func (w testWriter) Write(p []byte) (int, error) {
+	w.t.Logf("%s", p)
+	return len(p), nil
+}
+
+// queued reports whether any message these tenants had queued by the boundary
+// is still unpublished.
+func (s *Stack) queued(t testing.TB, tenants []uuid.UUID, boundary time.Time) bool {
+	t.Helper()
+	var left int
+	must(t, s.Pool.QueryRow(context.Background(), `
+		SELECT count(*) FROM outbox
+		 WHERE published_at IS NULL AND tenant_id = ANY($1) AND created_at <= $2`,
+		tenants, boundary).Scan(&left))
+	return left > 0
 }
 
 // ReusePurposes replaces a tenant's policy with one that onboards by reuse for
@@ -406,6 +558,18 @@ func (s *Stack) ReusePurposes(t testing.TB, tn Tenant, version string, purposes 
 		t.Fatal("testenv: the policy template no longer lists reuse purposes")
 	}
 	raw = strings.Replace(raw, from, "  purposes: ["+strings.Join(purposes, ", ")+"]", 1)
+	pol, err := policy.Parse([]byte(raw), "dev")
+	must(t, err)
+	must(t, s.Policies.Add(pol))
+}
+
+// NoRefresh replaces a tenant's policy with one that configures no CDD refresh,
+// so nothing can re-verify a customer it has already onboarded.
+func (s *Stack) NoRefresh(t testing.TB, tn Tenant, version string) {
+	t.Helper()
+	raw := fmt.Sprintf(policyTemplate, tn.InstitutionID, "")
+	raw = strings.Replace(raw, "  cdd_refresh: *context\n", "", 1)
+	raw = strings.Replace(raw, "policy_version: policy-v1.0.0", "policy_version: "+version, 1)
 	pol, err := policy.Parse([]byte(raw), "dev")
 	must(t, err)
 	must(t, s.Policies.Add(pol))
@@ -472,7 +636,8 @@ func (s *Stack) Server(t testing.TB) *httptest.Server {
 		DB: s.Pool, Orchestrator: s.Orchestrator, Consents: s.Consents, Records: s.Records,
 		Blocks: s.Blocks, Checkpoints: s.Checkpoints, Source: s.Source,
 		Governance: s.Governance, Registry: s.Registry, Issuer: s.Issuer, Statuses: s.Statuses, Transfers: s.Transfers,
-		Deliveries: s.Deliveries, Notices: s.Notices, Links: s.Links, App: s.App,
+		Deliveries: s.Deliveries, Notices: s.Notices, Links: s.Links, App: s.App, Changes: s.Changes,
+		Propagations: s.Propagations,
 	})
 	// Env "dev": the stack's server serves the development holder page, as a
 	// developer's own does.
@@ -481,6 +646,18 @@ func (s *Stack) Server(t testing.TB) *httptest.Server {
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	return ts
+}
+
+// Publish publishes these issuers' status lists and checkpoints the registry,
+// so a status change is visible to anything that verifies against them.
+func (s *Stack) Publish(t testing.TB, issuerTenants ...uuid.UUID) error {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := s.Publisher.PublishDue(ctx, issuerTenants, 10); err != nil {
+		return err
+	}
+	_, _, err := s.Registry.IssueCheckpoint(ctx)
+	return err
 }
 
 // Validate carries a selected transfer through validation, as the service's
@@ -505,6 +682,17 @@ func (s *Stack) Deliver(t testing.TB, transferID uuid.UUID) {
 	must(t, s.Validator.PreDisclose(ctx, transferID))
 	must(t, s.Validator.Authorize(ctx, transferID))
 	must(t, s.Deliveries.MakeAvailable(ctx, transferID))
+}
+
+// Settle carries a transfer through the steps the platform's timers would take
+// and returns the error they met, if any: for tests of a transfer that does not
+// complete.
+func (s *Stack) Settle(t testing.TB, transferID uuid.UUID) {
+	t.Helper()
+	ctx := context.Background()
+	_ = s.Validator.PreDisclose(ctx, transferID)
+	_ = s.Validator.Authorize(ctx, transferID)
+	_ = s.Deliveries.MakeAvailable(ctx, transferID)
 }
 
 // Drive runs a session's outstanding checks and advances it until it waits

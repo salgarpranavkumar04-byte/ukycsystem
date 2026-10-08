@@ -198,6 +198,57 @@ GET  /api/v1/holder/sessions/current/consents   # who received this credential, 
 POST /api/v1/holder/reliance-challenges         # "this was not me": the link is suspended
 ```
 
+### KYC change propagation (Phase 1B)
+
+A customer's verified information changes after it has been verified, signed and
+relied upon. Bank A records the change on its own customer, re-verifies what it
+touches through an ordinary CDD refresh, appends the block's next version and
+issues a successor credential that names its predecessor and takes the lineage's
+next place. Nothing is rewritten: version 1, the old credential's bytes and
+every earlier decision say exactly what they said.
+
+Then the platform — never the issuer — resolves which institutions relied on
+what changed, records every dependent it considered with the reason it was or
+was not told, and writes one notification per eligible dependent. Bank A learns
+nothing: no route, event or audit record in its tenant names or counts a
+dependent. The relier reads its inbox in sequence order, collects the successor
+if the holder allowed it to, verifies it for itself, applies it to its own
+block and says what it did.
+
+```bash
+# Bank A, on its own customer:
+POST /api/v1/identity-blocks/{id}/changes             {"source":"CUSTOMER_REQUEST","change_type":"NAME_CHANGE","claims":["legal_name"]}
+GET  /api/v1/identity-blocks/{id}/changes/{change_id} # the issuer's own states, ending at the hand-off
+
+# Bank B, on what it relied on:
+GET  /api/v1/change-notifications?unanswered=true     # its inbox, in the order the changes happened
+GET  /api/v1/change-notifications/{id}                # the first read records the delivery
+POST /api/v1/change-notifications/{id}/retrieve       # the successor, under the holder's standing permission
+POST /api/v1/change-notifications/{id}/acknowledge    {"outcome":"APPLIED","lineage_seq":2}
+```
+
+Two authorised channels and no third. When the holder consents to a transfer
+they may also grant a standing permission — its own question, on its own page,
+off unless they choose it — for the relier to be sent the successor without
+being asked again. Without it, retrieval answers `403 UPDATE_CONSENT_REQUIRED`
+and the relier asks its customer to present the current credential. Either way
+the relier verifies before it applies:
+
+```bash
+UKYC_API_KEY=... go run ./cmd/trustctl update verify --gateway <url> --registry <id> \
+  --in <the update, as POST /api/v1/change-notifications/{id}/retrieve returns it> \
+  --holds <the credential it holds now> --at <the lineage position it stands on>
+```
+
+Sequence numbers decide everything and timestamps order nothing: a stale
+acknowledgement never lowers what a dependent has applied, and a newer change
+supersedes an older notice nobody has answered. The acknowledgement window
+closes on its own, unanswered dependents are reported as stale, and a late
+acknowledgement is still accepted. `scripts/drills/change.sh` runs the whole of
+it with the real binaries — a change, the successor, the notice, the collection,
+the verification, the answer, a relier that never answers, and a change nobody
+gave permission to deliver.
+
 A link is never deleted. A withdrawn consent or a closed block leaves it
 RETENTION_ONLY — kept, relied on by nobody — and the sweeps expire it when its
 validity passes and close it when its retention does.

@@ -30,6 +30,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/custody"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
+	"ukyc/services/api-gateway/internal/domain/kycchange"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
@@ -405,6 +406,28 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		return nil, err
 	}
 
+	// A change re-verifies through an ordinary CDD refresh session, so it is
+	// built on the orchestrator it opens one with.
+	changes, err := kycchange.NewChanges(app, pool, policies, orch, actor)
+	if err != nil {
+		return nil, err
+	}
+	// The platform's half of a change exists where the reliance graph does:
+	// without it there is nothing to resolve a lineage against.
+	var propagations *kycchange.Propagations
+	if router != nil {
+		platform, err := trust.PlatformTenant(ctx, pool)
+		if err != nil {
+			return nil, err
+		}
+		if propagations, err = kycchange.NewPropagations(app, pool, links, policies, platform, actor); err != nil {
+			return nil, err
+		}
+		// Delivering a successor under the holder's standing permission is the
+		// transfer deliveries' job: the custody machinery is theirs.
+		propagations = propagations.WithUpdater(deliveries)
+	}
+
 	if len(s.InstitutionAgents) > 0 && trustLog == nil {
 		return nil, errors.New("service: institution agents sign credentials the trust registry receipts; set TRUST_REGISTRY_ID")
 	}
@@ -444,6 +467,9 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		}); err != nil {
 			return nil, err
 		}
+		// A change re-issues what this institution signed, through the same
+		// issuer that signed it.
+		changes = changes.WithReissuer(issuer)
 	}
 	authn, err := auth.NewStore(pool)
 	if err != nil {
@@ -465,9 +491,16 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	}
 	if router != nil {
 		// The issuer's own events, routed to the reliers that rely on them.
-		for topic, h := range router.Handlers() {
-			handlers[topic] = h
-		}
+		subscribe(handlers, router.Handlers())
+	}
+	// A change follows its own re-verification, the block version it produced
+	// and the successor that was issued, all of which arrive as the
+	// institution's own events.
+	subscribe(handlers, changes.Handlers())
+	if propagations != nil {
+		// And the platform carries the change on to the institutions that
+		// relied on it, which the issuer never sees.
+		subscribe(handlers, propagations.Handlers())
 	}
 	worker, err := outbox.NewWorker(pool, outbox.Config{
 		Name: "check-worker", Logger: s.Logger, Tenants: s.Tenants,
@@ -489,7 +522,8 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			DB: pool, Orchestrator: orch, Consents: consents, Records: records,
 			Blocks: blocks, Checkpoints: checkpoints, Source: s.Source,
 			Governance: gov, Registry: trustLog, Issuer: issuer, Statuses: statuses, Transfers: transfers,
-			Deliveries: deliveries, Notices: notices, Links: links, App: app,
+			Deliveries: deliveries, Notices: notices, Links: links, App: app, Changes: changes,
+			Propagations: propagations,
 		}),
 		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
 		Agents: agents, Receipts: receipts, Issuer: issuer, Statuses: statuses, Publisher: publisher,
@@ -502,6 +536,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		registryCadence: s.RegistryCheckpoint, governance: gov, reconciler: reconciler, issuer: issuer, policies: policies,
 		statuses: statuses, publisher: publisher, transfers: transfers, validator: validator, deliveries: deliveries,
 		links: links, app: app,
+		propagations: propagations,
 	})
 	return svc, nil
 }
@@ -576,6 +611,34 @@ func LoadPolicies(dir, env string) (*onboarding.PolicySet, error) {
 }
 
 // checkHandler runs requested checks and moves the session on when one ends.
+// subscribe adds a consumer's handlers to the set. More than one consumer may
+// read a topic — the notice router and the KYC change both read an issuer's
+// credential events — so a handler added second is run after the first rather
+// than quietly replacing it.
+//
+// Every handler must be idempotent, which they are by command dedupe: if the
+// first fails, the message is retried and the first runs again before the
+// second ever does.
+func subscribe(handlers map[string]outbox.Handler, add map[string]outbox.Handler) {
+	for topic, h := range add {
+		if existing, ok := handlers[topic]; ok {
+			handlers[topic] = both(existing, h)
+			continue
+		}
+		handlers[topic] = h
+	}
+}
+
+// both runs two handlers for one message, in order.
+func both(first, second outbox.Handler) outbox.Handler {
+	return func(ctx context.Context, m outbox.Message) error {
+		if err := first(ctx, m); err != nil {
+			return err
+		}
+		return second(ctx, m)
+	}
+}
+
 func checkHandler(pool *pgxpool.Pool, worker *verification.CheckWorker, orch *onboarding.Orchestrator) outbox.Handler {
 	return func(ctx context.Context, m outbox.Message) error {
 		var (

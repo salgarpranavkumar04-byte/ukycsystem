@@ -270,6 +270,128 @@ paths:
         '200': { $ref: '#/components/responses/IdentityBlock' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/identity-blocks/{block_id}/changes:
+    post:
+      summary: Record a change to this institution's own customer, and re-verify it
+      description: >-
+        18 §D. The change names its type and the claim names it changes — never a value. The block must be
+        ACTIVE and have no open change. What the platform then tells the institutions that relied on the
+        old answer is not on this record and has no route: an issuer never learns who relied on it.
+      operationId: CreateKycChange
+      parameters: [{ $ref: '#/components/parameters/BlockId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KycChangeRequest' }
+      responses:
+        '201':
+          description: The change as it now stands
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycChangeView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/identity-blocks/{block_id}/changes/{change_id}:
+    get:
+      summary: One change of this institution's own customer
+      operationId: GetKycChange
+      parameters:
+        - { $ref: '#/components/parameters/BlockId' }
+        - name: change_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The change
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KycChangeView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/change-notifications:
+    get:
+      summary: This institution's inbox of upstream changes, in sequence order
+      description: >-
+        18 §J. What the institutions this one relied on have changed, in the order the changes happened.
+        Each notice names this relier's own link and an opaque lineage reference — never the issuer's
+        lineage, block or customer — and carries claim names only, intersected with what this relier was
+        disclosed.
+      operationId: ListChangeNotifications
+      parameters:
+        - name: unanswered
+          in: query
+          required: false
+          description: Only the notices this institution has still to act on.
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: The inbox
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [notifications]
+                properties:
+                  notifications:
+                    type: array
+                    items: { $ref: '#/components/schemas/ChangeNotificationView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/change-notifications/{notification_id}:
+    get:
+      summary: One notice; the first read records that it was delivered
+      operationId: GetChangeNotification
+      parameters: [{ $ref: '#/components/parameters/NotificationId' }]
+      responses:
+        '200':
+          description: The notice
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangeNotificationView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/change-notifications/{notification_id}/retrieve:
+    post:
+      summary: Collect the successor a notice offered, under the holder's standing permission
+      description: >-
+        18 §G.3. With the holder's standing `UPDATE_DELIVERY` permission, this delivers the successor's
+        claims for exactly the scope that permission names, after every release re-check and the
+        lineage-continuity check. Without it the answer is `403 UPDATE_CONSENT_REQUIRED`, and the relier
+        asks the customer to present the current credential instead.
+      operationId: RetrieveChangeNotification
+      parameters: [{ $ref: '#/components/parameters/NotificationId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      responses:
+        '200':
+          description: The successor, as the issuer signed it, with the claims
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangeDeliveryView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/change-notifications/{notification_id}/acknowledge:
+    post:
+      summary: What this institution did about an upstream change
+      description: >-
+        The outcome and the lineage position this institution now stands on. An acknowledgement of a
+        position it has already passed is recorded as SUPERSEDED_LOCALLY and moves nothing: a dependent
+        never goes backwards (§C.1 rule 2).
+      operationId: AcknowledgeChangeNotification
+      parameters: [{ $ref: '#/components/parameters/NotificationId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChangeAcknowledgementRequest' }
+      responses:
+        '200':
+          description: The notice as it now stands
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangeNotificationView' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/audit/checkpoints/latest:
     get:
       summary: The tenant's latest signed audit checkpoint
@@ -1081,6 +1203,11 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    NotificationId:
+      name: notification_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     InstitutionId:
       name: institution_id
       in: path
@@ -1226,6 +1353,17 @@ components:
         purpose_code: { type: string }
         claims: { description: Exactly what would be disclosed, type: array, items: { type: string } }
         valid_until: { type: string, format: date-time }
+        standing:
+          description: >
+            The separate, optional permission to be updated (18 §G.3): if what was verified changes, the
+            recipient may be sent the new answer without the holder being asked again. It is a question of
+            its own, with its own text and digest, and saying no to it does not stop the disclosure.
+          type: object
+          required: [text, rendered_text_digest, valid_until]
+          properties:
+            text: { type: string }
+            rendered_text_digest: { description: base64url SHA-256 of the standing text, type: string }
+            valid_until: { type: string, format: date-time }
     ConsentDecision:
       type: object
       additionalProperties: false
@@ -1233,6 +1371,42 @@ components:
       properties:
         decision: { type: string, enum: [CAPTURE, DENY] }
         rendered_text_digest: { description: Required to confirm; the digest of the text shown, type: string }
+        allow_updates:
+          description: >
+            The holder also granting the standing permission they were shown. Off unless they choose it.
+          type: boolean
+        standing_rendered_text_digest:
+          description: Required with allow_updates; the digest of the standing text shown.
+          type: string
+    ChangeDeliveryView:
+      description: >
+        The successor of a credential this institution already holds, delivered under the holder's standing
+        permission. There is no presentation receipt and no holder verification, because there was no
+        presentation: what this rests on is the permission the holder gave when they last presented, and
+        the institution verifies the issuer's signature, receipt and lineage for itself.
+      type: object
+      required: [delivery_id, notification_id, issuer_institution_id, purpose_code, lineage_seq, credential,
+                 issuance_receipt, claims]
+      properties:
+        delivery_id: { type: string, format: uuid }
+        notification_id: { type: string, format: uuid }
+        issuer_institution_id: { type: string, format: uuid }
+        purpose_code: { type: string }
+        lineage_seq:
+          description: The successor's place in its lineage, which the recipient checks against what it holds.
+          type: integer
+        credential: { $ref: '#/components/schemas/SignedObject' }
+        issuance_receipt: { $ref: '#/components/schemas/SignedObject' }
+        claims:
+          type: array
+          items:
+            type: object
+            required: [name, value, salt]
+            properties:
+              name: { type: string }
+              value: { type: string }
+              salt: { description: base64url, opens the issuer's commitment to this claim, type: string }
+
     DeliveryView:
       description: >
         What a relying institution receives (04 §15.10). The claims carry the salts that open the issuer's
@@ -1627,6 +1801,84 @@ components:
         policy_version: { type: string }
         decided_at: { type: string, format: date-time }
 
+    KycChangeRequest:
+      description: >-
+        What changed about a customer, in names only. The claims a type may change are the institution's
+        own policy (kyc_change.types); a claim outside its type's list is refused.
+      type: object
+      required: [source, change_type, claims]
+      properties:
+        source:
+          type: string
+          enum: [CUSTOMER_REQUEST, CDD_REFRESH_DIFFERENCE, SOURCE_REVOKED, DUPLICATE_ROUTED_BY_REVIEWER, UPSTREAM_CREDENTIAL_UPDATE]
+        change_type: { type: string, pattern: '^[A-Z][A-Z0-9_]*$' }
+        claims:
+          description: Claim names this change touches. Never a claim value.
+          type: array
+          minItems: 1
+          items: { type: string, pattern: '^[a-z][a-z0-9_]*$' }
+
+    KycChangeView:
+      description: >-
+        A change as its own institution sees it: the issuer's states only, ending at the hand-off to the
+        platform. Nothing here names or counts an institution that relied on the credential.
+      type: object
+      required: [change_id, block_id, change_seq, source, change_type, claims, state]
+      properties:
+        change_id: { type: string, format: uuid }
+        block_id: { type: string, format: uuid }
+        change_seq: { type: integer }
+        source: { type: string }
+        change_type: { type: string }
+        claims: { type: array, items: { type: string } }
+        state: { type: string }
+        reason_code: { type: string }
+        session_id:
+          description: The change-scoped CDD refresh, once it has been opened.
+          type: string
+          format: uuid
+        block_version_no: { type: integer }
+        changed_claims: { type: array, items: { type: string } }
+        material_change: { type: boolean }
+
+    ChangeNotificationView:
+      description: >-
+        One upstream change as the relier reads it. Claim names only, in this relier's own scope, and no
+        identifier of the issuer's customer or of any other institution.
+      type: object
+      required: [notification_id, link_id, class, propagation_seq, lineage_ref, predecessor_status, state,
+                 changed_claims_in_scope, successor_retrievable, created_at]
+      properties:
+        notification_id: { type: string, format: uuid }
+        link_id: { type: string, format: uuid }
+        class: { type: string, enum: [REISSUED, REVOCATION, SUSPENSION, REINSTATEMENT] }
+        propagation_seq: { type: integer }
+        lineage_ref:
+          description: The relier-scoped handle for the lineage; two reliers cannot correlate their notices.
+          type: string
+        from_lineage_seq: { type: integer }
+        to_lineage_seq: { type: integer }
+        predecessor_status: { type: string }
+        changed_claims_in_scope: { type: array, items: { type: string } }
+        successor_retrievable: { type: boolean }
+        state: { type: string }
+        outcome: { type: string }
+        ack_due_at: { type: string, format: date-time }
+        acknowledged_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+
+    ChangeAcknowledgementRequest:
+      type: object
+      required: [outcome, lineage_seq]
+      properties:
+        outcome:
+          type: string
+          enum: [APPLIED, SUPERSEDED_LOCALLY, STOPPED_RELIANCE, DECLINED_BY_POLICY, REJECTED_INVALID]
+        lineage_seq:
+          description: The lineage position this institution now stands on.
+          type: integer
+          minimum: 1
+
     RelianceLinkView:
       description: >-
         A relier's own link. It names the issuer's institution — which the relier already knew from the
@@ -1698,9 +1950,15 @@ components:
         One consent the holder gave for this credential, and the reliance it produced. The recipient is
         named as the holder chose it: by the display name the trust registry holds.
       type: object
-      required: [consent_id, purpose_code, state, recipient]
+      required: [consent_id, type, purpose_code, state, recipient]
       properties:
         consent_id: { type: string, format: uuid }
+        type:
+          description: >-
+            What the holder permitted: the one disclosure, or the standing permission for the recipient to
+            be sent the updated information if what was verified changes (18 §G.3).
+          type: string
+          enum: [TRANSFER_DISCLOSURE, UPDATE_DELIVERY]
         purpose_code: { type: string }
         state: { type: string }
         recipient: { type: string }

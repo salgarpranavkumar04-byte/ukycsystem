@@ -301,10 +301,15 @@ func (is *Issuer) Request(ctx context.Context, req IssueRequest) (uuid.UUID, err
 	return created, nil
 }
 
+// jobFor is the live job for a block version under a policy, if there is one.
+// A job that failed or was cancelled is not live: the attempt is over, and a
+// request after it is a new attempt rather than a replay of that one.
 func (is *Issuer) jobFor(ctx context.Context, blockID uuid.UUID, version int, pv string) (uuid.UUID, bool, error) {
 	var id uuid.UUID
 	err := is.db.QueryRow(ctx, `
-		SELECT issuance_job_id FROM issuance_jobs WHERE block_id = $1 AND block_version = $2 AND policy_version = $3`,
+		SELECT issuance_job_id FROM issuance_jobs
+		 WHERE block_id = $1 AND block_version = $2 AND policy_version = $3
+		   AND state NOT IN ('FAILED', 'CANCELLED')`,
 		blockID, version, pv).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, false, nil

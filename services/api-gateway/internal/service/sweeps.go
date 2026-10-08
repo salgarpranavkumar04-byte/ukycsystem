@@ -13,6 +13,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/consent"
 	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
+	"ukyc/services/api-gateway/internal/domain/kycchange"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
@@ -43,6 +44,8 @@ type sweeps struct {
 	registryCadence trust.CheckpointPolicy
 	// governance retires keys whose grace window has passed.
 	governance *trust.Governance
+	// propagations dispatches change notifications and closes their windows.
+	propagations *kycchange.Propagations
 	// reconciler compares the trust agent's signing log with the registry.
 	reconciler *reconcile.Runner
 	// issuer requests and advances issuance jobs, when institutions issue.
@@ -128,6 +131,17 @@ func jobs(unit time.Duration, s sweeps) []Job {
 			}},
 			Job{Name: "link-closure", Every: 60 * unit, Run: func(ctx context.Context) (int, error) {
 				return s.links.CloseDue(ctx, s.app, s.tenants, batch)
+			}})
+	}
+	if s.propagations != nil {
+		// 18 §E and §F: the news is written where reliers read it, and the
+		// acknowledgement window closes on its own.
+		all = append(all,
+			Job{Name: "change-dispatch", Every: unit, Run: func(ctx context.Context) (int, error) {
+				return s.propagations.DispatchDue(ctx, s.tenants, batch)
+			}},
+			Job{Name: "change-ack-window", Every: 6 * unit, Run: func(ctx context.Context) (int, error) {
+				return s.propagations.CloseWindows(ctx, s.tenants, batch)
 			}})
 	}
 	if s.governance != nil {

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ukyc.local/schemas/policy-v1.schema.json",
   "title": "uKYC institution policy v1 (onboarding; Phase 1B issuance and relying)",
-  "description": "docs/phase-1/09-scoring-and-policy-boundaries.md \u00a728.3. The issuance section is Phase 1B (Sprint 1.5) and the relying section Sprint 1.6; the reuse_onboarding section is not yet accepted, and is refused as an unknown property.",
+  "description": "docs/phase-1/09-scoring-and-policy-boundaries.md \u00a728.3. The issuance section is Phase 1B (Sprint 1.5) and the relying section Sprint 1.6; the reuse_onboarding and kyc_change sections are Sprints 1.7 and 1.8.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -69,6 +69,67 @@
         }
       }
     },
+    "kyc_change": {
+      "description": "18 \u00a7C and \u00a7D: the changes this institution will record on its own customers' blocks. Without this section it records none: a change re-verifies a customer and re-issues what was signed, so what may be changed is a deliberate statement, not a default.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "types"
+      ],
+      "properties": {
+        "types": {
+          "description": "The change types this institution accepts, each naming the claims it may change. A type that is not listed is refused (CHANGE_TYPE_NOT_ALLOWED), and so is a claim outside its type's list.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "claims"
+            ],
+            "properties": {
+              "type": {
+                "type": "string",
+                "pattern": "^[A-Z][A-Z0-9_]{2,63}$"
+              },
+              "claims": {
+                "description": "Claim names this type may change; never values.",
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{1,63}$"
+                }
+              }
+            }
+          }
+        },
+        "rate_limit": {
+          "description": "How many changes one block may have in a window. A customer whose details change every day is a signal, not a workflow.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "changes",
+            "days"
+          ],
+          "properties": {
+            "changes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "days": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3650
+            }
+          }
+        }
+      }
+    },
     "relying": {
       "description": "04 \u00a715.9 and 09 \u00a728.4: what this institution accepts when it relies on another's credential. Pre-disclosure acceptance reads only metadata \u2014 never a claim value and never a score.",
       "type": "object",
@@ -124,6 +185,17 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 1440
+        },
+        "change_classes": {
+          "description": "18 \u00a7G.1: the classes of upstream change this institution subscribes to. Revocations, suspensions and reinstatements are always delivered \u2014 a relier may not opt out of being told that what it relied on is no longer valid \u2014 so this chooses only whether re-issuances are offered. Unset means re-issuances are.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "REISSUED"
+            ]
+          }
         }
       }
     },

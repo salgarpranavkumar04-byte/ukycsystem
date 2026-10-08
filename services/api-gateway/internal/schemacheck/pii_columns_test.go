@@ -18,6 +18,14 @@ var piiShaped = regexp.MustCompile(`name|dob|birth|phone|mobile|email|address|pa
 // clear, each with the reason. A new entry is a design decision, and belongs in
 // review with the migration that needs it.
 var reviewedColumns = map[string]string{
+	// 18 §G.3: what a relier was given under the holder's standing permission.
+	// The names are names; the values are an envelope, and the key id is a key
+	// id.
+	"change_deliveries.claims":        "claim names only, never a value",
+	"change_deliveries.claims_ct":     "the claims as an envelope, in the relier's own custody",
+	"change_deliveries.claims_dek_id": "the identifier of the key that opens them",
+	// The claims a holder's standing permission covers: names only.
+	"consents.standing_claims":                         "claim names the holder allowed to be updated, never a value",
 	"authorizations.disclosed_claims":                  "names of the claims consented to, never values (§24.5)",
 	"credential_transfer_sessions.requested_claims":    "names of the claims a relier asked for, never values (§15.12)",
 	"holder_biometric_references.template_ct":          "AES-256-GCM envelope under the biometric key (C4); emptied on destruction",
@@ -32,6 +40,10 @@ var reviewedColumns = map[string]string{
 	"institution_notices.subject_type":                 "names the kind of the recipient's own record: link, block, credential",
 	"institution_notices.subject_id":                   "the recipient's own record's id, never another institution's",
 	"reliance_link_basis.disclosed_claims":             "the claim names a presentation disclosed, never their values",
+	"kyc_changes.requested_claims":                     "the claim names a change asks to re-verify, never their values",
+	"kyc_changes.changed_claims":                       "the claim names a new block version changed, never their values",
+	"change_propagations.changed_claims":               "the claim names a change touched, as the block version recorded them",
+	"change_notifications.changed_claims_in_scope":     "the changed claim names, intersected with what this relier was disclosed (§G.2): names only",
 	"delivered_claims.claims_ct":                       "AES-256-GCM envelope under the RELIER's pii key (C6, §22.11): the claims in its own custody",
 	"delivered_claims.claims_dek_id":                   "names the wrapped key, never a value",
 	"identity_block_versions.claims_dek_id":            "id of the wrapped key for that envelope",

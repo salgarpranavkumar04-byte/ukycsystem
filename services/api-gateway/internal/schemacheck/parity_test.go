@@ -20,6 +20,7 @@ import (
 	_ "ukyc/services/api-gateway/internal/domain/credential"
 	_ "ukyc/services/api-gateway/internal/domain/identityblock"
 	_ "ukyc/services/api-gateway/internal/domain/institution"
+	_ "ukyc/services/api-gateway/internal/domain/kycchange"
 	_ "ukyc/services/api-gateway/internal/domain/ovd"
 	_ "ukyc/services/api-gateway/internal/domain/policy"
 	_ "ukyc/services/api-gateway/internal/domain/reliance"

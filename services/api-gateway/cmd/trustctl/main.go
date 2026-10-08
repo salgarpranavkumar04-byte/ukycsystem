@@ -13,6 +13,8 @@
 //	trustctl audit verify      — recompute a tenant's audit chain and check its signed checkpoints
 //	trustctl credential verify — a relying party's verifier, from the registry's API alone
 //	trustctl delivery verify   — what a relying party checks in what it receives
+//	trustctl update verify     — the same, for a successor collected under the
+//	                             holder's standing permission (no presentation)
 //
 // Both are deliberately separate from the service binary. Generating keys is not
 // something a running gateway should ever do, and verifying an audit chain is
@@ -83,6 +85,8 @@ func run(args []string) error {
 		return auditVerify(ctx, args[2:])
 	case "credential verify":
 		return credentialVerify(ctx, args[2:])
+	case "update verify":
+		return updateVerify(ctx, args[2:])
 	case "delivery verify":
 		return deliveryVerify(ctx, args[2:])
 	default:
@@ -186,6 +190,7 @@ func usage() {
         versions between runs, so a rollback since the last run is refused.
 
   trustctl delivery verify --gateway <url> --in <file> --audience <institution id> [--registry <id>] [--roots <pins>] [--env <env>]
+  trustctl update verify --gateway <url> --in <file> [--holds <credential id>] [--at <lineage position>] [--registry <id>] [--roots <pins>] [--env <env>]
         What a relying party checks in a delivery it retrieved (UKYC_API_KEY of
         any tenant): the issuer's signature and receipt against the registry,
         the presentation receipt's signature under a certified

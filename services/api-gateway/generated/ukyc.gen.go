@@ -69,6 +69,57 @@ func (e AuditEventOutcome) Valid() bool {
 	}
 }
 
+// Defines values for ChangeAcknowledgementRequestOutcome.
+const (
+	APPLIED           ChangeAcknowledgementRequestOutcome = "APPLIED"
+	DECLINEDBYPOLICY  ChangeAcknowledgementRequestOutcome = "DECLINED_BY_POLICY"
+	REJECTEDINVALID   ChangeAcknowledgementRequestOutcome = "REJECTED_INVALID"
+	STOPPEDRELIANCE   ChangeAcknowledgementRequestOutcome = "STOPPED_RELIANCE"
+	SUPERSEDEDLOCALLY ChangeAcknowledgementRequestOutcome = "SUPERSEDED_LOCALLY"
+)
+
+// Valid indicates whether the value is a known member of the ChangeAcknowledgementRequestOutcome enum.
+func (e ChangeAcknowledgementRequestOutcome) Valid() bool {
+	switch e {
+	case APPLIED:
+		return true
+	case DECLINEDBYPOLICY:
+		return true
+	case REJECTEDINVALID:
+		return true
+	case STOPPEDRELIANCE:
+		return true
+	case SUPERSEDEDLOCALLY:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ChangeNotificationViewClass.
+const (
+	REINSTATEMENT ChangeNotificationViewClass = "REINSTATEMENT"
+	REISSUED      ChangeNotificationViewClass = "REISSUED"
+	REVOCATION    ChangeNotificationViewClass = "REVOCATION"
+	SUSPENSION    ChangeNotificationViewClass = "SUSPENSION"
+)
+
+// Valid indicates whether the value is a known member of the ChangeNotificationViewClass enum.
+func (e ChangeNotificationViewClass) Valid() bool {
+	switch e {
+	case REINSTATEMENT:
+		return true
+	case REISSUED:
+		return true
+	case REVOCATION:
+		return true
+	case SUSPENSION:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CheckViewResult.
 const (
 	CheckViewResultFAIL    CheckViewResult = "FAIL"
@@ -543,6 +594,24 @@ func (e EvidenceStatus) Valid() bool {
 	}
 }
 
+// Defines values for HolderConsentHistoryViewType.
+const (
+	TRANSFERDISCLOSURE HolderConsentHistoryViewType = "TRANSFER_DISCLOSURE"
+	UPDATEDELIVERY     HolderConsentHistoryViewType = "UPDATE_DELIVERY"
+)
+
+// Valid indicates whether the value is a known member of the HolderConsentHistoryViewType enum.
+func (e HolderConsentHistoryViewType) Valid() bool {
+	switch e {
+	case TRANSFERDISCLOSURE:
+		return true
+	case UPDATEDELIVERY:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HolderConsentViewState.
 const (
 	HolderConsentViewStateCAPTURED  HolderConsentViewState = "CAPTURED"
@@ -705,6 +774,33 @@ func (e KeyRevocationRequestRevocationReason) Valid() bool {
 	case KeyRevocationRequestRevocationReasonCOMPROMISED:
 		return true
 	case KeyRevocationRequestRevocationReasonSUPERSEDED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KycChangeRequestSource.
+const (
+	CDDREFRESHDIFFERENCE      KycChangeRequestSource = "CDD_REFRESH_DIFFERENCE"
+	CUSTOMERREQUEST           KycChangeRequestSource = "CUSTOMER_REQUEST"
+	DUPLICATEROUTEDBYREVIEWER KycChangeRequestSource = "DUPLICATE_ROUTED_BY_REVIEWER"
+	SOURCEREVOKED             KycChangeRequestSource = "SOURCE_REVOKED"
+	UPSTREAMCREDENTIALUPDATE  KycChangeRequestSource = "UPSTREAM_CREDENTIAL_UPDATE"
+)
+
+// Valid indicates whether the value is a known member of the KycChangeRequestSource enum.
+func (e KycChangeRequestSource) Valid() bool {
+	switch e {
+	case CDDREFRESHDIFFERENCE:
+		return true
+	case CUSTOMERREQUEST:
+		return true
+	case DUPLICATEROUTEDBYREVIEWER:
+		return true
+	case SOURCEREVOKED:
+		return true
+	case UPSTREAMCREDENTIALUPDATE:
 		return true
 	default:
 		return false
@@ -1352,6 +1448,64 @@ type CaptureChallengeView struct {
 	VisualCode string `json:"visual_code"`
 }
 
+// ChangeAcknowledgementRequest defines model for ChangeAcknowledgementRequest.
+type ChangeAcknowledgementRequest struct {
+	// LineageSeq The lineage position this institution now stands on.
+	LineageSeq int                                 `json:"lineage_seq"`
+	Outcome    ChangeAcknowledgementRequestOutcome `json:"outcome"`
+}
+
+// ChangeAcknowledgementRequestOutcome defines model for ChangeAcknowledgementRequest.Outcome.
+type ChangeAcknowledgementRequestOutcome string
+
+// ChangeDeliveryView The successor of a credential this institution already holds, delivered under the holder's standing permission. There is no presentation receipt and no holder verification, because there was no presentation: what this rests on is the permission the holder gave when they last presented, and the institution verifies the issuer's signature, receipt and lineage for itself.
+type ChangeDeliveryView struct {
+	Claims []struct {
+		Name string `json:"name"`
+
+		// Salt base64url
+		Salt  string `json:"salt"`
+		Value string `json:"value"`
+	} `json:"claims"`
+
+	// Credential A signing object exactly as it was signed, and its detached signature.
+	Credential SignedObject       `json:"credential"`
+	DeliveryId openapi_types.UUID `json:"delivery_id"`
+
+	// IssuanceReceipt A signing object exactly as it was signed, and its detached signature.
+	IssuanceReceipt     SignedObject       `json:"issuance_receipt"`
+	IssuerInstitutionId openapi_types.UUID `json:"issuer_institution_id"`
+
+	// LineageSeq The successor's place in its lineage, which the recipient checks against what it holds.
+	LineageSeq     int                `json:"lineage_seq"`
+	NotificationId openapi_types.UUID `json:"notification_id"`
+	PurposeCode    string             `json:"purpose_code"`
+}
+
+// ChangeNotificationView One upstream change as the relier reads it. Claim names only, in this relier's own scope, and no identifier of the issuer's customer or of any other institution.
+type ChangeNotificationView struct {
+	AckDueAt             *time.Time                  `json:"ack_due_at,omitempty"`
+	AcknowledgedAt       *time.Time                  `json:"acknowledged_at,omitempty"`
+	ChangedClaimsInScope []string                    `json:"changed_claims_in_scope"`
+	Class                ChangeNotificationViewClass `json:"class"`
+	CreatedAt            time.Time                   `json:"created_at"`
+	FromLineageSeq       *int                        `json:"from_lineage_seq,omitempty"`
+
+	// LineageRef The relier-scoped handle for the lineage; two reliers cannot correlate their notices.
+	LineageRef           string             `json:"lineage_ref"`
+	LinkId               openapi_types.UUID `json:"link_id"`
+	NotificationId       openapi_types.UUID `json:"notification_id"`
+	Outcome              *string            `json:"outcome,omitempty"`
+	PredecessorStatus    string             `json:"predecessor_status"`
+	PropagationSeq       int                `json:"propagation_seq"`
+	State                string             `json:"state"`
+	SuccessorRetrievable bool               `json:"successor_retrievable"`
+	ToLineageSeq         *int               `json:"to_lineage_seq,omitempty"`
+}
+
+// ChangeNotificationViewClass defines model for ChangeNotificationView.Class.
+type ChangeNotificationViewClass string
+
 // CheckList defines model for CheckList.
 type CheckList struct {
 	Checks []CheckView `json:"checks"`
@@ -1390,10 +1544,15 @@ type Code struct {
 
 // ConsentDecision defines model for ConsentDecision.
 type ConsentDecision struct {
-	Decision ConsentDecisionDecision `json:"decision"`
+	// AllowUpdates The holder also granting the standing permission they were shown. Off unless they choose it.
+	AllowUpdates *bool                   `json:"allow_updates,omitempty"`
+	Decision     ConsentDecisionDecision `json:"decision"`
 
 	// RenderedTextDigest Required to confirm; the digest of the text shown
 	RenderedTextDigest *string `json:"rendered_text_digest,omitempty"`
+
+	// StandingRenderedTextDigest Required with allow_updates; the digest of the standing text shown.
+	StandingRenderedTextDigest *string `json:"standing_rendered_text_digest,omitempty"`
 }
 
 // ConsentDecisionDecision defines model for ConsentDecision.Decision.
@@ -1707,8 +1866,14 @@ type HolderConsentHistoryView struct {
 	PurposeCode string              `json:"purpose_code"`
 	Recipient   string              `json:"recipient"`
 	State       string              `json:"state"`
-	WithdrawnAt *time.Time          `json:"withdrawn_at,omitempty"`
+
+	// Type What the holder permitted: the one disclosure, or the standing permission for the recipient to be sent the updated information if what was verified changes (18 §G.3).
+	Type        HolderConsentHistoryViewType `json:"type"`
+	WithdrawnAt *time.Time                   `json:"withdrawn_at,omitempty"`
 }
+
+// HolderConsentHistoryViewType What the holder permitted: the one disclosure, or the standing permission for the recipient to be sent the updated information if what was verified changes (18 §G.3).
+type HolderConsentHistoryViewType string
 
 // HolderConsentView The consent text the platform renders from its own catalogue, and the digest of it. A confirmation presents that digest, so what is recorded is what was shown.
 type HolderConsentView struct {
@@ -1722,10 +1887,18 @@ type HolderConsentView struct {
 	RecipientName string `json:"recipient_name"`
 
 	// RenderedTextDigest base64url SHA-256 of the text
-	RenderedTextDigest string                 `json:"rendered_text_digest"`
-	State              HolderConsentViewState `json:"state"`
-	Text               string                 `json:"text"`
-	ValidUntil         time.Time              `json:"valid_until"`
+	RenderedTextDigest string `json:"rendered_text_digest"`
+
+	// Standing The separate, optional permission to be updated (18 §G.3): if what was verified changes, the recipient may be sent the new answer without the holder being asked again. It is a question of its own, with its own text and digest, and saying no to it does not stop the disclosure.
+	Standing *struct {
+		// RenderedTextDigest base64url SHA-256 of the standing text
+		RenderedTextDigest string    `json:"rendered_text_digest"`
+		Text               string    `json:"text"`
+		ValidUntil         time.Time `json:"valid_until"`
+	} `json:"standing,omitempty"`
+	State      HolderConsentViewState `json:"state"`
+	Text       string                 `json:"text"`
+	ValidUntil time.Time              `json:"valid_until"`
 }
 
 // HolderConsentViewState defines model for HolderConsentView.State.
@@ -1891,6 +2064,36 @@ type KeyRevocationRequest struct {
 
 // KeyRevocationRequestRevocationReason defines model for KeyRevocationRequest.RevocationReason.
 type KeyRevocationRequestRevocationReason string
+
+// KycChangeRequest What changed about a customer, in names only. The claims a type may change are the institution's own policy (kyc_change.types); a claim outside its type's list is refused.
+type KycChangeRequest struct {
+	ChangeType string `json:"change_type"`
+
+	// Claims Claim names this change touches. Never a claim value.
+	Claims []string               `json:"claims"`
+	Source KycChangeRequestSource `json:"source"`
+}
+
+// KycChangeRequestSource defines model for KycChangeRequest.Source.
+type KycChangeRequestSource string
+
+// KycChangeView A change as its own institution sees it: the issuer's states only, ending at the hand-off to the platform. Nothing here names or counts an institution that relied on the credential.
+type KycChangeView struct {
+	BlockId        openapi_types.UUID `json:"block_id"`
+	BlockVersionNo *int               `json:"block_version_no,omitempty"`
+	ChangeId       openapi_types.UUID `json:"change_id"`
+	ChangeSeq      int                `json:"change_seq"`
+	ChangeType     string             `json:"change_type"`
+	ChangedClaims  *[]string          `json:"changed_claims,omitempty"`
+	Claims         []string           `json:"claims"`
+	MaterialChange *bool              `json:"material_change,omitempty"`
+	ReasonCode     *string            `json:"reason_code,omitempty"`
+
+	// SessionId The change-scoped CDD refresh, once it has been opened.
+	SessionId *openapi_types.UUID `json:"session_id,omitempty"`
+	Source    string              `json:"source"`
+	State     string              `json:"state"`
+}
 
 // LifecycleRequest defines model for LifecycleRequest.
 type LifecycleRequest struct {
@@ -2400,6 +2603,9 @@ type KeyId = string
 // LinkId defines model for LinkId.
 type LinkId = openapi_types.UUID
 
+// NotificationId defines model for NotificationId.
+type NotificationId = openapi_types.UUID
+
 // OvdId defines model for OvdId.
 type OvdId = openapi_types.UUID
 
@@ -2500,6 +2706,22 @@ type AcknowledgeAuditCheckpointParams struct {
 type ListAuditRecordsParams struct {
 	AfterSeq *int64 `form:"after_seq,omitempty" json:"after_seq,omitempty"`
 	Limit    *int   `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListChangeNotificationsParams defines parameters for ListChangeNotifications.
+type ListChangeNotificationsParams struct {
+	// Unanswered Only the notices this institution has still to act on.
+	Unanswered *bool `form:"unanswered,omitempty" json:"unanswered,omitempty"`
+}
+
+// AcknowledgeChangeNotificationParams defines parameters for AcknowledgeChangeNotification.
+type AcknowledgeChangeNotificationParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// RetrieveChangeNotificationParams defines parameters for RetrieveChangeNotification.
+type RetrieveChangeNotificationParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // CreateTransferParams defines parameters for CreateTransfer.
@@ -2639,6 +2861,11 @@ type SelectCredentialParams struct {
 
 	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
 	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
+}
+
+// CreateKycChangeParams defines parameters for CreateKycChange.
+type CreateKycChangeParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
 // ReadIdentityBlockClaimsParams defines parameters for ReadIdentityBlockClaims.
@@ -2798,6 +3025,9 @@ type RejectSigningKeyJSONRequestBody = LifecycleRequest
 // AcknowledgeAuditCheckpointJSONRequestBody defines body for AcknowledgeAuditCheckpoint for application/json ContentType.
 type AcknowledgeAuditCheckpointJSONRequestBody = AcknowledgeCheckpointRequest
 
+// AcknowledgeChangeNotificationJSONRequestBody defines body for AcknowledgeChangeNotification for application/json ContentType.
+type AcknowledgeChangeNotificationJSONRequestBody = ChangeAcknowledgementRequest
+
 // CreateTransferJSONRequestBody defines body for CreateTransfer for application/json ContentType.
 type CreateTransferJSONRequestBody = TransferRequest
 
@@ -2824,6 +3054,9 @@ type DecideConsentJSONRequestBody = ConsentDecision
 
 // SelectCredentialJSONRequestBody defines body for SelectCredential for application/json ContentType.
 type SelectCredentialJSONRequestBody = ShareCodeRedemption
+
+// CreateKycChangeJSONRequestBody defines body for CreateKycChange for application/json ContentType.
+type CreateKycChangeJSONRequestBody = KycChangeRequest
 
 // ReadIdentityBlockClaimsJSONRequestBody defines body for ReadIdentityBlockClaims for application/json ContentType.
 type ReadIdentityBlockClaimsJSONRequestBody = ClaimsReadRequest
@@ -2917,6 +3150,18 @@ type ServerInterface interface {
 	// ListAuditRecords The tenant's own audit chain records, in order, for independent verification
 	// (GET /api/v1/audit/records)
 	ListAuditRecords(w http.ResponseWriter, r *http.Request, params ListAuditRecordsParams)
+	// ListChangeNotifications This institution's inbox of upstream changes, in sequence order
+	// (GET /api/v1/change-notifications)
+	ListChangeNotifications(w http.ResponseWriter, r *http.Request, params ListChangeNotificationsParams)
+	// GetChangeNotification One notice; the first read records that it was delivered
+	// (GET /api/v1/change-notifications/{notification_id})
+	GetChangeNotification(w http.ResponseWriter, r *http.Request, notificationId NotificationId)
+	// AcknowledgeChangeNotification What this institution did about an upstream change
+	// (POST /api/v1/change-notifications/{notification_id}/acknowledge)
+	AcknowledgeChangeNotification(w http.ResponseWriter, r *http.Request, notificationId NotificationId, params AcknowledgeChangeNotificationParams)
+	// RetrieveChangeNotification Collect the successor a notice offered, under the holder's standing permission
+	// (POST /api/v1/change-notifications/{notification_id}/retrieve)
+	RetrieveChangeNotification(w http.ResponseWriter, r *http.Request, notificationId NotificationId, params RetrieveChangeNotificationParams)
 	// GetConsentRecord The consent as the calling institution may see it (§34.2 F): an institution reads the consents of its own verification sessions; a relying institution reads the transfer consent given to it, once the holder has been verified — before that a transfer says nothing at all (§15.6).
 	// (GET /api/v1/consents/{consent_id})
 	GetConsentRecord(w http.ResponseWriter, r *http.Request, consentId ConsentId)
@@ -2986,6 +3231,12 @@ type ServerInterface interface {
 	// GetIdentityBlock Block state, current version and claim names; never claim values
 	// (GET /api/v1/identity-blocks/{block_id})
 	GetIdentityBlock(w http.ResponseWriter, r *http.Request, blockId BlockId)
+	// CreateKycChange Record a change to this institution's own customer, and re-verify it
+	// (POST /api/v1/identity-blocks/{block_id}/changes)
+	CreateKycChange(w http.ResponseWriter, r *http.Request, blockId BlockId, params CreateKycChangeParams)
+	// GetKycChange One change of this institution's own customer
+	// (GET /api/v1/identity-blocks/{block_id}/changes/{change_id})
+	GetKycChange(w http.ResponseWriter, r *http.Request, blockId BlockId, changeId openapi_types.UUID)
 	// ReadIdentityBlockClaims Decrypted block claims for a reviewer, under CDD_REVIEW; audited
 	// (POST /api/v1/identity-blocks/{block_id}/claims:read)
 	ReadIdentityBlockClaims(w http.ResponseWriter, r *http.Request, blockId BlockId, params ReadIdentityBlockClaimsParams)
@@ -3732,6 +3983,173 @@ func (siw *ServerInterfaceWrapper) ListAuditRecords(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ListAuditRecords(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListChangeNotifications operation middleware
+func (siw *ServerInterfaceWrapper) ListChangeNotifications(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListChangeNotificationsParams
+
+	// ------------- Optional query parameter "unanswered" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "unanswered", r.URL.Query(), &params.Unanswered, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "unanswered"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "unanswered", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListChangeNotifications(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetChangeNotification operation middleware
+func (siw *ServerInterfaceWrapper) GetChangeNotification(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "notification_id" -------------
+	var notificationId NotificationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "notification_id", r.PathValue("notification_id"), &notificationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "notification_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetChangeNotification(w, r, notificationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AcknowledgeChangeNotification operation middleware
+func (siw *ServerInterfaceWrapper) AcknowledgeChangeNotification(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "notification_id" -------------
+	var notificationId NotificationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "notification_id", r.PathValue("notification_id"), &notificationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "notification_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AcknowledgeChangeNotificationParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AcknowledgeChangeNotification(w, r, notificationId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RetrieveChangeNotification operation middleware
+func (siw *ServerInterfaceWrapper) RetrieveChangeNotification(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "notification_id" -------------
+	var notificationId NotificationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "notification_id", r.PathValue("notification_id"), &notificationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "notification_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RetrieveChangeNotificationParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RetrieveChangeNotification(w, r, notificationId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4960,6 +5378,95 @@ func (siw *ServerInterfaceWrapper) GetIdentityBlock(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetIdentityBlock(w, r, blockId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateKycChange operation middleware
+func (siw *ServerInterfaceWrapper) CreateKycChange(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "block_id" -------------
+	var blockId BlockId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "block_id", r.PathValue("block_id"), &blockId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "block_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateKycChangeParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateKycChange(w, r, blockId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetKycChange operation middleware
+func (siw *ServerInterfaceWrapper) GetKycChange(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "block_id" -------------
+	var blockId BlockId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "block_id", r.PathValue("block_id"), &blockId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "block_id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "change_id" -------------
+	var changeId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "change_id", r.PathValue("change_id"), &changeId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "change_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetKycChange(w, r, blockId, changeId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6548,6 +7055,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/identity-blocks/{block_id}/reinstate", wrapper.ReinstateIdentityBlock)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/identity-blocks/{block_id}/close", wrapper.CloseIdentityBlock)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/identity-blocks/{block_id}/revoke", wrapper.RevokeIdentityBlock)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/identity-blocks/{block_id}/changes", wrapper.CreateKycChange)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/identity-blocks/{block_id}/changes/{change_id}", wrapper.GetKycChange)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/change-notifications", wrapper.ListChangeNotifications)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/change-notifications/{notification_id}", wrapper.GetChangeNotification)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/change-notifications/{notification_id}/retrieve", wrapper.RetrieveChangeNotification)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/change-notifications/{notification_id}/acknowledge", wrapper.AcknowledgeChangeNotification)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/audit/checkpoints/latest", wrapper.GetLatestAuditCheckpoint)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge", wrapper.AcknowledgeAuditCheckpoint)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/audit/records", wrapper.ListAuditRecords)
@@ -7138,6 +7651,167 @@ type ListAuditRecordsdefaultJSONResponse struct {
 }
 
 func (response ListAuditRecordsdefaultJSONResponse) VisitListAuditRecordsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListChangeNotificationsRequestObject struct {
+	Params ListChangeNotificationsParams
+}
+
+type ListChangeNotificationsResponseObject interface {
+	VisitListChangeNotificationsResponse(w http.ResponseWriter) error
+}
+
+type ListChangeNotifications200JSONResponse struct {
+	Notifications []ChangeNotificationView `json:"notifications"`
+}
+
+func (response ListChangeNotifications200JSONResponse) VisitListChangeNotificationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListChangeNotificationsdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListChangeNotificationsdefaultJSONResponse) VisitListChangeNotificationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetChangeNotificationRequestObject struct {
+	NotificationId NotificationId `json:"notification_id"`
+}
+
+type GetChangeNotificationResponseObject interface {
+	VisitGetChangeNotificationResponse(w http.ResponseWriter) error
+}
+
+type GetChangeNotification200JSONResponse ChangeNotificationView
+
+func (response GetChangeNotification200JSONResponse) VisitGetChangeNotificationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetChangeNotificationdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetChangeNotificationdefaultJSONResponse) VisitGetChangeNotificationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeChangeNotificationRequestObject struct {
+	NotificationId NotificationId `json:"notification_id"`
+	Params         AcknowledgeChangeNotificationParams
+	Body           *AcknowledgeChangeNotificationJSONRequestBody
+}
+
+type AcknowledgeChangeNotificationResponseObject interface {
+	VisitAcknowledgeChangeNotificationResponse(w http.ResponseWriter) error
+}
+
+type AcknowledgeChangeNotification200JSONResponse ChangeNotificationView
+
+func (response AcknowledgeChangeNotification200JSONResponse) VisitAcknowledgeChangeNotificationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeChangeNotificationdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response AcknowledgeChangeNotificationdefaultJSONResponse) VisitAcknowledgeChangeNotificationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetrieveChangeNotificationRequestObject struct {
+	NotificationId NotificationId `json:"notification_id"`
+	Params         RetrieveChangeNotificationParams
+}
+
+type RetrieveChangeNotificationResponseObject interface {
+	VisitRetrieveChangeNotificationResponse(w http.ResponseWriter) error
+}
+
+type RetrieveChangeNotification200JSONResponse ChangeDeliveryView
+
+func (response RetrieveChangeNotification200JSONResponse) VisitRetrieveChangeNotificationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetrieveChangeNotificationdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RetrieveChangeNotificationdefaultJSONResponse) VisitRetrieveChangeNotificationResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -8055,6 +8729,87 @@ type GetIdentityBlockdefaultJSONResponse struct {
 }
 
 func (response GetIdentityBlockdefaultJSONResponse) VisitGetIdentityBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateKycChangeRequestObject struct {
+	BlockId BlockId `json:"block_id"`
+	Params  CreateKycChangeParams
+	Body    *CreateKycChangeJSONRequestBody
+}
+
+type CreateKycChangeResponseObject interface {
+	VisitCreateKycChangeResponse(w http.ResponseWriter) error
+}
+
+type CreateKycChange201JSONResponse KycChangeView
+
+func (response CreateKycChange201JSONResponse) VisitCreateKycChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateKycChangedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response CreateKycChangedefaultJSONResponse) VisitCreateKycChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetKycChangeRequestObject struct {
+	BlockId  BlockId            `json:"block_id"`
+	ChangeId openapi_types.UUID `json:"change_id"`
+}
+
+type GetKycChangeResponseObject interface {
+	VisitGetKycChangeResponse(w http.ResponseWriter) error
+}
+
+type GetKycChange200JSONResponse KycChangeView
+
+func (response GetKycChange200JSONResponse) VisitGetKycChangeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetKycChangedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetKycChangedefaultJSONResponse) VisitGetKycChangeResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -9428,6 +10183,18 @@ type StrictServerInterface interface {
 	// ListAuditRecords The tenant's own audit chain records, in order, for independent verification
 	// (GET /api/v1/audit/records)
 	ListAuditRecords(ctx context.Context, request ListAuditRecordsRequestObject) (ListAuditRecordsResponseObject, error)
+	// ListChangeNotifications This institution's inbox of upstream changes, in sequence order
+	// (GET /api/v1/change-notifications)
+	ListChangeNotifications(ctx context.Context, request ListChangeNotificationsRequestObject) (ListChangeNotificationsResponseObject, error)
+	// GetChangeNotification One notice; the first read records that it was delivered
+	// (GET /api/v1/change-notifications/{notification_id})
+	GetChangeNotification(ctx context.Context, request GetChangeNotificationRequestObject) (GetChangeNotificationResponseObject, error)
+	// AcknowledgeChangeNotification What this institution did about an upstream change
+	// (POST /api/v1/change-notifications/{notification_id}/acknowledge)
+	AcknowledgeChangeNotification(ctx context.Context, request AcknowledgeChangeNotificationRequestObject) (AcknowledgeChangeNotificationResponseObject, error)
+	// RetrieveChangeNotification Collect the successor a notice offered, under the holder's standing permission
+	// (POST /api/v1/change-notifications/{notification_id}/retrieve)
+	RetrieveChangeNotification(ctx context.Context, request RetrieveChangeNotificationRequestObject) (RetrieveChangeNotificationResponseObject, error)
 	// GetConsentRecord The consent as the calling institution may see it (§34.2 F): an institution reads the consents of its own verification sessions; a relying institution reads the transfer consent given to it, once the holder has been verified — before that a transfer says nothing at all (§15.6).
 	// (GET /api/v1/consents/{consent_id})
 	GetConsentRecord(ctx context.Context, request GetConsentRecordRequestObject) (GetConsentRecordResponseObject, error)
@@ -9497,6 +10264,12 @@ type StrictServerInterface interface {
 	// GetIdentityBlock Block state, current version and claim names; never claim values
 	// (GET /api/v1/identity-blocks/{block_id})
 	GetIdentityBlock(ctx context.Context, request GetIdentityBlockRequestObject) (GetIdentityBlockResponseObject, error)
+	// CreateKycChange Record a change to this institution's own customer, and re-verify it
+	// (POST /api/v1/identity-blocks/{block_id}/changes)
+	CreateKycChange(ctx context.Context, request CreateKycChangeRequestObject) (CreateKycChangeResponseObject, error)
+	// GetKycChange One change of this institution's own customer
+	// (GET /api/v1/identity-blocks/{block_id}/changes/{change_id})
+	GetKycChange(ctx context.Context, request GetKycChangeRequestObject) (GetKycChangeResponseObject, error)
 	// ReadIdentityBlockClaims Decrypted block claims for a reviewer, under CDD_REVIEW; audited
 	// (POST /api/v1/identity-blocks/{block_id}/claims:read)
 	ReadIdentityBlockClaims(ctx context.Context, request ReadIdentityBlockClaimsRequestObject) (ReadIdentityBlockClaimsResponseObject, error)
@@ -10053,6 +10826,119 @@ func (sh *strictHandler) ListAuditRecords(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListAuditRecordsResponseObject); ok {
 		if err := validResponse.VisitListAuditRecordsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListChangeNotifications operation middleware
+func (sh *strictHandler) ListChangeNotifications(w http.ResponseWriter, r *http.Request, params ListChangeNotificationsParams) {
+	var request ListChangeNotificationsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListChangeNotifications(ctx, request.(ListChangeNotificationsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListChangeNotifications")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListChangeNotificationsResponseObject); ok {
+		if err := validResponse.VisitListChangeNotificationsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetChangeNotification operation middleware
+func (sh *strictHandler) GetChangeNotification(w http.ResponseWriter, r *http.Request, notificationId NotificationId) {
+	var request GetChangeNotificationRequestObject
+
+	request.NotificationId = notificationId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetChangeNotification(ctx, request.(GetChangeNotificationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetChangeNotification")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetChangeNotificationResponseObject); ok {
+		if err := validResponse.VisitGetChangeNotificationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AcknowledgeChangeNotification operation middleware
+func (sh *strictHandler) AcknowledgeChangeNotification(w http.ResponseWriter, r *http.Request, notificationId NotificationId, params AcknowledgeChangeNotificationParams) {
+	var request AcknowledgeChangeNotificationRequestObject
+
+	request.NotificationId = notificationId
+	request.Params = params
+
+	var body AcknowledgeChangeNotificationJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AcknowledgeChangeNotification(ctx, request.(AcknowledgeChangeNotificationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AcknowledgeChangeNotification")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AcknowledgeChangeNotificationResponseObject); ok {
+		if err := validResponse.VisitAcknowledgeChangeNotificationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RetrieveChangeNotification operation middleware
+func (sh *strictHandler) RetrieveChangeNotification(w http.ResponseWriter, r *http.Request, notificationId NotificationId, params RetrieveChangeNotificationParams) {
+	var request RetrieveChangeNotificationRequestObject
+
+	request.NotificationId = notificationId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RetrieveChangeNotification(ctx, request.(RetrieveChangeNotificationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RetrieveChangeNotification")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RetrieveChangeNotificationResponseObject); ok {
+		if err := validResponse.VisitRetrieveChangeNotificationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -10718,6 +11604,67 @@ func (sh *strictHandler) GetIdentityBlock(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetIdentityBlockResponseObject); ok {
 		if err := validResponse.VisitGetIdentityBlockResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateKycChange operation middleware
+func (sh *strictHandler) CreateKycChange(w http.ResponseWriter, r *http.Request, blockId BlockId, params CreateKycChangeParams) {
+	var request CreateKycChangeRequestObject
+
+	request.BlockId = blockId
+	request.Params = params
+
+	var body CreateKycChangeJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateKycChange(ctx, request.(CreateKycChangeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateKycChange")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateKycChangeResponseObject); ok {
+		if err := validResponse.VisitCreateKycChangeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetKycChange operation middleware
+func (sh *strictHandler) GetKycChange(w http.ResponseWriter, r *http.Request, blockId BlockId, changeId openapi_types.UUID) {
+	var request GetKycChangeRequestObject
+
+	request.BlockId = blockId
+	request.ChangeId = changeId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetKycChange(ctx, request.(GetKycChangeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetKycChange")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetKycChangeResponseObject); ok {
+		if err := validResponse.VisitGetKycChangeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

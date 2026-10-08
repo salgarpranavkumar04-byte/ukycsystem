@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"ukyc/services/api-gateway/internal/crypto/canonjson"
+
+	"ukyc/services/api-gateway/internal/domain/consent"
 )
 
 // The consent artefact and the platform's catalogues
@@ -30,6 +32,9 @@ const (
 	actionMaterialize = "MATERIALIZE_CLAIMS"
 	actionLinkOnly    = "LINK_ONLY"
 	frequencyOneTime  = "ONE_TIME"
+	// frequencyOnUpdate is the standing permission's frequency: not a schedule,
+	// but "again whenever what was verified changes".
+	frequencyOnUpdate = "ON_UPDATE"
 	capturedVia       = "PLATFORM_HOLDER_PAGE"
 	// retentionRef names the recipient's declared retention basis. Phase 1 has
 	// one catalogue entry; a per-recipient statement requires legal review.
@@ -128,6 +133,9 @@ func (a Artefact) Digest() ([]byte, error) {
 // platform's catalogue and the artefact's own fields. Nothing here comes from
 // the relier but the names the registry holds.
 func RenderConsent(a Artefact, recipientName, providerName string) string {
+	if a.ConsentType == string(consent.TypeUpdateDelivery) {
+		return renderStanding(a, recipientName, providerName)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s asks to receive information about you that %s has already verified, %s.\n",
 		recipientName, providerName, purposeText[a.PurposeCode])
@@ -148,6 +156,49 @@ func RenderConsent(a Artefact, recipientName, providerName string) string {
 	fmt.Fprintf(&b, "%s is not told that you did this.\n", providerName)
 	b.WriteString("You can say no, and nothing will be sent.\n")
 	return b.String()
+}
+
+// renderStanding is the standing permission's own page. It is a separate
+// question from the disclosure, in the holder's own words, because it permits
+// something different: not this one disclosure, but the next one and the one
+// after, without the holder being asked again.
+func renderStanding(a Artefact, recipientName, providerName string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "If what %s has verified about you changes, %s may be sent the updated information, %s.\n",
+		providerName, recipientName, purposeText[a.PurposeCode])
+	b.WriteString("That would be the same information you are agreeing to send now:\n")
+	for _, c := range a.Scope.Claims {
+		name, ok := claimText[c]
+		if !ok {
+			name = c
+		}
+		fmt.Fprintf(&b, "  - %s\n", name)
+	}
+	b.WriteString("You would not be asked again each time, so this is a permission that stands.\n")
+	fmt.Fprintf(&b, "It ends at %s, and you can withdraw it before then.\n", a.ValidUntil)
+	fmt.Fprintf(&b, "%s is not told when this happens.\n", providerName)
+	b.WriteString("You can say no to this and still send the information once.\n")
+	return b.String()
+}
+
+// StandingArtefact derives the standing permission's artefact from the
+// disclosure the holder is being shown: the same recipient, purpose and claims,
+// a frequency of its own, and its own expiry.
+func StandingArtefact(disclosure Artefact, recipientName, providerName, validUntil string) (Artefact, string, error) {
+	a := disclosure
+	a.ConsentType = string(consent.TypeUpdateDelivery)
+	a.Frequency = frequencyOnUpdate
+	a.ValidUntil = validUntil
+	a.PurposeTextRef = "purpose/" + a.PurposeCode + "/standing/" + ConsentTemplateVersion
+	a.RenderedTextDigest = ""
+	text := renderStanding(a, recipientName, providerName)
+	sum := sha256.Sum256([]byte(text))
+	a.RenderedTextDigest = base64.RawURLEncoding.EncodeToString(sum[:])
+	if a.Action == actionLinkOnly || len(a.Scope.Claims) == 0 {
+		// Nothing would be delivered, so there is nothing to stand for.
+		return Artefact{}, "", fmt.Errorf("transfer: a standing permission needs claims to deliver")
+	}
+	return a, text, nil
 }
 
 // NewArtefact builds the artefact for a validated transfer, with its rendered

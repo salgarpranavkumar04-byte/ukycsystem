@@ -40,10 +40,22 @@ func TestTheHolderSeesTheirOwnConsentsAndChallengesALink(t *testing.T) {
 
 	list := holder.get("/api/v1/holder/sessions/current/consents").must(t, http.StatusOK)
 	consents, _ := list.body["consents"].([]any)
-	if len(consents) != 1 {
+	// Two permissions were put to this holder: the disclosure they gave, and
+	// the standing one they were offered and did not take (18 §G.3). Both are
+	// on their own record, and they can tell them apart.
+	byType := map[string]map[string]any{}
+	for _, c := range consents {
+		m, _ := c.(map[string]any)
+		typ, _ := m["type"].(string)
+		byType[typ] = m
+	}
+	if len(consents) != 2 || byType["TRANSFER_DISCLOSURE"] == nil || byType["UPDATE_DELIVERY"] == nil {
 		t.Fatalf("the holder sees %s", list.raw)
 	}
-	first, _ := consents[0].(map[string]any)
+	if byType["UPDATE_DELIVERY"]["state"] != "DENIED" {
+		t.Fatalf("the standing permission is %v", byType["UPDATE_DELIVERY"]["state"])
+	}
+	first := byType["TRANSFER_DISCLOSURE"]
 	// The recipient is named as the holder chose it, and the link it produced
 	// is theirs to see.
 	if first["recipient"] == "" || first["link_id"] == nil || first["link_state"] != "ACTIVE" {

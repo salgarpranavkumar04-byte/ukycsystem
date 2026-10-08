@@ -179,11 +179,20 @@ func (h *Handlers) GetConsent(ctx context.Context, _ generated.GetConsentRequest
 		claims = []string{}
 	}
 	validUntil, _ := time.Parse(time.RFC3339, v.Artefact.ValidUntil)
-	return generated.GetConsent200JSONResponse{HolderConsentJSONResponse: generated.HolderConsentJSONResponse{
+	out := generated.HolderConsentJSONResponse{
 		ConsentId: v.ConsentID, State: generated.HolderConsentViewState(v.State), Text: v.Text, RenderedTextDigest: v.Digest,
 		RecipientName: v.RecipientName, ProviderName: v.ProviderName,
 		PurposeCode: v.Artefact.PurposeCode, Claims: claims, ValidUntil: validUntil.UTC(),
-	}}, nil
+	}
+	if v.Standing != nil {
+		standingUntil, _ := time.Parse(time.RFC3339, v.Standing.ValidUntil)
+		out.Standing = &struct {
+			RenderedTextDigest string    `json:"rendered_text_digest"`
+			Text               string    `json:"text"`
+			ValidUntil         time.Time `json:"valid_until"`
+		}{RenderedTextDigest: v.Standing.Digest, Text: v.Standing.Text, ValidUntil: standingUntil.UTC()}
+	}
+	return generated.GetConsent200JSONResponse{HolderConsentJSONResponse: out}, nil
 }
 
 // DecideConsent implements the generated interface.
@@ -198,6 +207,12 @@ func (h *Handlers) DecideConsent(ctx context.Context, req generated.DecideConsen
 	decision := transfer.ConsentDecision{Holder: holder, CommandID: holderCommand(holder, req.Params.IdempotencyKey, "consent")}
 	if req.Body.RenderedTextDigest != nil {
 		decision.Digest = *req.Body.RenderedTextDigest
+	}
+	if req.Body.AllowUpdates != nil && *req.Body.AllowUpdates {
+		decision.AllowUpdates = true
+		if req.Body.StandingRenderedTextDigest != nil {
+			decision.StandingDigest = *req.Body.StandingRenderedTextDigest
+		}
 	}
 	if req.Body.Decision == generated.CAPTURE {
 		err = h.deps.Transfers.CaptureConsent(ctx, decision)
