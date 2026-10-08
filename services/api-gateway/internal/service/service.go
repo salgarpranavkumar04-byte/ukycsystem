@@ -311,12 +311,27 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		return nil, err
 	}
 	links.WithRetention(5 * year)
+	// The institution's own retention period (§41.7), read from its current
+	// policy when a block ends. The set is loaded below; the closure reads it
+	// only at run time.
+	var policySet *onboarding.PolicySet
+	retentionFor := func(institutionID uuid.UUID) time.Duration {
+		if policySet == nil {
+			return 0
+		}
+		p, err := policySet.Current(institutionID)
+		if err != nil {
+			return 0
+		}
+		return p.Retention().Period
+	}
 	blocks, err := identityblock.NewBlocks(app, pool, keys, digests, actor, identityblock.Options{
 		// Institution policy that requires legal review (Phase 6); development defaults.
 		CDDInterval: map[identityblock.RiskCategory]time.Duration{
 			identityblock.RiskLow: 10 * year, identityblock.RiskMedium: 8 * year, identityblock.RiskHigh: 2 * year,
 		},
-		Retention: 5 * year,
+		Retention:    5 * year,
+		RetentionFor: retentionFor,
 	}, references.BlockDependent(), credential.BlockDependent(issuanceActor), links.BlockDependent())
 	if err != nil {
 		return nil, err
@@ -341,6 +356,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, err
 	}
+	policySet = policies
 
 	verifier, err := ovd.NewSourceDocumentVerifier(ovd.NewPGTrustList(pool), s.Env)
 	if err != nil {

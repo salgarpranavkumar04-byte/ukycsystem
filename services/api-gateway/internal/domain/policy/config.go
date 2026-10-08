@@ -76,10 +76,11 @@ type file struct {
 		Initial    contextFile  `yaml:"initial"`
 		CDDRefresh *contextFile `yaml:"cdd_refresh"`
 	} `yaml:"onboarding"`
-	ReuseOnboarding *reuseFile    `yaml:"reuse_onboarding"`
-	KYCChange       *changeFile   `yaml:"kyc_change"`
-	Issuance        *issuanceFile `yaml:"issuance"`
-	Relying         *relyingFile  `yaml:"relying"`
+	ReuseOnboarding *reuseFile     `yaml:"reuse_onboarding"`
+	KYCChange       *changeFile    `yaml:"kyc_change"`
+	Issuance        *issuanceFile  `yaml:"issuance"`
+	Relying         *relyingFile   `yaml:"relying"`
+	Retention       *retentionFile `yaml:"retention"`
 }
 
 type reuseFile struct {
@@ -97,6 +98,12 @@ type changeFile struct {
 		Changes int `yaml:"changes"`
 		Days    int `yaml:"days"`
 	} `yaml:"rate_limit"`
+}
+
+type retentionFile struct {
+	RetentionPeriodDays   int  `yaml:"retention_period_days"`
+	RetainRejected        bool `yaml:"retain_rejected"`
+	RejectedRetentionDays int  `yaml:"rejected_retention_days"`
 }
 
 type relyingFile struct {
@@ -242,7 +249,28 @@ type Policy struct {
 	relying       *Relying
 	reusePurposes []string
 	change        *Changes
+	retention     Retention
 }
+
+// Retention is an institution's retention schedule (§41.7, P2.9). Both values
+// need legal review; until an institution states them, the defaults below are
+// what the platform does, and they are written down here rather than implied.
+type Retention struct {
+	// Period is how long a closed or revoked block — its claims, its raw
+	// documents — is kept before it may be purged.
+	Period time.Duration
+	// RetainRejected keeps the raw material of a session that did not verify,
+	// for RejectedPeriod. False purges it when the session ends.
+	RetainRejected bool
+	RejectedPeriod time.Duration
+}
+
+// DefaultRetention is the schedule of an institution whose policy states none:
+// five years for what was verified, nothing kept of what was not.
+var DefaultRetention = Retention{Period: 1826 * 24 * time.Hour}
+
+// Retention is the policy's retention schedule, the defaults filled in.
+func (p *Policy) Retention() Retention { return p.retention }
 
 // Changes is what an institution will record a KYC change for (18 §C, §D):
 // which change types, the claim names each may touch, and how often one
@@ -487,6 +515,20 @@ func Parse(raw []byte, deploymentEnv string) (*Policy, error) {
 		}
 	}
 
+	retention := DefaultRetention
+	if f.Retention != nil {
+		if f.Retention.RetentionPeriodDays > 0 {
+			retention.Period = time.Duration(f.Retention.RetentionPeriodDays) * 24 * time.Hour
+		}
+		if f.Retention.RetainRejected {
+			if f.Retention.RejectedRetentionDays <= 0 {
+				return nil, fmt.Errorf("%w: retention: retain_rejected needs rejected_retention_days", ErrInvalid)
+			}
+			retention.RetainRejected = true
+			retention.RejectedPeriod = time.Duration(f.Retention.RejectedRetentionDays) * 24 * time.Hour
+		}
+	}
+
 	sum := sha256.Sum256(raw)
 	return &Policy{
 		version:       f.PolicyVersion,
@@ -498,6 +540,7 @@ func Parse(raw []byte, deploymentEnv string) (*Policy, error) {
 		relying:       relying,
 		reusePurposes: reusePurposes,
 		change:        change,
+		retention:     retention,
 	}, nil
 }
 

@@ -98,6 +98,8 @@ func jobs(unit time.Duration, s sweeps) []Job {
 		{Name: "block-archive", Every: 12 * unit, Run: s.archiveBlocks},
 		{Name: "block-purge", Every: 60 * unit, Run: s.purgeBlocks},
 		{Name: "material-purge", Every: 12 * unit, Run: s.purgeMaterials},
+		{Name: "material-retention-rejected", Every: 12 * unit, Run: s.settleRejectedMaterials},
+		{Name: "material-retention-elapsed", Every: 60 * unit, Run: s.expireRetainedMaterials},
 		{Name: "audit-checkpoints", Every: 6 * unit, Run: s.issueCheckpoints},
 		{Name: "idempotency-sweep", Every: 60 * unit, Run: func(ctx context.Context) (int, error) {
 			n, err := s.idempotency.Sweep(ctx, 1000)

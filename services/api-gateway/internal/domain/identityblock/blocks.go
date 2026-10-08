@@ -48,6 +48,19 @@ type Options struct {
 	CDDInterval map[RiskCategory]time.Duration
 	// Retention is how long a closed or revoked block is kept before it may be purged.
 	Retention time.Duration
+	// RetentionFor is the institution's own period, from its policy (P2.9).
+	// Optional; zero or absent falls back to Retention.
+	RetentionFor func(institutionID uuid.UUID) time.Duration
+}
+
+// retentionFor is the period a block of this institution is kept.
+func (o Options) retentionFor(institutionID uuid.UUID) time.Duration {
+	if o.RetentionFor != nil {
+		if d := o.RetentionFor(institutionID); d > 0 {
+			return d
+		}
+	}
+	return o.Retention
 }
 
 // How a block came to exist (§7.1).
@@ -531,7 +544,7 @@ func (b *Blocks) lifecycle(ctx context.Context, req LifecycleRequest, trigger fs
 			},
 		}
 		if trigger == TriggerClose || trigger == TriggerRevoke {
-			retention := b.opts.Retention
+			retention := b.opts.retentionFor(req.InstitutionID)
 			change.Effects = func(ctx context.Context, tx pgx.Tx, _ applier.Applied[State]) error {
 				_, err := tx.Exec(ctx, `
 					UPDATE identity_blocks SET retention_until = now() + make_interval(secs => $1)

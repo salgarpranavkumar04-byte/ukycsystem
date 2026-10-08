@@ -237,6 +237,44 @@
           "type": "boolean"
         }
       }
+    },
+    "retention": {
+      "description": "\u00a741.7 retention schedule (P2.9). Absent, the platform defaults apply: closed and revoked blocks kept 1826 days, rejected sessions' raw material not retained. Both need legal review.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "retention_period_days": {
+          "description": "How long a closed or revoked block, with its claims and raw documents, is kept before it may be purged.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 7300
+        },
+        "retain_rejected": {
+          "description": "Whether the raw material of a session that did not verify is kept. False purges it when the session ends.",
+          "type": "boolean"
+        },
+        "rejected_retention_days": {
+          "description": "How long retained rejected-session material is kept. Required when retain_rejected is true.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 7300
+        }
+      },
+      "if": {
+        "properties": {
+          "retain_rejected": {
+            "const": true
+          }
+        },
+        "required": [
+          "retain_rejected"
+        ]
+      },
+      "then": {
+        "required": [
+          "rejected_retention_days"
+        ]
+      }
     }
   },
   "$defs": {
