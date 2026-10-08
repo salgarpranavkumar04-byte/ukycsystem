@@ -82,6 +82,14 @@ var fixtures = map[string]string{
 
 const violationFile = "zz_depguard_violation_test_fixture.go"
 
+// fixtureTag hides the planted violations from every build but the lint run
+// below. Without it they sat in the live tree while other packages' tests ran
+// in parallel, and the verifier's isolation test — which asks `go list` what
+// the verifier depends on — saw a planted import of the domain and reported
+// the verifier depending on pgx, redis and internal/db. It failed only inside
+// full runs, which is exactly when the two tests overlap.
+const fixtureTag = "depguardfixture"
+
 func TestEachDepguardRuleFailsTheBuildWhenViolated(t *testing.T) {
 	lint, err := exec.LookPath("golangci-lint")
 	if err != nil {
@@ -134,7 +142,8 @@ func TestEachDepguardRuleFailsTheBuildWhenViolated(t *testing.T) {
 	for _, v := range violations() {
 		dir := mkdir(v.dir)
 		path := filepath.Join(dir, violationFile)
-		content := "// Code written by a test to prove a depguard rule fires. Removed automatically.\n" +
+		content := "//go:build " + fixtureTag + "\n\n" +
+			"// Code written by a test to prove a depguard rule fires. Removed automatically.\n" +
 			"package " + v.pkg + "\n" + v.body
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatalf("write %s: %v", path, err)
@@ -145,7 +154,7 @@ func TestEachDepguardRuleFailsTheBuildWhenViolated(t *testing.T) {
 	ctx, cancel := timeout(t, 5*time.Minute)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, lint, "run", "--no-config=false", "./...")
+	cmd := exec.CommandContext(ctx, lint, "run", "--no-config=false", "--build-tags", fixtureTag, "./...")
 	cmd.Dir = root
 	out, err := cmd.CombinedOutput()
 
