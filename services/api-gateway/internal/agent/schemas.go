@@ -318,8 +318,13 @@ func checkCredential(cfg Config, payload json.RawMessage) error {
 			}
 		}
 	}
-	if p.Provenance.CredentialSchemaVersion != portable.SchemaVersion {
-		return fmt.Errorf("agent: credential_schema_version %q", p.Provenance.CredentialSchemaVersion)
+	if !portable.KnownSchema(p) {
+		return fmt.Errorf("agent: credential schema %q version %q", p.Schema, p.Provenance.CredentialSchemaVersion)
+	}
+	if p.AnchorCommitment != "" {
+		if err := digest32("anchor commitment", p.AnchorCommitment); err != nil {
+			return err
+		}
 	}
 	if !keyIDPattern.MatchString(p.Status.ListID) || p.Status.Index < 0 {
 		return errors.New("agent: the status reference is malformed")

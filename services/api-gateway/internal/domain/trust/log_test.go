@@ -131,6 +131,19 @@ func (e *env) verify(t *testing.T, l *trust.Log, entries []trust.Entry) error {
 	return trust.VerifyEntries(l.RegistryID(), trust.Genesis(), entries, e.keys(t, l, entries))
 }
 
+// fillerIssuerKey is a valid government-key entry with a fresh key: the entry
+// type tests append when they need the log to move on (ADR-027 made the
+// registry validate its body).
+func fillerIssuerKey() trust.DocumentIssuerKeyChangedBody {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	return trust.DocumentIssuerKeyChangedBody{DocumentIssuerID: "filler-issuer", KeyID: "filler-" + uuid.NewString(),
+		Alg: "Ed25519", PublicKey: base64.RawURLEncoding.EncodeToString(pub), State: trust.DocumentIssuerKeyActive,
+		Environment: "dev", ReasonCode: "FILLER", DecidedBy: "prin_test"}
+}
+
 type testBody struct {
 	Note  string `json:"note"`
 	Index int    `json:"index"`
@@ -138,8 +151,8 @@ type testBody struct {
 
 func (e *env) append(t *testing.T, l *trust.Log, n int) {
 	t.Helper()
-	for i := range n {
-		_, err := l.Append(context.Background(), trust.EntryDocumentIssuerKeyChanged, testBody{Note: "entry", Index: i})
+	for range n {
+		_, err := l.Append(context.Background(), trust.EntryDocumentIssuerKeyChanged, fillerIssuerKey())
 		must(t, err)
 	}
 }
@@ -159,11 +172,11 @@ func TestEntriesAreGaplessChainedAndSigned(t *testing.T) {
 	const n = 20
 	var wg sync.WaitGroup
 	errs := make(chan error, n)
-	for i := range n {
+	for range n {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := l.Append(context.Background(), trust.EntryDocumentIssuerKeyChanged, testBody{Note: "concurrent", Index: i})
+			_, err := l.Append(context.Background(), trust.EntryDocumentIssuerKeyChanged, fillerIssuerKey())
 			errs <- err
 		}()
 	}

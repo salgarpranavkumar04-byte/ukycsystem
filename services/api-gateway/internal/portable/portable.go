@@ -20,13 +20,40 @@ import (
 	"strings"
 )
 
-// Schema names this payload layout; HeaderType is its signing header type.
+// Schema names the payload layout new credentials are issued in; HeaderType is
+// its signing header type.
+//
+// v2 (Phase 2B, ADR-027) commits to each document by the SHA-256 of exactly
+// the bytes its issuer signed, so a relier holding the government-signed
+// document can check the binding without any platform key, and may carry the
+// identity block version's anchor commitment. v1 committed to a keyed digest
+// only the platform could recompute; v1 credentials stay valid and readable.
 const (
-	Schema     = "ukyc.portable-credential.v1"
+	SchemaV1   = "ukyc.portable-credential.v1"
+	SchemaV2   = "ukyc.portable-credential.v2"
+	Schema     = SchemaV2
 	HeaderType = "PortableCredential"
-	// SchemaVersion is provenance.credential_schema_version.
-	SchemaVersion = "1"
+	// SchemaVersion is provenance.credential_schema_version for Schema.
+	SchemaVersion   = "2"
+	SchemaVersionV1 = "1"
 )
+
+// KnownSchema reports whether a payload is a layout and version this code
+// reads: each layout with its own version, never one with the other's.
+func KnownSchema(p Payload) bool {
+	switch p.Schema {
+	case SchemaV1:
+		return p.Provenance.CredentialSchemaVersion == SchemaVersionV1 && p.AnchorCommitment == ""
+	case SchemaV2:
+		return p.Provenance.CredentialSchemaVersion == SchemaVersion
+	}
+	return false
+}
+
+// SourceDocumentCommitted reports whether a payload's document commitments
+// cover the SHA-256 of the issuer-signed source bytes (v2), and so can be
+// checked against a government-signed document.
+func SourceDocumentCommitted(p Payload) bool { return p.Schema == SchemaV2 }
 
 // Evidence bases.
 const (
@@ -58,7 +85,10 @@ type Payload struct {
 	Provenance          Provenance          `json:"provenance"`
 	DocumentCommitments []string            `json:"document_commitments"`
 	EvidenceCommitments []string            `json:"evidence_commitments"`
-	Status              StatusRef           `json:"status"`
+	// AnchorCommitment is the identity block version's digest (v2, Phase 2B
+	// step 6): the uKYC anchor this credential was issued from.
+	AnchorCommitment string    `json:"anchor_commitment,omitempty"`
+	Status           StatusRef `json:"status"`
 }
 
 // Assurance is the overall level and each claim's.
@@ -280,8 +310,9 @@ func ParsePayload(raw []byte) (Payload, error) {
 	if err := Strict(raw, &p); err != nil {
 		return Payload{}, fmt.Errorf("portable: payload: %w", err)
 	}
-	if p.Schema != Schema {
-		return Payload{}, fmt.Errorf("portable: schema %q is not %s", p.Schema, Schema)
+	if !KnownSchema(p) {
+		return Payload{}, fmt.Errorf("portable: schema %q version %q is not one this code reads", p.Schema,
+			p.Provenance.CredentialSchemaVersion)
 	}
 	return p, nil
 }

@@ -84,7 +84,15 @@ func SnapshotAt(registryID string, roots []Root, cp Checkpoint, entries []Entry,
 		Checkpoint: snapshot.Checkpoint{RegistryID: cp.RegistryID, Seq: cp.Seq, TreeSize: cp.TreeSize, HeadHash: cp.HeadHash,
 			IssuedAt: cp.IssuedAt, SignedBytes: cp.SignedBytes, Signature: cp.Signature, SignerKeyID: cp.SignerKeyID},
 		Since: lastAccepted.TreeSize, Institutions: map[string]snapshot.Institution{}, Keys: map[string]snapshot.Key{},
-		Lists: map[string][]snapshot.ListAnchor{},
+		Lists: map[string][]snapshot.ListAnchor{}, DocumentIssuerKeys: map[string]snapshot.DocumentIssuerKey{},
+	}
+	for id, k := range proj.DocumentIssuerKeys {
+		pub, err := base64.RawURLEncoding.DecodeString(k.body.PublicKey)
+		if err != nil {
+			return snapshot.Snapshot{}, fmt.Errorf("document-issuer key %s: %w", id, err)
+		}
+		s.DocumentIssuerKeys[id] = snapshot.DocumentIssuerKey{KeyID: id, DocumentIssuerID: k.body.DocumentIssuerID,
+			Environment: k.body.Environment, Public: pub, FromLogSeq: k.fromSeq, RevokedLogSeq: k.revokedAtSeq}
 	}
 	for _, e := range entries[lastAccepted.TreeSize:] {
 		s.Links = append(s.Links, snapshot.Link{LogSeq: e.LogSeq, EntryType: string(e.Type), BodyDigest: e.BodyDigest})

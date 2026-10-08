@@ -56,12 +56,15 @@ type ClaimOpening struct {
 	Salt  string `json:"salt"`
 }
 
-// DocumentOpening opens one document commitment. Digest is the document
-// material's keyed digest, as the commitment covers it.
+// DocumentOpening opens one document commitment. Digest is the SHA-256 of the
+// bytes the document's issuer signed, as the commitment covers it (v2;
+// ADR-027), and IssuerKeyID the government key that signed them — so a relier
+// holding the document checks both against it and the registry.
 type DocumentOpening struct {
-	OVDID  string `json:"ovd_id"`
-	Salt   string `json:"salt"`
-	Digest string `json:"digest"`
+	OVDID       string `json:"ovd_id"`
+	Salt        string `json:"salt"`
+	Digest      string `json:"digest"`
+	IssuerKeyID string `json:"issuer_key_id,omitempty"`
 }
 
 // EvidenceOpening opens one evidence commitment.
@@ -74,7 +77,10 @@ type documentRow struct {
 	id                                 uuid.UUID
 	docType, sourceType, providerClass string
 	verifiedAt, expiry                 *time.Time
-	materialDigest                     []byte
+	// sourceDigest is SHA-256 of the issuer-signed bytes; issuerKeyID the
+	// government key that signed them.
+	sourceDigest []byte
+	issuerKeyID  string
 }
 
 type evidenceRow struct {
@@ -324,13 +330,13 @@ func (is *Issuer) draft(j job, portableClaims []string, claims identityblock.Cla
 		if err != nil {
 			return portable.Payload{}, Disclosures{}, err
 		}
-		c, err := commit.Document(salt, d.materialDigest)
+		c, err := commit.Document(salt, d.sourceDigest)
 		if err != nil {
 			return portable.Payload{}, Disclosures{}, err
 		}
 		payload.DocumentCommitments = append(payload.DocumentCommitments, commit.EncodeDigest(c))
 		openings.Documents = append(openings.Documents, DocumentOpening{OVDID: d.id.String(), Salt: commit.EncodeSalt(salt),
-			Digest: commit.EncodeDigest(d.materialDigest)})
+			Digest: commit.EncodeDigest(d.sourceDigest), IssuerKeyID: d.issuerKeyID})
 		if !slices.Contains(types, d.docType) {
 			types = append(types, d.docType)
 		}
@@ -452,8 +458,8 @@ func (is *Issuer) documents(ctx context.Context, j job, claims identityblock.Cla
 	}
 	rows, err := is.db.Query(ctx, `
 		SELECT o.ovd_id, o.document_type, o.source_type, o.source_provider_class, o.verified_at,
-		       o.document_expiry::timestamptz, m.material_digest_hmac
-		  FROM ovd_records o LEFT JOIN raw_document_materials m ON m.material_id = o.material_id AND m.state <> 'PURGED'
+		       o.document_expiry::timestamptz, o.source_document_digest, coalesce(o.document_issuer_key_id, '')
+		  FROM ovd_records o
 		 WHERE o.tenant_id = $1 AND o.ovd_id = ANY($2)
 		 ORDER BY o.ovd_id`, j.tenant, ids)
 	if err != nil {
@@ -466,11 +472,17 @@ func (is *Issuer) documents(ctx context.Context, j job, claims identityblock.Cla
 	)
 	for rows.Next() {
 		var d documentRow
-		if err := rows.Scan(&d.id, &d.docType, &d.sourceType, &d.providerClass, &d.verifiedAt, &d.expiry, &d.materialDigest); err != nil {
+		if err := rows.Scan(&d.id, &d.docType, &d.sourceType, &d.providerClass, &d.verifiedAt, &d.expiry,
+			&d.sourceDigest, &d.issuerKeyID); err != nil {
 			return nil, documentRow{}, err
 		}
-		if len(d.materialDigest) != sha256.Size {
-			return nil, documentRow{}, fail(ReasonDocumentUnavailable, "document %s has no material to commit to", d.id)
+		// A v2 credential commits to the SHA-256 of what the government signed
+		// (ADR-027). A document received before that was recorded has nothing a
+		// relier could check the commitment against, so it is refused rather
+		// than committed to under the old, platform-keyed digest.
+		if len(d.sourceDigest) != sha256.Size || d.issuerKeyID == "" {
+			return nil, documentRow{}, fail(ReasonDocumentUnavailable,
+				"document %s has no source digest to commit to; it predates ADR-027 and must be received again", d.id)
 		}
 		if d.id == primaryID {
 			primary = d

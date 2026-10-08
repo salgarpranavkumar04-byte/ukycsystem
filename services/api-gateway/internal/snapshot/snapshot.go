@@ -152,6 +152,30 @@ type Snapshot struct {
 	// Lists are every anchored version of each list, in log order, keyed by
 	// ListKey.
 	Lists map[string][]ListAnchor
+	// DocumentIssuerKeys are the government keys that sign source documents,
+	// by key id (ADR-027).
+	DocumentIssuerKeys map[string]DocumentIssuerKey
+}
+
+// DocumentIssuerKey is a government document-issuer key and the log positions
+// between which it was in the trust list; RevokedLogSeq 0 means it still is.
+type DocumentIssuerKey struct {
+	KeyID            string
+	DocumentIssuerID string
+	Environment      string
+	Public           []byte
+	FromLogSeq       int64
+	RevokedLogSeq    int64
+}
+
+// DocumentIssuerKeyAt is the government key with this id, if the trust list
+// held it at a log position.
+func (s Snapshot) DocumentIssuerKeyAt(keyID string, atSeq int64) (DocumentIssuerKey, bool) {
+	k, ok := s.DocumentIssuerKeys[keyID]
+	if !ok || atSeq < k.FromLogSeq || (k.RevokedLogSeq != 0 && atSeq >= k.RevokedLogSeq) {
+		return DocumentIssuerKey{}, false
+	}
+	return k, true
 }
 
 // ListKey keys Lists.

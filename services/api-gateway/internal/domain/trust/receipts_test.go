@@ -325,7 +325,7 @@ func TestTheProjectionRefusesAForgedCredentialEntry(t *testing.T) {
 		}),
 		"a short digest": forge(func(b *trust.CredentialLoggedBody) { b.CredentialDigest = b64(make([]byte, 20)) }),
 		"another schema": forge(func(b *trust.CredentialLoggedBody) {
-			b.CredentialDigest, b.CredentialSchemaVersion = b64(make([]byte, 32)), "2"
+			b.CredentialDigest, b.CredentialSchemaVersion = b64(make([]byte, 32)), "99"
 		}),
 	} {
 		if _, err := trust.Project(forged); err == nil {

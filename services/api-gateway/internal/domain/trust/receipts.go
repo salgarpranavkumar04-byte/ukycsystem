@@ -109,7 +109,7 @@ func readCredential(signed []byte) (credentialUnderReceipt, error) {
 	if err != nil {
 		return credentialUnderReceipt{}, fsm.PreconditionFailed(ReasonCredentialMalformed, "%v", err)
 	}
-	if p.Provenance.CredentialSchemaVersion != portable.SchemaVersion {
+	if !portable.KnownSchema(p) {
 		return credentialUnderReceipt{}, fsm.PreconditionFailed(ReasonCredentialMalformed, "credential schema version %q", p.Provenance.CredentialSchemaVersion)
 	}
 	return credentialUnderReceipt{hdr: obj.Hdr, issuer: issuer, environment: p.Environment, schema: p.Provenance.CredentialSchemaVersion}, nil
@@ -246,7 +246,9 @@ func (p *Projection) credentialLogged(e Entry, logged map[string]bool) error {
 	if !ok || k.InstitutionID != id || k.Purpose != signing.PurposeCredentialSigning || k.State != signingkey.StateActive {
 		return fmt.Errorf("entry %d: %s is not institution %s's ACTIVE credential_signing key here", e.LogSeq, b.KeyID, id)
 	}
-	if b.CredentialSchemaVersion != portable.SchemaVersion {
+	// Both versions the log has ever logged: a v1 entry written before
+	// ADR-027 is history, and must keep projecting.
+	if b.CredentialSchemaVersion != portable.SchemaVersion && b.CredentialSchemaVersion != portable.SchemaVersionV1 {
 		return fmt.Errorf("entry %d: credential schema version %q", e.LogSeq, b.CredentialSchemaVersion)
 	}
 	return nil

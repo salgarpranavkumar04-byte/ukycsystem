@@ -753,17 +753,14 @@ func TestAnUntrustedIssuersDocumentFailsTheSignatureCheck(t *testing.T) {
 	}
 }
 
-func TestTheRuntimeRoleCannotEditTheTrustList(t *testing.T) {
-	// Which issuers are trusted is governance, not something the service that
-	// consumes the list gets to change.
+func TestTheRuntimeRoleCannotDeleteFromTheTrustList(t *testing.T) {
+	// Since ADR-027 the trust list is the projection of signed registry
+	// entries, written by governance in the same unit as the entry — so the
+	// runtime role writes it (trust.Governance.SetDocumentIssuerKey). What it
+	// still cannot do is remove a key's history: a withdrawn key stays, with
+	// the position it was withdrawn at.
 	e := newEnv(t)
-	_, err := e.app.Exec(context.Background(), `
-		INSERT INTO document_issuer_keys (key_id, document_issuer_id, algorithm, public_key, state, environment)
-		VALUES ('forged', 'forged', 'Ed25519', $1, 'ACTIVE', 'prod')`, make([]byte, 32))
-	if err == nil {
-		t.Fatal("the runtime role added a key to the document issuer trust list")
-	}
-	if _, err := e.app.Exec(context.Background(), `UPDATE document_issuer_keys SET state = 'ACTIVE'`); err == nil {
-		t.Fatal("the runtime role modified the trust list")
+	if _, err := e.app.Exec(context.Background(), `DELETE FROM document_issuer_keys`); err == nil {
+		t.Fatal("the runtime role deleted from the document issuer trust list")
 	}
 }

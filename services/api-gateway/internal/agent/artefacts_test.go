@@ -133,7 +133,7 @@ func TestAgentsRefuseMalformedIssuanceArtefacts(t *testing.T) {
 		req agent.SignRequest
 	}{
 		"a credential for another environment": {inst, credential(func(p *portable.Payload) { p.Environment = "prod" })},
-		"a credential of another schema":       {inst, credential(func(p *portable.Payload) { p.Schema = "ukyc.portable-credential.v2" })},
+		"a credential of another schema":       {inst, credential(func(p *portable.Payload) { p.Schema = "ukyc.portable-credential.v99" })},
 		"a credential with a score":            {inst, request(t, signing.CtxCredential, signing.Header{Typ: portable.HeaderType, IssuerInstitutionID: institution, KeyID: credKey.KeyID(), Alg: signing.Ed25519}, scored)},
 		"a credential with no id":              {inst, credential(func(p *portable.Payload) { p.CredentialID = " " })},
 		"a credential with no lineage":         {inst, credential(func(p *portable.Payload) { p.CredentialLineageID = "" })},
@@ -153,7 +153,7 @@ func TestAgentsRefuseMalformedIssuanceArtefacts(t *testing.T) {
 		"an evidence commitment in clear": {inst, credential(func(p *portable.Payload) {
 			p.EvidenceCommitments = append(p.EvidenceCommitments, "not-a-digest")
 		})},
-		"another schema version":          {inst, credential(func(p *portable.Payload) { p.Provenance.CredentialSchemaVersion = "2" })},
+		"another schema version":          {inst, credential(func(p *portable.Payload) { p.Provenance.CredentialSchemaVersion = "99" })},
 		"a malformed status list id":      {inst, credential(func(p *portable.Payload) { p.Status.ListID = "../lists" })},
 		"a negative status index":         {inst, credential(func(p *portable.Payload) { p.Status.Index = -1 })},
 		"a list below the herd size":      {inst, statusList(func(p *portable.StatusListPayload) { p.Size = portable.MinStatusListSize / 2 })},

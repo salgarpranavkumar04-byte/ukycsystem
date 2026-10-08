@@ -223,8 +223,8 @@ func (w *world) mismatches(t *testing.T) int {
 func TestTheGatewayJobFindsKeyUseOutsideTheAgent(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
-	for i := range 3 {
-		_, err := w.log.Append(ctx, trust.EntryDocumentIssuerKeyChanged, map[string]any{"note": "honest", "index": i})
+	for range 3 {
+		_, err := w.log.Append(ctx, trust.EntryDocumentIssuerKeyChanged, fillerIssuerKey())
 		must(t, err)
 	}
 	_, _, err := w.log.IssueCheckpoint(ctx)
@@ -237,7 +237,7 @@ func TestTheGatewayJobFindsKeyUseOutsideTheAgent(t *testing.T) {
 	// Someone holding a copy of the registry_ops key signs an entry directly.
 	rogue, err := trust.NewLog(w.stack.App, w.stack.Pool, w.ops, w.stack.Roots, w.registry, w.stack.Platform, "svc_rogue")
 	must(t, err)
-	forged, err := rogue.Append(ctx, trust.EntryDocumentIssuerKeyChanged, map[string]any{"note": "rogue", "index": 99})
+	forged, err := rogue.Append(ctx, trust.EntryDocumentIssuerKeyChanged, fillerIssuerKey())
 	must(t, err)
 	// And the agent signs a registry entry that is never appended.
 	orphan, err := signing.Build(signing.CtxRegistryEntry, signing.Header{Typ: "RegistryEntry", KeyID: w.ops.KeyID(), Alg: signing.Ed25519},
@@ -419,7 +419,7 @@ func TestAnInstitutionSeesWhatWasDoneInItsName(t *testing.T) {
 func TestAnEmptiedLogDoesNotPass(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)
-	_, err := w.log.Append(ctx, trust.EntryDocumentIssuerKeyChanged, map[string]any{"note": "honest", "index": 1})
+	_, err := w.log.Append(ctx, trust.EntryDocumentIssuerKeyChanged, fillerIssuerKey())
 	must(t, err)
 	emptied := filepath.Join(t.TempDir(), "replaced-signing-log.jsonl")
 	r, err := reconcile.NewRunner(w.stack.Pool, w.registry, fileSource{path: emptied}, w.stack.App, w.stack.Platform, nil)
@@ -495,4 +495,17 @@ func TestAnIssuersSignaturesAreReconciledWithItsReceiptsAndLists(t *testing.T) {
 	if len(got) != 0 {
 		t.Errorf("unexpected findings %+v (matched, another bank's and in-flight objects are not findings)", got)
 	}
+}
+
+// fillerIssuerKey is a valid government-key entry with a fresh key: the entry
+// type tests append when they need the log to move on (ADR-027 made the
+// registry validate its body).
+func fillerIssuerKey() trust.DocumentIssuerKeyChangedBody {
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		panic(err)
+	}
+	return trust.DocumentIssuerKeyChangedBody{DocumentIssuerID: "filler-issuer", KeyID: "filler-" + uuid.NewString(),
+		Alg: "Ed25519", PublicKey: base64.RawURLEncoding.EncodeToString(pub), State: trust.DocumentIssuerKeyActive,
+		Environment: "dev", ReasonCode: "FILLER", DecidedBy: "prin_test"}
 }

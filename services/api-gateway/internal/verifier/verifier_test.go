@@ -436,10 +436,10 @@ func TestAnotherContextsSignatureIsNotACredentials(t *testing.T) {
 func TestAnUnknownSchemaVersionIsRefused(t *testing.T) {
 	w := newWorld(t)
 	p := w.payload()
-	p.Provenance.CredentialSchemaVersion = "2"
+	p.Provenance.CredentialSchemaVersion = "99"
 	signed, sig := w.credential(p, w.issuer, w.cred.KeyID(), w.cred)
 	rs, rsig := w.receipt(signed, 10, nil)
-	expect(t, "schema version 2", w.verifier("dev").Verify(verifier.Envelope{Signed: signed, Sig: sig, ReceiptSigned: rs, ReceiptSig: rsig},
+	expect(t, "schema version 99", w.verifier("dev").Verify(verifier.Envelope{Signed: signed, Sig: sig, ReceiptSigned: rs, ReceiptSig: rsig},
 		w.snapshotAt(0, 20)), verifier.Invalid, verifier.ReasonSchemaUnsupported)
 }
 

@@ -3,6 +3,7 @@ package ovd
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -145,6 +146,11 @@ func (r *Records) Receive(ctx context.Context, req ReceiveRequest) (uuid.UUID, e
 		masked = &m
 	}
 
+	// What the government signed, as anyone holding the document can
+	// recompute it — unlike the material's keyed digest, which only the
+	// platform can (ADR-027).
+	sourceDigest := sha256.Sum256(req.Document.SignedBytes)
+
 	var created uuid.UUID
 	err = r.app.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
 		res, err := applier.CreateIn(ctx, u, applier.Creation[State]{
@@ -167,12 +173,12 @@ func (r *Records) Receive(ctx context.Context, req ReceiveRequest) (uuid.UUID, e
 						source_provider_class, document_type, document_issuer_id, source_ref,
 						normalised_claims_ct, claims_dek_id, claim_names,
 						document_number_masked, document_number_index, document_number_index_key_version,
-						document_expiry, material_id, state)
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+						document_expiry, material_id, state, source_document_digest, document_issuer_key_id)
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
 					ovdID, req.TenantID, req.InstitutionID, req.SessionID, SourceSignedPull,
 					string(req.SourceProviderClass), claims.DocumentType, req.DocumentIssuerID, req.SourceRef,
 					sealedBytes, dekID, claims.Names(),
-					masked, index, indexVersion, expiry, materialID, string(state))
+					masked, index, indexVersion, expiry, materialID, string(state), sourceDigest[:], req.Document.KeyID)
 				return err
 			},
 		})

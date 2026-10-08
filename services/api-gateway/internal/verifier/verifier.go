@@ -255,7 +255,7 @@ func (v *Verifier) Verify(env Envelope, snap snapshot.Snapshot) Result {
 		return v.result(r, Invalid, ReasonWrongContext)
 	}
 	p, err := portable.ParsePayload(obj.Payload)
-	if err != nil || p.Provenance.CredentialSchemaVersion != portable.SchemaVersion {
+	if err != nil || !portable.KnownSchema(p) {
 		return v.result(r, Invalid, ReasonSchemaUnsupported)
 	}
 	r.Payload, r.IssuerInstitution, r.KeyID = &p, obj.Hdr.IssuerInstitutionID, obj.Hdr.KeyID

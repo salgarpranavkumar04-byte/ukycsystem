@@ -19,6 +19,9 @@ import (
 type Projection struct {
 	Institutions map[uuid.UUID]InstitutionRow
 	Keys         map[string]KeyRow
+	// DocumentIssuerKeys are the government keys the log has added, by key id
+	// (ADR-027).
+	DocumentIssuerKeys map[string]documentIssuerKey
 }
 
 // Project replays a registry's entries, in order, and refuses a log whose
@@ -35,12 +38,15 @@ type Projection struct {
 //   - a credential is logged once, only under its issuer's ACTIVE
 //     credential_signing key while the issuer is ACTIVE and may issue;
 //   - a status list version is anchored only under its issuer's ACTIVE
-//     status_signing key, each list's versions increasing.
+//     status_signing key, each list's versions increasing;
+//   - a government document-issuer key is added once, under a public key no
+//     other key holds, and withdrawn only while active.
 //
 // So a key the registry operator slipped in without Bank A's admin key is not
 // just unapproved: the log that contains it does not project.
 func Project(entries []Entry) (Projection, error) {
-	p := Projection{Institutions: map[uuid.UUID]InstitutionRow{}, Keys: map[string]KeyRow{}}
+	p := Projection{Institutions: map[uuid.UUID]InstitutionRow{}, Keys: map[string]KeyRow{},
+		DocumentIssuerKeys: map[string]documentIssuerKey{}}
 	// Every key the registry holds, admin keys included, by public key and by
 	// key id: one key, one owner, one purpose.
 	held := keyMaterial{publicKeys: map[string]string{}, keyIDs: map[string]bool{}}
@@ -59,6 +65,8 @@ func Project(entries []Entry) (Projection, error) {
 			err = p.credentialLogged(e, logged)
 		case EntryStatusListPublished:
 			err = p.statusListPublished(e, versions)
+		case EntryDocumentIssuerKeyChanged:
+			err = projectDocumentIssuerKey(e, p.DocumentIssuerKeys, held)
 		}
 		if err != nil {
 			return Projection{}, err
