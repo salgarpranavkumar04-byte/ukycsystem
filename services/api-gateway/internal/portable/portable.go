@@ -316,3 +316,37 @@ func ParsePayload(raw []byte) (Payload, error) {
 	}
 	return p, nil
 }
+
+// Header types of the Phase 2B reuse artefacts (ADR-030).
+const (
+	ReleaseAuthorizationHeaderType = "ReleaseAuthorization"
+	ReuseReceiptHeaderType         = "ReuseReceipt"
+)
+
+// ReleaseAuthorizationPayload is uKYC asking an issuing institution to release
+// one credential to a relier's one-time key. It names the key, never the
+// relier.
+type ReleaseAuthorizationPayload struct {
+	AuthorizationID string   `json:"authorization_id"`
+	RequestID       string   `json:"request_id"`
+	CredentialID    string   `json:"credential_id"`
+	Claims          []string `json:"claims"`
+	RecipientKey    string   `json:"recipient_key"`
+	ExpiresAt       string   `json:"expires_at"`
+}
+
+// ReuseReceiptPayload is uKYC's signed account of a reuse: what it resolved,
+// released and acted on. A relier checks the credential's anchor commitment
+// against AnchorCommitment, and its own consent artefact against
+// ConsentArtefactDigest.
+type ReuseReceiptPayload struct {
+	RequestID             string   `json:"request_id"`
+	AudienceInstitutionID string   `json:"audience_institution_id"`
+	PurposeCode           string   `json:"purpose_code"`
+	CredentialDigest      string   `json:"credential_digest"`
+	AnchorCommitment      string   `json:"anchor_commitment"`
+	SourceDocumentDigest  string   `json:"source_document_digest"`
+	ConsentArtefactDigest string   `json:"consent_artefact_digest"`
+	ReleasedClaims        []string `json:"released_claims"`
+	IssuedAt              string   `json:"issued_at"`
+}

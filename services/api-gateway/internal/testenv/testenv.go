@@ -281,7 +281,7 @@ func New(t testing.TB, opts ...Option) *Stack {
 
 	_, issuer, err := ed25519.GenerateKey(rand.Reader)
 	must(t, err)
-	issuerSigner, err := signing.NewLocalSigner("testenv-document-issuer", signing.PurposeDocumentIssuer, issuer)
+	issuerSigner, err := signing.NewLocalSigner("testenv-document-issuer-"+uuid.NewString()[:8], signing.PurposeDocumentIssuer, issuer)
 	must(t, err)
 	s.Source = &Source{signer: issuerSigner}
 
@@ -649,7 +649,7 @@ func (s *Stack) Snapshot(t testing.TB) snapshot.Snapshot {
 	return snap
 }
 
-// Key creates an API principal for a tenant and returns its plaintext key.// Key creates an API principal for a tenant and returns its plaintext key.
+// Key creates an API principal for a tenant and returns its plaintext key.
 func (s *Stack) Key(t testing.TB, tn Tenant, roles ...auth.Role) string {
 	t.Helper()
 	key, err := auth.GenerateKey("dev")
@@ -884,6 +884,12 @@ func (s *Source) Fetch(_ context.Context, consentCode, subjectRef, documentType 
 		return ovd.SourceDocument{}, err
 	}
 	return ovd.SourceDocument{DocumentType: documentType, SignedBytes: sig.SignedBytes, Signature: sig.Bytes, KeyID: s.signer.KeyID()}, nil
+}
+
+// IssuerKey is the government key that signs this source's documents, for
+// registering it in the trust registry (ADR-027).
+func (s *Source) IssuerKey() (string, ed25519.PublicKey) {
+	return s.signer.KeyID(), s.signer.PublicKey()
 }
 
 // IssuerID implements api.DocumentSource.

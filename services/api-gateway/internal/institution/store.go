@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 
 	"ukyc/services/api-gateway/internal/crypto/hpke"
+	"ukyc/services/api-gateway/internal/portable"
 )
 
 // Kind is a class of object an institution holds.
@@ -61,22 +62,14 @@ type Store interface {
 
 // Authorization is what uKYC asks an institution to release. It names the
 // relier's one-time key, never the relier.
-type Authorization struct {
-	AuthorizationID string   `json:"authorization_id"`
-	RequestID       string   `json:"request_id"`
-	CredentialID    string   `json:"credential_id"`
-	Claims          []string `json:"claims"`
-	// RecipientKey is the relier's one-time HPKE public key.
-	RecipientKey string `json:"recipient_key"`
-	ExpiresAt    string `json:"expires_at"`
-}
+type Authorization = portable.ReleaseAuthorizationPayload
 
-// SignedAuthorization is an Authorization and uKYC's signature over its
-// canonical bytes, under the platform's presentation_binding key.
+// SignedAuthorization is an authorization as uKYC signed it: a signing object
+// under CtxReleaseAuthorization and its detached signature, by the platform's
+// presentation_binding key.
 type SignedAuthorization struct {
 	Signed    []byte `json:"signed"`
 	Signature []byte `json:"signature"`
-	KeyID     string `json:"key_id"`
 }
 
 // Released is the plaintext an institution seals to the relier.

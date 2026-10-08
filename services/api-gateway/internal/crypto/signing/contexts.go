@@ -49,6 +49,14 @@ const (
 	// binds it instead — which is why registering one is an admin act and not
 	// something a key can do for itself.
 	CtxHPKEKeyBinding Context = "ukyc/hpke-key-binding/v1"
+	// CtxReleaseAuthorization is uKYC asking an issuing institution to release
+	// a credential to a relier's one-time key (Phase 2B, ADR-030). The
+	// institution's store verifies it before releasing anything.
+	CtxReleaseAuthorization Context = "ukyc/release-authorization/v1"
+	// CtxReuseReceipt is uKYC's statement to a relier of what it resolved and
+	// released for a reuse request: the credential, the anchor commitment and
+	// the consent it acted on (ADR-030).
+	CtxReuseReceipt Context = "ukyc/reuse-receipt/v1"
 )
 
 // Purpose is what a key is for (§20.2). A key has exactly one, and may sign
@@ -108,7 +116,7 @@ var purposeContexts = map[Purpose][]Context{
 	PurposeInstitutionAdmin:    {CtxInstitutionCosign, CtxHPKEKeyBinding},
 	PurposeRegistryOps:         {CtxRegistryEntry, CtxRegistryCheckpoint, CtxAuditCheckpoint},
 	PurposeTrustLog:            {CtxIssuanceReceipt},
-	PurposePresentationBinding: {CtxPresentationReceipt},
+	PurposePresentationBinding: {CtxPresentationReceipt, CtxReleaseAuthorization, CtxReuseReceipt},
 	PurposeTrustRoot:           {CtxRootCertification},
 	PurposeDocumentIssuer:      {CtxSourceDocument},
 	PurposeProviderResponse:    {CtxProviderResponse},

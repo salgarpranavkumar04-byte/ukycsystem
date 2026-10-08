@@ -44,6 +44,56 @@ var schemas = map[signing.Context]schema{
 	signing.CtxIssuanceReceipt:    {typ: portable.ReceiptHeaderType, modes: []Mode{ModeTrust}, check: checkReceipt},
 	signing.CtxPresentationReceipt: {typ: portable.PresentationReceiptHeaderType, modes: []Mode{ModeTrust},
 		check: checkPresentationReceipt},
+	signing.CtxReleaseAuthorization: {typ: portable.ReleaseAuthorizationHeaderType, modes: []Mode{ModeTrust},
+		check: checkReleaseAuthorization},
+	signing.CtxReuseReceipt: {typ: portable.ReuseReceiptHeaderType, modes: []Mode{ModeTrust}, check: checkReuseReceipt},
+}
+
+// checkReleaseAuthorization checks a release authorization (Phase 2B): ids,
+// claim names, a one-time key and an expiry.
+func checkReleaseAuthorization(_ Config, payload json.RawMessage) error {
+	var p portable.ReleaseAuthorizationPayload
+	if err := strict(payload, &p); err != nil {
+		return err
+	}
+	for field, id := range map[string]string{"authorization_id": p.AuthorizationID, "request_id": p.RequestID,
+		"credential_id": p.CredentialID} {
+		if _, err := uuid.Parse(id); err != nil {
+			return fmt.Errorf("agent: %s is not a uuid", field)
+		}
+	}
+	if len(p.Claims) == 0 || p.RecipientKey == "" {
+		return errors.New("agent: a release names its claims and its recipient key")
+	}
+	for _, c := range p.Claims {
+		if !claimPattern.MatchString(c) {
+			return fmt.Errorf("agent: %q is not a claim name", c)
+		}
+	}
+	return timestamp("expires_at", p.ExpiresAt)
+}
+
+// checkReuseReceipt checks a reuse receipt (Phase 2B).
+func checkReuseReceipt(_ Config, payload json.RawMessage) error {
+	var p portable.ReuseReceiptPayload
+	if err := strict(payload, &p); err != nil {
+		return err
+	}
+	for field, id := range map[string]string{"request_id": p.RequestID, "audience_institution_id": p.AudienceInstitutionID} {
+		if _, err := uuid.Parse(id); err != nil {
+			return fmt.Errorf("agent: %s is not a uuid", field)
+		}
+	}
+	if !entryTypePattern.MatchString(p.PurposeCode) {
+		return errors.New("agent: purpose_code is not a purpose code")
+	}
+	for field, d := range map[string]string{"credential_digest": p.CredentialDigest, "anchor_commitment": p.AnchorCommitment,
+		"source_document_digest": p.SourceDocumentDigest, "consent_artefact_digest": p.ConsentArtefactDigest} {
+		if err := digest32(field, d); err != nil {
+			return err
+		}
+	}
+	return timestamp("issued_at", p.IssuedAt)
 }
 
 // strict decodes a payload into v, refusing unknown fields.

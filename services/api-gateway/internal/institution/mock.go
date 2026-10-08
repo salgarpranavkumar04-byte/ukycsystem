@@ -3,7 +3,6 @@ package institution
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,11 +13,9 @@ import (
 	"github.com/google/uuid"
 
 	"ukyc/services/api-gateway/internal/crypto/hpke"
+	"ukyc/services/api-gateway/internal/crypto/signing"
+	"ukyc/services/api-gateway/internal/portable"
 )
-
-// AuthorizationContext is prefixed to an authorization before uKYC signs it,
-// so the signature cannot be lifted from, or onto, any other artefact.
-const AuthorizationContext = "ukyc/release-authorization/v1\n"
 
 // Mock is a set of separate in-memory institutions — Apex Bank, Nova Finance —
 // each holding only its own objects. It stands in for each institution's own
@@ -89,7 +86,10 @@ func (m *Mock) Count(institutionID uuid.UUID, kind Kind) int {
 // only the authorized claim openings, and seals the result to the relier's
 // one-time key. It learns a request id and a key, never which relier asked.
 func (m *Mock) Release(ctx context.Context, institutionID uuid.UUID, sa SignedAuthorization) (hpke.Package, error) {
-	a, err := VerifyAuthorization(m.auth, sa, m.now())
+	m.mu.RLock()
+	trusted := m.auth
+	m.mu.RUnlock()
+	a, err := VerifyAuthorization(trusted, sa, m.now())
 	if err != nil {
 		return hpke.Package{}, err
 	}
@@ -125,14 +125,16 @@ func Binding(a Authorization) hpke.Binding {
 	return hpke.Binding{PresentationID: a.RequestID, AuthorizationID: a.AuthorizationID, DisclosedClaimNames: a.Claims}
 }
 
-// VerifyAuthorization checks uKYC's signature and the authorization's expiry.
+// VerifyAuthorization checks uKYC's signature under the presentation_binding
+// key the institution trusts, and the authorization's expiry.
 func VerifyAuthorization(k AuthorizationKey, sa SignedAuthorization, now time.Time) (Authorization, error) {
-	if sa.KeyID != k.KeyID || len(k.Public) != ed25519.PublicKeySize ||
-		!ed25519.Verify(k.Public, append([]byte(AuthorizationContext), sa.Signed...), sa.Signature) {
-		return Authorization{}, errors.New("institution: the release authorization is not uKYC's")
+	obj, err := signing.Verify(signing.Key{KeyID: k.KeyID, Purpose: signing.PurposePresentationBinding,
+		Algorithm: signing.Ed25519, Public: k.Public}, signing.CtxReleaseAuthorization, sa.Signed, sa.Signature)
+	if err != nil {
+		return Authorization{}, fmt.Errorf("institution: the release authorization is not uKYC's: %w", err)
 	}
 	var a Authorization
-	if err := json.Unmarshal(sa.Signed, &a); err != nil {
+	if err := portable.Strict(obj.Payload, &a); err != nil {
 		return Authorization{}, fmt.Errorf("institution: the release authorization: %w", err)
 	}
 	expires, err := time.Parse(time.RFC3339, a.ExpiresAt)
@@ -143,6 +145,14 @@ func VerifyAuthorization(k AuthorizationKey, sa SignedAuthorization, now time.Ti
 		return Authorization{}, errors.New("institution: the release authorization is incomplete")
 	}
 	return a, nil
+}
+
+// TrustAuthorizations sets the uKYC key the mock institutions' release code
+// trusts.
+func (m *Mock) TrustAuthorizations(k AuthorizationKey) {
+	m.mu.Lock()
+	m.auth = k
+	m.mu.Unlock()
 }
 
 // SelectOpenings keeps, of a credential's openings, the authorized claims and

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"ukyc/services/api-gateway/internal/domain/anchor"
 	"ukyc/services/api-gateway/internal/institution"
 
 	"github.com/google/uuid"
@@ -354,6 +355,13 @@ func (b *Blocks) writeVersion(ctx context.Context, req VersionRequest, trigger f
 						orEmpty(req.OVDRecordIDs), orEmpty(req.EvidenceIDs), material, changed, CustodyInstitution,
 						digest, docs); err != nil {
 						return fmt.Errorf("identityblock: insert anchor version: %w", err)
+					}
+					// Recognise the person across institutions (ADR-029), by
+					// the government source's subject identifier.
+					if claims.SubjectToken != "" {
+						if _, err := anchor.LinkIn(ctx, tx, b.digests, req.BlockID, claims.SubjectToken); err != nil {
+							return err
+						}
 					}
 					return nil
 				}
