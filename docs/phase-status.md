@@ -1,6 +1,6 @@
 # uKYC — Project Phase Status
 
-_Last updated: 2026-10-09 — **Phase 2B institution nodes built (2026-10-09):** one node per institution with its own PostgreSQL role and database, storage, Valkey ACL user, key and mTLS identity; resumable provisioning; reuse across real nodes; legacy credential export; see `docs/phase-2b/README.md`. **Gate 2 PASSED 2026-10-08** by the product owner's explicit acceptance; item
+_Last updated: 2026-10-09 — **Phase 2B BUILD COMPLETE, awaiting Gate 2B acceptance** (steps 1–12 built; step 13's destruction of legacy copies is a product-owner decision; gate evidence in `docs/phase-2b/README.md`, threat walk in `docs/phase-2b/threat-walk.md`, drill `scripts/drills/institution-nodes.sh`). **Phase 2B institution nodes built (2026-10-09):** one node per institution with its own PostgreSQL role and database, storage, Valkey ACL user, key and mTLS identity; resumable provisioning; reuse across real nodes; legacy credential export; see `docs/phase-2b/README.md`. **Gate 2 PASSED 2026-10-08** by the product owner's explicit acceptance; item
 4's open parts (gateway digest keyring on disk, OpenBao policies between core and agent tokens) moved to
 Phase 6. **Phase 2B (Institution Custody & Institution-Driven Reuse) inserted before Phase 3 and IN
 PROGRESS** — scope, decisions and ADR-027–030 in `docs/phase-2b/`. **Built 2026-10-08: steps 1–9 and 11**
@@ -49,7 +49,7 @@ Phase 1A — Core Onboarding Skeleton            COMPLETE (gate passed 2026-09-1
 Phase 1B — Reusable Credential Core            COMPLETE (gate passed 2026-10-02)
                                                P1.12 deferred to after Phase 6
 Phase 2 — Core Hardening                       COMPLETE (gate passed 2026-10-08)
-Phase 2B — Institution Custody & Reuse         IN PROGRESS (from 2026-10-08; ADR-027–030)
+Phase 2B — Institution Custody & Reuse         BUILT — Gate 2B awaiting acceptance (ADR-027–030)
 Phase 3 — AI/ML Platform                       LOCKED
 Phase 4 — Mock Ecosystem                       LOCKED
 Phase 5 — Trust Mesh + Consortium Ledger       LOCKED

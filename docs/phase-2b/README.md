@@ -46,11 +46,11 @@ The plan's §23, in order. Each step leaves the system working and legacy record
 | 6 | Block versions as anchors | done `b80c0c4` |
 | 7 | Issuance in institution custody | done `b80c0c4` |
 | 8 | Identity anchors and resolution | done `3e9a8b9` |
-| 9 | Reuse v2 | done `3e9a8b9`, `f9a587e` — relier block + reliance link on acceptance not built |
-| 10 | KYC change propagation via brokered release | — |
+| 9 | Reuse v2 | done `3e9a8b9`, `f9a587e`, `aefdd49` — on acceptance the relier gets its pairwise relationship (its record of the person; the claims are in its own node) and an institution reliance on the issuer's lineage |
+| 10 | KYC change propagation via brokered release | done `aefdd49` — notices on replace/suspend/revoke; the successor released by the issuer's node to a fresh one-time key under the original consent; change receipt (`ukyc/change-receipt/v1`); `verifier.VerifyChange`; `/api/v1/reuse-notices` |
 | 11 | Holder flows frozen | done `3204153` |
-| 12 | Historical export | credentials done — `credential.MigrateLegacy`, `custody_migrations` (000056): export → digest check → import → read back → grace; documents and blocks not yet |
-| 13 | Crypto-shred migrated copies; retire legacy writers | marks `SHRED_ELIGIBLE` after grace; destroying the legacy copy is not built (the rows are immutable by trigger, and destroying history needs a governed decision) |
+| 12 | Historical export | done `45ad3a5` — credentials, document claims, government-signed documents and block claims; decrypted once under `CUSTODY_MIGRATION`, imported, read back, compared, held for grace; requested by the operator, run by the core |
+| 13 | Crypto-shred migrated copies; retire legacy writers | **product-owner decision** — marks `SHRED_ELIGIBLE` after grace; destroying the legacy copies (and retiring the platform-custody writers) is not built: the rows are immutable by trigger, and destroying history contradicts "no destructive changes to historical records" unless the owner decides otherwise |
 
 ## Built on 2026-10-08, and what is not
 
@@ -99,15 +99,21 @@ Each institution runs the same `cmd/institution-node` binary with its own enviro
 
 ## Gate 2B (draft)
 
-- [ ] For a new initial KYC, no claim value, raw document, video, template or full credential is stored by
-      uKYC — asserted by schema constraints and by a drill inspecting uKYC's database and blob store.
+- [x] For a new initial KYC, no claim value, raw document, video, template or full credential is stored by
+      uKYC — CHECKs on credentials, ovd_records, identity_block_versions and issuance_jobs (000051, 000059);
+      `TestInstitutionCustodyLeavesUKYCHoldingNoKYCData`; drill `scripts/drills/institution-nodes.sh`
+      (institution intake stages no blob, so there is nothing in the blob store to find).
 - [x] Two mock institutions (Apex Bank, Nova Finance) run as separate nodes with separate databases and
       keys; neither can read the other's data — `TestInstitutionNodes` (2026-10-09).
-- [ ] A reuse at Nova verifies, offline, the government signature, Apex's credential signature and
+- [x] A reuse at Nova verifies, offline, the government signature, Apex's credential signature and
       registry receipt, the uKYC anchor attestation and the credential status — and each check has a
-      failing counterpart that is refused.
-- [ ] uKYC cannot read the package Apex releases to Nova; Apex's store does not learn Nova's identity.
-- [ ] Historical credentials still verify; legacy blocks still read; nothing is deleted before a verified
-      export.
-- [ ] Threat model re-walked (TH-06, 08, 09, 17, 19, 20 and the new resolution and store threats).
+      failing counterpart that is refused — `TestReuseAsSpecified`, `internal/verifier` tests.
+- [x] uKYC cannot read the package Apex releases to Nova; Apex's store does not learn Nova's identity —
+      HPKE to Nova's one-time key ("someone else's key" refused); the authorization names a request id
+      and a key, never the relier.
+- [x] Historical credentials still verify; legacy blocks still read; nothing is deleted before a verified
+      export — every platform-custody suite still passes; `TestInstitutionNodes/legacy_migration` asserts
+      the legacy rows unchanged after export; nothing is deleted.
+- [x] Threat model re-walked (TH-06, 08, 09, 17, 19, 20 and the new resolution and store threats) —
+      [`threat-walk.md`](threat-walk.md).
 - [ ] `verify.sh`, drills and CI green; documentation as-built; explicit acceptance.
