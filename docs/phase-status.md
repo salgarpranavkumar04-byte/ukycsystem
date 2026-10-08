@@ -1,6 +1,9 @@
 # uKYC — Project Phase Status
 
-_Last updated: 2026-09-30 — **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** by product-owner acceptance.
+_Last updated: 2026-10-08 — **Phase 2 BUILD COMPLETE; Gate 2 awaiting product-owner acceptance.** All nine
+epics are built (P2.1 finished today: signing agents sign in OpenBao), `verify.sh` is green and all five
+drills pass; the Gate 2 assessment is under "Phase 2 — Gate 2 readiness" below, with the items that are
+open named. Earlier history follows. — **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** by product-owner acceptance.
 **Phase 1B IN PROGRESS: Sprint 1.4 (P1.6, trust registry and signing agents) complete and pushed; its PR
 and CI are pending.** Plan and review in `docs/phase-1/sprint-1.4-plan.md`. **Sprint 1.5 (P1.7 issuance,
 P1.8 verifier) built: all 8 batches committed locally, reviewed against the design; not yet pushed**, plan,
@@ -37,7 +40,7 @@ Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-1
 Phase 1A — Core Onboarding Skeleton            COMPLETE (gate passed 2026-09-18)
 Phase 1B — Reusable Credential Core            COMPLETE (gate passed 2026-10-02)
                                                P1.12 deferred to after Phase 6
-Phase 2 — Core Hardening                       IN PROGRESS (from 2026-10-02)
+Phase 2 — Core Hardening                       BUILT; Gate 2 awaiting acceptance (2026-10-08)
 Phase 3 — AI/ML Platform                       LOCKED
 Phase 4 — Mock Ecosystem                       LOCKED
 Phase 5 — Trust Mesh + Consortium Ledger       LOCKED
@@ -920,7 +923,12 @@ signature to another presentation, because the thing being approved *is* the cha
         exportable or not Ed25519 is refused. Institution and platform purposes are kept apart by name.
         Key ids are unchanged (`<owner>.<purpose>.v<N>`, `platform/<purpose>/v<N>`), so the registry and
         the agent's checks see nothing different.
-      - **The agent chooses by `BAO_ADDR`**, as the gateway does, and **`ENV=prod` requires it**. Every
+      - **The agent chooses by `AGENT_BAO_ADDR`** and **`ENV=prod` requires it**. Its own variables, not
+        the gateway's, and `AGENT_BAO_TOKEN` must differ from the core's `BAO_TOKEN`: a core whose token
+        could call `transit/sign` on an agent's key would skip every check the agent makes. The drills
+        caught the first version sharing `BAO_ADDR`. The OpenBao *policies* that make the two tokens
+        actually different (the core's denied `transit/sign/*-sign-*`) are deployment configuration and
+        are not yet written — recorded for the per-institution policies P2.1 names. Every
         check the agent makes — purpose, schema, approval, rate limit, signing log — still happens before
         it asks. `trustctl agent bao-keygen --name <keyring> [--rotate]` creates or rotates the keys and
         prints the key ids and public halves the registry needs. Withdrawing a version is raising the
@@ -1151,6 +1159,34 @@ failed eventually on CI or on a demo machine for no visible reason.
   rebuilt schema was dumped and diffed against the old one: identical once Postgres's OID-derived
   trigger-name suffixes are normalised. The underlying leak (each run leaves its tenant behind) is
   not fixed, and is logged as hygiene work.
+
+## Phase 2 — Gate 2 readiness (2026-10-08)
+
+Assessed against the draft checklist in `docs/phase-2/backlog.md`. Evidence is this file's entries and
+the runs below; nothing is marked met on the strength of a note alone.
+
+**Runs.** `verify.sh` green: 1033 tests under the race detector (56 packages, one allowed skip), 48 under
+the dev build tag, golangci-lint 0 issues on both builds, PII lint and secret scan clean. Drills, real
+binaries against a throwaway database: trust-registry 26, issuance 23, transfer 32, reuse 57, change 92
+— **230 checks, 0 failed**. `scripts/check.sh` runs a changed package in seconds.
+
+| # | Gate 2 item | Status | Evidence / what is open |
+|---|---|---|---|
+| 1 | Webhook registered, signed, no personal data, replay refused | **Met** | P2.3 complete; `webhook.CarriesNoPersonalData` |
+| 2 | HPKE push delivered, verified by the relier, retried, still pullable | **Met** | P2.2 |
+| 3 | `STEP_UP_REQUIRED → VERIFIED` with every score readable | **Met** | P2.5 complete |
+| 4 | Keys in OpenBao; no private key leaves; local keyring refused outside dev | **Partly met** | KEKs (P2.1) and agent signing keys (today) are in transit and never leave it. **Open:** the gateway's digest keyring and local platform keys are still files, so a prod gateway cannot start; the OpenBao policies separating the core's token from an agent's are not written; the local keyring refuses `prod` but not `test` |
+| 5 | Device key registered; presentation bound to it; no-device holder still presents | **Met** | P2.4 complete |
+| 6 | Unapproved signing request refused | **Met** | P2.9 part 1, `TestTheAgentNeverSignsAnApproval` |
+| 7 | One trace id across gateway, agent, registry; zero PII in logs or spans | **Met** | P2.7 complete |
+| 8 | Scoring properties green; an invalid policy refuses to load | **Met** | P2.8, P2.6 |
+| 9 | Threat model re-walked (TH-14, 16, 17, 19, 20, 21) | **Met** | TH-14, TH-17 → IMPLEMENTED; the rest PARTIAL with what remains and its phase; `designcheck` green |
+| 10 | `verify.sh` green, drills green, per-batch check under a minute | **Met** | Runs above. Both E2E-03 and the trust-registry drill had to learn the rotation delay set in `6c6a5a7`, which had never been through a full run |
+| 11 | Docs as-built; R-18, R-21, R-23, R-24 closed or re-recorded | **Met** | Risk register and §41.7 updated; R-23 closed on OD-26's unit-test evidence |
+| 12 | Explicit acceptance by the product owner | **Pending** | Includes confirming OD-26, and deciding whether item 4's open parts block Gate 2 or move to Phase 6 |
+
+**Not verified on this machine:** the OpenBao service in CI and compose (no Docker here). The first CI
+run on the pushed branch is that check.
 
 ## Decisions Log
 

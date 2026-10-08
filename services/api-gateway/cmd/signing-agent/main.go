@@ -20,10 +20,13 @@
 //	AGENT_RELOAD_INTERVAL  how often the keyring is re-read (default 30s); SIGHUP re-reads it at once
 //	AGENT_ENVIRONMENT      institution mode: the environment it signs credentials for (default ENV)
 //	ENV                    dev | test | prod (the local keyring refuses prod)
-//	BAO_ADDR, BAO_TOKEN    when set, the keys live in OpenBao transit and never
+//	AGENT_BAO_ADDR, AGENT_BAO_TOKEN
+//	                       when set, the keys live in OpenBao transit and never
 //	                       leave it: the agent asks OpenBao to sign (P2.1).
-//	                       Required with ENV=prod. BAO_MOUNT and BAO_PREFIX
-//	                       locate them, as for the gateway
+//	                       Required with ENV=prod. The token must not be the
+//	                       core's BAO_TOKEN: a core that could call transit/sign
+//	                       itself would skip every check this agent makes.
+//	                       AGENT_BAO_MOUNT and AGENT_BAO_PREFIX locate the keys
 //
 // An institution agent holds every version of its keys the keyring still
 // offers: during a rotation it signs with both the key being replaced and its
@@ -86,8 +89,11 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("rate limits: %w", err)
 	}
 
-	keyring, err := keySourceFor(env("ENV", ""), secrets, os.Getenv("BAO_ADDR"), os.Getenv("BAO_TOKEN"),
-		os.Getenv("BAO_MOUNT"), os.Getenv("BAO_PREFIX"))
+	if t := os.Getenv("AGENT_BAO_TOKEN"); t != "" && t == os.Getenv("BAO_TOKEN") {
+		return errors.New("AGENT_BAO_TOKEN must not be the core's BAO_TOKEN: the core would be able to sign without the agent")
+	}
+	keyring, err := keySourceFor(env("ENV", ""), secrets, os.Getenv("AGENT_BAO_ADDR"), os.Getenv("AGENT_BAO_TOKEN"),
+		os.Getenv("AGENT_BAO_MOUNT"), os.Getenv("AGENT_BAO_PREFIX"))
 	if err != nil {
 		return err
 	}
@@ -181,7 +187,7 @@ type keySource interface {
 func keySourceFor(environment, secrets, baoAddr, baoToken, baoMount, baoPrefix string) (keySource, error) {
 	if strings.TrimSpace(baoAddr) == "" {
 		if strings.EqualFold(strings.TrimSpace(environment), "prod") {
-			return nil, errors.New("ENV=prod requires BAO_ADDR: an agent's keys belong in OpenBao, not in files")
+			return nil, errors.New("ENV=prod requires AGENT_BAO_ADDR: an agent's keys belong in OpenBao, not in files")
 		}
 		keyring, err := keyprovider.NewLocalKeyring(secrets, environment, noUnwrap{})
 		if err != nil {

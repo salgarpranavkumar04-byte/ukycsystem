@@ -92,12 +92,12 @@ func agentBaoKeygen(args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *name == "" || os.Getenv("BAO_ADDR") == "" {
-		return errors.New("--name and BAO_ADDR (with BAO_TOKEN) are required")
+	if *name == "" || os.Getenv("AGENT_BAO_ADDR") == "" {
+		return errors.New("--name and AGENT_BAO_ADDR (with AGENT_BAO_TOKEN, the agent's own token) are required")
 	}
 	bao, err := keyprovider.NewTransit(keyprovider.TransitConfig{
-		Address: os.Getenv("BAO_ADDR"), Token: os.Getenv("BAO_TOKEN"), Mount: os.Getenv("BAO_MOUNT"),
-		Prefix: os.Getenv("BAO_PREFIX"), Env: keyringEnv(), Audit: noAudit{},
+		Address: os.Getenv("AGENT_BAO_ADDR"), Token: os.Getenv("AGENT_BAO_TOKEN"), Mount: os.Getenv("AGENT_BAO_MOUNT"),
+		Prefix: os.Getenv("AGENT_BAO_PREFIX"), Env: keyringEnv(), Audit: noAudit{},
 	})
 	if err != nil {
 		return err
