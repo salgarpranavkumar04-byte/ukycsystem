@@ -269,8 +269,16 @@ func (s *Scorer) existing(ctx context.Context, tx pgx.Tx, req RecordRequest) (Re
 	if c.Result.Status == StatusNotScored {
 		query += `r.status = 'NOT_SCORED'`
 	} else {
-		query += `r.status <> 'NOT_SCORED' AND r.input_hash = $4 AND r.model_version = $5`
-		args = append(args, c.InputHash, c.Result.ModelVersion)
+		// An engine fault is not an answer about this input, so it does not
+		// satisfy a *later* attempt at the same one — but it still satisfies a
+		// replay of the command that produced it, or a redelivered message
+		// would write a second identical failure.
+		query += `r.status <> 'NOT_SCORED' AND r.input_hash = $4 AND r.model_version = $5
+		          AND (NOT (r.status = 'ERRORED' AND r.reason_codes && $6)
+		               OR EXISTS (SELECT 1 FROM domain_events e
+		                           WHERE e.aggregate_id = r.score_result_id AND e.causation_id = $3
+		                             AND e.aggregate_version = 1))`
+		args = append(args, c.InputHash, c.Result.ModelVersion, EngineFaultReasons())
 	}
 
 	var (

@@ -180,6 +180,8 @@ func TestALinkOnlyTransferDisclosesNothing(t *testing.T) {
 // §15.7: the re-checks read PostgreSQL at the moment of authorizing. A
 // credential revoked, or a consent taken back, between acceptance and
 // authorization stops it — and nothing is disclosed.
+// T-TR-15 (F29): a consent revoked before authorization stops it at the §15.7
+// re-check, in the authorizing transaction.
 func TestTheReChecksStopAnAuthorizationThatIsNoLongerTrue(t *testing.T) {
 	ctx := context.Background()
 	t.Run("the credential was revoked", func(t *testing.T) {
@@ -237,6 +239,8 @@ func TestTheReChecksStopAnAuthorizationThatIsNoLongerTrue(t *testing.T) {
 
 // A deployment that cannot sign presentation receipts authorizes nothing: a
 // relier never accepts a bare credential, so there is nothing to hand it.
+// T-TR-17 (F32): with no receipt signer the transfer waits at
+// PRE_DISCLOSURE_ACCEPTED and nothing is authorized.
 func TestWithoutAReceiptSignerNothingIsAuthorized(t *testing.T) {
 	ctx := context.Background()
 	w := newWorld(t)

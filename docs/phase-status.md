@@ -9,11 +9,17 @@ P1.10 transfer) complete (2026-09-26)**, review, design pass and retrospective i
 `docs/phase-1/sprint-1.6-plan.md`. **Sprint 1.7 (P1.11 reuse onboarding and the reliance graph) complete
 (2026-09-29)**, review, design pass and retrospective in `docs/phase-1/sprint-1.7-plan.md`. **Sprint 1.8 (P1.14 KYC change
 propagation) complete (2026-10-02)**, review, design pass and retrospective in
-`docs/phase-1/sprint-1.8-plan.md`. **Next: P1.12, the liveness adapter — held at the product owner's
-request until they give the current engine's path** (asked and answered 2026-09-29: start with P1.14,
-hold liveness) — **then P1.13 (failure suite, end-to-end run and review) and Gate 1B.**
-Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness adapter), ask the product owner
-for the current liveness engine path._
+`docs/phase-1/sprint-1.8-plan.md`. **Sprint 1.9 (P1.13 failure suite, end-to-end runs, threat
+walk-through and Gate 1B) complete (2026-10-02)** — plan, review and retrospective in
+`docs/phase-1/sprint-1.9-plan.md`. **Gate 1B evidence is complete and awaits the product owner's
+explicit acceptance:** `docs/phase-1/gate-1b-record.md`, eleven items — nine met, one partial by the
+liveness decision, acceptance outstanding.
+**P1.12 (the liveness adapter) is deferred to the very end of the roadmap, after Phase 6**, by the
+product owner's decision of 2026-10-02 ("the liveness we will integrate at last"). Gate 1B is
+assessed with the labelled stand-in as the shipped provider; the two checklist rows that name the
+adapter are recorded as deferred with their phase, not as passed. Ask for the current engine path
+when P1.12 finally starts — a newer copy lives outside `~/Desktop/liveness/`.
+Phase 0 gate passed 2026-09-16; ADR-001 accepted._
 
 **Bring this file into any new planning chat**, along with `identity-gateway-tech-stack.md`,
 `identity-gateway-roadmap.md`, and `cloud-development-production-plan.md`. Together they're
@@ -29,9 +35,10 @@ Coding itself happens in Claude Code / your IDE against the real repo — this f
 ```
 Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-16)
 Phase 1A — Core Onboarding Skeleton            COMPLETE (gate passed 2026-09-18)
-Phase 1B — Reusable Credential Core            IN PROGRESS — Sprints 1.4–1.8 done
-                                               (P1.6–P1.11, P1.14); P1.12 held for the
-                                               engine path; then P1.13 and Gate 1B
+Phase 1B — Reusable Credential Core            BUILT — Sprints 1.4–1.9 done
+                                               (P1.6–P1.11, P1.13, P1.14).
+                                               Gate 1B evidence complete, awaiting
+                                               acceptance. P1.12 deferred to after Phase 6
 Phase 2 — Core Hardening                       LOCKED
 Phase 3 — AI/ML Platform                       LOCKED
 Phase 4 — Mock Ecosystem                       LOCKED
@@ -499,6 +506,91 @@ propagation, and §G.4's relier-side KYC change on the relier's *own* block — 
 under its own policy, and none is needed for the goal above. Phase 1's non-material change branch is
 unreachable until a provider yields a claim that can change without changing identity (recorded as a test).
 
+- [x] Sprint 1.9 — P1.13 (failure suite, end-to-end runs, threat walk-through, Gate 1B), 7 batches.
+      Plan: `docs/phase-1/sprint-1.9-plan.md`. Branch `feature/phase-1b-sprint-1.9-gate-1b`, stacked on
+      the Sprint 1.8 branch.
+  - [x] Batch 1 — the remaining failure paths, and the failure matrix as a check.
+        - `internal/designcheck` reads §39's `| F… |` rows and resolves each row's named test against
+          the source, so the document's claim of coverage is checked rather than asserted. It also
+          refuses a gap in the F numbering, requires every `T-FR-*` in §42 to appear in the matrix, and
+          makes a row covered outside this module state its reason (only F38, Phase 0's `/healthz`).
+        - It named 25 of 40 rows on the first run. Twenty-three had a test that asserted exactly what
+          the row claims and had never been labelled — the whole T-TR series — now labelled in place.
+        - F18 (T-TR-05), a credential presented after its validity, had a state, a reason code and no
+          test. `ValidatorOptions` gained the clock the verifier already carried, and `testenv` can
+          issue a credential whose life is short enough to expire inside the verifier's own freshness
+          bounds.
+        - F6 (T-FR-06), a scoring engine that fails, worked as designed except that **§39's stated
+          recovery could not be performed**: the re-score guard needs new evidence, and beneath it both
+          `Scorer.RecordIn` and `score_results_input_unique` treated an engine fault as the permanent
+          answer for that input. `scoring.EngineFaultReasons()` draws the missing distinction — a result
+          that is a function of its input versus one that is not — and migration 000038 narrows the
+          index to match, refusing on the way down rather than choosing which result to discard.
+        - `verify.sh` green: 892 + 42. Seven mutants, all killed; the migration mutated in the live
+          database, where Postgres refused the old index itself.
+
+  - [x] Batch 2 — **E2E-02**, reuse at Bank B, with assertions A–F defined in `15 §42.12.1` (the row had
+        referenced them from the start and the package never said what they were). Four mutants written to
+        let the flow complete and break one letter; three killed, one survived — and the survivor is the
+        finding: **no Phase 1B credential can carry more than one disclosable claim**, because a block is
+        built from `ovd.Claims`, which has no name or date of birth. Minimal disclosure is built and
+        unit-tested and has never been demonstrated end to end (**R-23**). Assertion D now fails the day a
+        credential carries more.
+  - [x] Batch 3 — **E2E-03**, key compromise. Two credentials under one key with the window between them:
+        the earlier verifies VALID throughout, the later becomes INVALID (COMPROMISE_WINDOW), only the
+        later reliance is suspended, and both reliers are told with their own class. A compromised key
+        cannot vouch for its successor — which is why Flow D's recovery is an *emergency* registration.
+  - [x] Batch 4 — **E2E-04** (a live impostor gets nothing, tells the relier nothing, leaves the
+        credential untouched, and closes the lineage after five tries) and **E2E-05** (the false
+        reliance). Found and built: a holder's challenge suspended the link and **told the relier
+        nothing**. Flow F's third trigger does not exist and is recorded (**R-24**).
+  - [x] Batch 5 — **E2E-06** (a material change reaches the relier and rewrites nothing: the
+        predecessor's signed bytes and Bank B's decision are compared before and after) and **E2E-07**
+        (withdrawal ends the reliance and keeps what was delivered).
+  - [x] Batch 6 — the threat walk-through: all 45 TH rows marked against the code in `14 §40.4`,
+        **31 implemented, 14 partial, none silently deferred**, each partial naming what is missing and
+        its phase. `designcheck/threatwalk_test.go` keeps them marked. TH-01 and TH-19 read as implemented
+        and were partial. The privacy claims were walked too: **§41.7's retention schedule names
+        configuration that does not exist**, and now says so.
+  - [x] Batch 7 — `gate-1b-record.md`, the documents corrected to as-built, the sprint review and the
+        retrospective. The five drills were run rather than assumed, and one failed: the reuse drill's
+        check on the holder's consent history had been stale since Sprint 1.8, which added the standing
+        `UPDATE_DELIVERY` consent beside the disclosure — two consent rows per transfer, the newest
+        first, and the drill was reading `consents[0]`. The behaviour is right and the drill was not;
+        it now selects by type and covers the standing permission, 57 checks. All five green:
+        trust-registry 25, issuance 23, transfer 32, reuse 57, change 92.
+
+**Sprint 1.9 complete (2026-10-02).** Phase 1B is built. What this gate establishes: a person verified
+once by Bank A can be accepted by Bank B without being verified again from scratch — the holder consenting
+to a page the platform rendered and proving they are the holder in one capture, Bank B verifying Bank A's
+signature for itself from bytes and a registry snapshot, Bank B making its own decision under its own
+policy, and **Bank A never learning that Bank B relied on it.** When the facts change the change reaches
+Bank B and nothing written before is rewritten; when a key is compromised the damage is bounded to a
+window of log positions and history survives it; when the holder withdraws, the reliance ends and what was
+already delivered stays. Open items are listed in the gate record rather than left to be discovered.
+
+## Phase 2 — Planning Status
+
+**Phase 2 implementation is LOCKED until Gate 1B is accepted.** The planning package is written so no
+time is lost waiting: `docs/phase-2/README.md`, `requirements-architecture.md` and `backlog.md`
+(nine epics, 28 features, a draft Gate 2 checklist). This follows the precedent of Phase 1, whose whole
+package was written while Phase 0's gate was open and implemented only after acceptance.
+
+- [x] Phase 2 requirements and architecture — nine epics, each with what it touches, what must hold
+      afterwards, and the decision it needs. Four roadmap bullets are already **done in Phase 1** and
+      recorded as such so they are not rebuilt: secrets hygiene, the PII-scrubbing log boundary,
+      correctness-level rate limiting, and envelope encryption at rest.
+- [x] Phase 2 backlog and draft Gate 2 checklist.
+- [ ] Open decisions **OD-23** (OpenBao namespace or key paths), **OD-24** (webhook signing key
+      purpose), **OD-25** (does a device key replace or add to the holder's biometric check — it changes
+      §18.2's outcome matrix), **OD-26** (extend the signed-document stand-in so minimal disclosure can
+      be shown end to end, or accept unit-test evidence — R-23). Each is needed before its own epic, not
+      all up front.
+- [ ] Sprint 2.1 plan — written once the gate is accepted. Proposed first sprint: P2.7 observability,
+      P2.8 scoring properties and the test-suite split, because all three touch everything lightly, none
+      waits on an open decision, and tracing should land before the epics that would otherwise be
+      instrumented twice.
+
 ## Decisions Log
 
 - **Code host:** GitHub, private repository, throughout development. GitHub Actions for CI.
@@ -546,6 +638,17 @@ unreachable until a provider yields a claim that can change without changing ide
 - **Gate 1A accepted (2026-09-18, product owner):** "continue with phase 1B (1A completed)". Phase 1B starts
   with P1.6. The signing agent and `trustctl` stay inside the api-gateway module as separate binaries (they
   share internal crypto packages); the process and secrets-mount separation is what the design requires.
+- **Liveness deferred to last (2026-10-02, product owner):** "the liveness we will integrate at last."
+  P1.12 (Liveness Provider Contract v1 adapter and conformance) moves out of Phase 1B to the end of the
+  roadmap, after Phase 6. Gate 1B is assessed with the labelled stand-in as the shipped provider — which
+  every control already assumes, since `provider_class` travels with the evidence and a non-`VALIDATED`
+  class cannot satisfy a hard gate outside dev. The two Gate 1B rows naming the adapter are recorded as
+  deferred with their phase. Ask for the engine's current path when P1.12 starts.
+- **Delivery sequence after Phase 2 (2026-10-02, product owner):** finish Phase 2 and **notify them**;
+  then upload the repository to GitHub; then make a copy as a **new repository named "mini project"**
+  holding the system *only up to Phase 2*, as a frozen, deliberately scoped deliverable; then continue
+  advancing uKYC itself through Phases 3–6 in the main repository. The mini project never receives
+  Phase 3+ work.
 - **Runtime configuration (2026-09-18).** Setting `SECRETS_PATH` enables the onboarding API and the
   gateway's background work. It then requires `ENV` (no default), `BLOB_PATH` and `POLICY_PATH`, and the
   gateway refuses to start without its keys. Compose empties these for the container, which serves its

@@ -103,11 +103,51 @@ func (l *Links) Challenge(ctx context.Context, app *applier.Applier, lineageID, 
 	if err != nil {
 		return err
 	}
-	return l.Apply(ctx, app, Move{
+	move := Move{
 		TenantID: tenantID, InstitutionID: institutionID, LinkID: linkID, Trigger: TriggerSuspend,
 		Actor: applier.Actor{Kind: fsm.ActorHolder, ID: holderID}, Reason: ReasonHolderChallenged,
 		CommandID: commandID,
+	}
+	// The suspension and the relier's notice are one unit. A suspension the
+	// relier was never told about would leave it relying on a link it can no
+	// longer rely on, and finding out only if it happened to look.
+	return app.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
+		if err := u.Lock(ctx, LockRef(tenantID, linkID)); err != nil {
+			return err
+		}
+		if err := l.ApplyIn(ctx, u, move); err != nil {
+			return err
+		}
+		return l.tellChallenged(ctx, u, move)
 	})
+}
+
+// tellChallenged writes the relier's notice, naming the suspension's own event
+// as its source so a replayed challenge writes one notice rather than two.
+//
+// It says the reliance was challenged by the holder and nothing more: not what
+// the holder said, not which credential or lineage it was about beyond the
+// relier's own link — which the relier already knows — and nothing that would
+// tell the relier anything about the issuer's own records.
+func (l *Links) tellChallenged(ctx context.Context, u *applier.Unit, m Move) error {
+	var eventID uuid.UUID
+	err := u.Tx().QueryRow(ctx, `
+		SELECT event_id FROM domain_events
+		 WHERE aggregate_id = $1 AND causation_id = $2
+		 ORDER BY aggregate_version DESC LIMIT 1`, m.LinkID, m.CommandID).Scan(&eventID)
+	if err != nil {
+		return fmt.Errorf("reliance: find the challenge's own event: %w", err)
+	}
+	if _, err := u.Tx().Exec(ctx, `
+		INSERT INTO institution_notices (notice_id, tenant_id, institution_id, notice_type, subject_type,
+			subject_id, reason_class, source_event_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+		ON CONFLICT ON CONSTRAINT institution_notices_once DO NOTHING`,
+		uuid.Must(uuid.NewV7()), m.TenantID, m.InstitutionID, NoticeHolderChallenged, subjectLink,
+		m.LinkID, ClassHolderChallenge, eventID); err != nil {
+		return fmt.Errorf("reliance: write the challenge notice: %w", err)
+	}
+	return nil
 }
 
 // challengeable finds a link among those this lineage's consents produced. A

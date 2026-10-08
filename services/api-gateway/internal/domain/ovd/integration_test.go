@@ -420,6 +420,8 @@ func (f *flakyBlobs) Delete(ctx context.Context, ref string) error {
 	return f.FS.Delete(ctx, ref)
 }
 
+// T-EN-08 (F39): a purge whose blob delete fails stays PURGE_PENDING and is
+// retried, rather than claiming the material is gone.
 func TestAFailedBlobDeleteLeavesMaterialPendingAndRetries(t *testing.T) {
 	e := newEnv(t)
 	flaky := &flakyBlobs{FS: e.blobs, failDeletes: true}

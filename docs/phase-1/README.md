@@ -58,6 +58,12 @@ Prompt*. It:
 6. [10 — State machines](10-state-machines.md): the canonical vocabulary.
 7. Remaining files as needed.
 
+**Implementation records** (written as the phase was built, not as part of the original package):
+sprint plans `sprint-1.1-plan.md` … `sprint-1.9-plan.md`, one per sprint, each with a note per batch
+and a review against the design; [`gate-1a-record.md`](gate-1a-record.md) (**passed 2026-09-18**);
+[`gate-1b-record.md`](gate-1b-record.md) (evidence complete 2026-10-02, awaiting acceptance);
+[`backlog-1a.md`](backlog-1a.md).
+
 ## Section Map (Master Prompt Required Output)
 
 | # | Required section | Location |

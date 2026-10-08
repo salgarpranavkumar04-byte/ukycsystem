@@ -91,6 +91,17 @@ func (s *Stack) IssuingTenant(t testing.TB, requireHolderBinding bool, opts ...I
 func (s *Stack) RegisterKey(t testing.TB, institutionID uuid.UUID, admin *signing.LocalSigner, purpose signing.Purpose, version int,
 	predecessor *signing.LocalSigner) *signing.LocalSigner {
 	t.Helper()
+	key, err := s.TryRegisterKey(t, institutionID, admin, purpose, version, predecessor)
+	must(t, err)
+	return key
+}
+
+// TryRegisterKey is RegisterKey for a registration that is meant to be
+// refused: it returns the registry's error rather than ending the test. A
+// compromised key vouching for its successor is the case that needs it.
+func (s *Stack) TryRegisterKey(t testing.TB, institutionID uuid.UUID, admin *signing.LocalSigner, purpose signing.Purpose,
+	version int, predecessor *signing.LocalSigner) (*signing.LocalSigner, error) {
+	t.Helper()
 	ctx := context.Background()
 	key := LocalKey(t, fmt.Sprintf("%s.%s.v%d", institutionID, purpose, version), purpose)
 	nonce, _, err := s.Governance.IssueKeyNonce(ctx, institutionID, uuid.NewString())
@@ -119,9 +130,10 @@ func (s *Stack) RegisterKey(t testing.TB, institutionID uuid.UUID, admin *signin
 		req.ContinuitySignature, err = predecessor.Sign(cont)
 		must(t, err)
 	}
-	_, _, err = s.Governance.RegisterKey(ctx, req)
-	must(t, err)
-	return key
+	if _, _, err := s.Governance.RegisterKey(ctx, req); err != nil {
+		return nil, err
+	}
+	return key, nil
 }
 
 // ActivateKey is governance approving a registered key.
@@ -196,6 +208,30 @@ func (s *Stack) RelyingTenant(t testing.TB) Tenant {
 func (s *Stack) Issued(t testing.TB, tn IssuingTenant, person string) (credentialID, blockID uuid.UUID) {
 	t.Helper()
 	session, block := s.Verified(t, tn.Tenant, person)
+	return s.issue(t, tn, session, block, person)
+}
+
+// IssuedBoundExpiringIn issues a bound credential whose validity ends after d
+// rather than after the policy's lifetime, by bringing the block's CDD date
+// forward before the credential is assembled.
+//
+// §14.4 takes the shortest of the policy's lifetime, the block's CDD date and
+// every document's expiry, so this is the issuer's own lever and not a forged
+// credential: what is signed is what the rule produces.
+//
+// It exists because expiry is otherwise unreachable. Issuance refuses a
+// credential that would already be expired (ReasonValidityEmpty), and the
+// shortest lifetime the policy schema admits is a day — while the verifier will
+// not judge anything on a trust snapshot older than ten minutes. A credential
+// that expires within that window is the only way to see F18 happen.
+func (s *Stack) IssuedBoundExpiringIn(t testing.TB, tn IssuingTenant, person string, d time.Duration) (credentialID, blockID uuid.UUID) {
+	t.Helper()
+	session, block := s.Enrolled(t, tn.Tenant, person)
+	if _, err := s.Pool.Exec(context.Background(),
+		`UPDATE identity_blocks SET cdd_due_at = now() + $2::interval WHERE block_id = $1`,
+		block, d.String()); err != nil {
+		t.Fatalf("testenv: bring the CDD date forward: %v", err)
+	}
 	return s.issue(t, tn, session, block, person)
 }
 

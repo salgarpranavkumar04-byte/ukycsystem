@@ -81,6 +81,80 @@
 | Audit chains + acknowledged checkpoints | Evidence of actions; tamper evidence | Prevention of insider actions |
 | Reliance graph controls | No unauthorised discovery; issuer blind to reliers | Unlinkability of credentials |
 
+### 40.4 Walk-through against the implemented controls (Sprint 1.9)
+
+Gate 1B asks for every threat row to be marked implemented, partial or deferred, with the phase that
+finishes it. This is that walk: each row read against the code that is supposed to answer it, with
+the file or test that justifies the mark. **No row is marked implemented on the strength of a design
+paragraph.** Where a control exists but rests on a stand-in provider, it is `PARTIAL`, because a
+control whose evidence is labelled `STAND_IN` is a control in form only.
+
+Three marks are used:
+
+- **IMPLEMENTED** — the control is built, and a test fails if it is removed.
+- **PARTIAL** — part of the control is built and part is not, or it is built on a stand-in. The note
+  says which part, and the phase that finishes it.
+- **DEFERRED** — not built in Phase 1B, by an explicit decision, with the phase named.
+
+| TH | Mark | Evidence | What is, or is not, there |
+|---|---|---|---|
+| TH-01 Fake identity | PARTIAL | `HG-DOC-SIG` in `domain/gates`; `ovd.SourceDocumentVerifier`; T-FR-02 | Source-signed documents, integrity and expiry gates are built and a failure is terminal. The customer-upload path (`INSTITUTION_OSV`) is in the code as a provenance class but its review flow moved to **Phase 4** by product-owner decision, so uploads cannot reach `AL1` today |
+| TH-02 Stolen identity | PARTIAL | `domain/verification` liveness and identity-match checks; `providers/standin` | Both checks run on one capture at initial KYC, with provenance recorded. Every finding is `STAND_IN`: the control's *shape* is proven, its strength is not. Validated models **Phase 3**; the adapter **P1.12, deferred to the end of the roadmap** |
+| TH-03 Synthetic identity | PARTIAL | `onboarding.DuplicateProvider`; `DUPLICATE_CHECK` evidence; T-FR-05 | Institution-scoped duplicate detection with an atomic reservation is built, and sanctions screening exists as a contract with a stand-in. Cross-institution synthetic detection needs privacy-preserving matching — **Phase 5** |
+| TH-04 Spoofed liveness | PARTIAL | `HG-PROV`; `lintcheck/standin_exclusion_test.go`; `transfer/verify.go` | The challenge binding is built and `HG-PROV` refuses a `STAND_IN` or `UNVALIDATED_MODEL` finding outside dev — which is what makes the deferral safe rather than silent. There is **no validated PAD**, so the system cannot be used against real spoofing. **Phase 3** |
+| TH-05 Deepfake / injection | PARTIAL | `capture_challenges`; server nonce, visual code and duration in `transfer/verify.go`; T-TR-13, T-TR-14 | Server nonce, on-screen code, single-use challenge, duplicate-digest rejection and response timing are built and tested. Injection detection and device attestation are not — **Phase 3–4**. This row, with TH-04, is why Phase 1B is not a production system |
+| TH-06 Wrong holder presentation | IMPLEMENTED | **E2E-04**; T-TR-03; `ALineageThatKeepsFailingIsLocked` | A live impostor is terminal, gets no delivery and no reliance, leaves the credential untouched, and closes the lineage after five tries. Model quality is TH-02's problem, not this row's |
+| TH-07 Split capture | IMPLEMENTED | **E2E-02** assertion C; `HG-CAPTURE`; T-TR-13 | The platform requires `challenge_observed` and `single_face_throughout` and fails closed without them, and the two findings must share a `capture_id` — asserted, and a mutant that gives each its own capture is killed. The *tracking* behind the assertion is the engine's (change E7) |
+| TH-08 Stolen credential bytes | IMPLEMENTED | `transfer` request flow; **E2E-02** assertion B | Credential bytes alone grant nothing: a presentation needs a holder session, a consent and a passed capture |
+| TH-09 Stolen or phished share code | IMPLEMENTED | `transfer/codes.go`; `ShareCodeRedemptionsAreThrottled`; **E2E-04** | TTL, single use, redemption throttle, and holder verification after redemption — which is exactly the E2E-04 case |
+| TH-10 Forged credential | IMPLEMENTED | `internal/verifier`; T-TR-04; **E2E-02** assertion A | A credential whose signature does not verify, or whose receipt is missing, is refused — both proven by mutants that make the delivery carry them |
+| TH-11 Credential / transfer replay | IMPLEMENTED | `rp_nonce` per request; `TokensAreSingleUseAndImmutable`; applier command dedupe (T-SM-06) | |
+| TH-12 Replay to another relying party | IMPLEMENTED | presentation-receipt audience; T-TR-19 (`TheIntakeRefusesADeliveryThatIsNotItsOwn`) | |
+| TH-13 Signing key compromise | IMPLEMENTED | **E2E-03**; `internal/reconcile`; T-SIG-06 | The window is enforced by `log_seq` in the verifier, in the reliance the platform suspends, and in the notice each relier gets — and a compromised key cannot vouch for its successor |
+| TH-14 Signing-oracle abuse | PARTIAL | agent context and schema restriction; signing-log reconciliation; `reconcile` job | Detected, not prevented: a compromised core can still ask, and the mismatch is found afterwards. Institution-held approval is **Phase 2** (OD-17, R-21) |
+| TH-15 Rogue key registration | IMPLEMENTED | `trust.Governance.RegisterKey`: PoP + admin co-signature + nonce + continuity | **E2E-03** also shows the refusal when continuity cannot be given |
+| TH-16 Trust root / registry-ops compromise | PARTIAL | offline `trust_root`, root-certified `registry_ops`, signed checkpoints, windows by `log_seq` | The structure is built and the root is pinned. Multi-party governance and rotation-delay *enforcement* are modelled but not enforced — **Phase 2/5** |
+| TH-17 Encryption key compromise | PARTIAL | `keyprovider` per-institution per-purpose KEKs under `SECRETS_PATH`; rotation by rewrap; purpose-of-use audit | Keys are never in PostgreSQL and every unwrap is authorised and audited. Crypto-shredding is incomplete while backups and WAL hold wrapped DEKs: epoch KEKs are **Phase 2** (R-18) |
+| TH-18 Malicious relying institution | IMPLEMENTED | no RP consent API; `authz` deny-by-default; BOLA suite; coarse projection; **E2E-04** | A relier cannot assert a consent, read another tenant's object, or use a transfer as a status oracle |
+| TH-19 Malicious issuing institution | PARTIAL | relier `relying` policy (accepted issuers per purpose); notices; **E2E-02** assertion F | A relier chooses whose credentials it accepts, and the issuer cannot see who relied. Detection of *abusive mass revocation* by an issuer is not built — **Phase 2** |
+| TH-20 Platform insider abuse | PARTIAL **by design** | envelope encryption; `custody` unwrap audit; purpose-of-use; audit chains with signed checkpoints | In a single Phase 1 deployment the platform is trusted for confidentiality, liveness and presentation binding — stated plainly in [`01`](01-overview-scope-principles.md). Every unwrap is audited, which makes abuse *detectable*, not impossible. Holder device keys (**Phase 2**) remove the presentation-binding half |
+| TH-21 Institution reviewer browsing | PARTIAL | `CDD_REVIEW` purpose in `keyprovider/purpose.go`; `authz` reviewer role; unwrap audit | A reviewer's read is purpose-bound, role-gated and audited. There is no per-reviewer read quota or anomaly detection — **Phase 2** |
+| TH-22 Global graph enumeration | IMPLEMENTED | `lintcheck/forbidden_endpoints_test.go`; **E2E-02** assertion F | There is no person node, no relationship route and nothing in the issuer's tenant to enumerate — asserted as data, not only as a missing endpoint |
+| TH-23 Graph correlation | IMPLEMENTED | institution-scoped lookup index (`digest.PurposeIndex`); opaque `issuer_lineage_ref` | An index is not comparable across institutions, and the lineage reference is a keyed digest with its preimage pinned |
+| TH-24 Unauthorised traversal | IMPLEMENTED | `reliance/read.go` G1–G5 only; `WhoCanSeeALink` | No traversal capability exists to abuse |
+| TH-25 False identity link / poisoning | IMPLEMENTED | `reliance_link_basis` with invariant I11; **E2E-05** | A link needs a DELIVERED transfer addressed to this institution and its own VERIFIED reuse session; the basis names every piece of evidence, which is what makes the investigation in E2E-05 possible |
+| TH-26 Stale relationship | IMPLEMENTED | `reliance_valid_until`; `links.ExpireDue`; `TheSweepsExpireAndCloseLinks` | |
+| TH-27 Revoked relationship use | IMPLEMENTED | links grant no data access; **E2E-07** | A reliance is a record, not a key: new data needs a new consented presentation, which E2E-07 shows is not forthcoming after withdrawal |
+| TH-28 Consent replay | IMPLEMENTED | consent `CONSUMED` by its authorization; **E2E-02** assertion B | Asserted as "consumed exactly once, by the authorization that released the claims" |
+| TH-29 Forged consent | IMPLEMENTED | platform-rendered text re-checked against the artefact digest; `AConsentIsOnlyTheTextThatWasShown` | `GRANTED` only with a verified holder, asserted in **E2E-02** B by comparing the grant against the holder-match finding |
+| TH-30 Authorization escalation / BOLA | IMPLEMENTED | `internal/authz` deny-by-default table; BOLA suite generated from the route table | |
+| TH-31 Database compromise (read) | IMPLEMENTED | `schemacheck/pii_columns_test.go`; envelope encryption; HMAC indexes; PII lint | No plaintext PII column exists, and the test fails if one is added without review |
+| TH-32 Database tampering (write) | IMPLEMENTED | append-only triggers and the four-role split; per-tenant audit hash chain; `ChainFromTheDatabaseDetectsTampering` | Every E2E test in this sprint re-verifies both banks' and the platform's chains at the end |
+| TH-33 Cache authority confusion | IMPLEMENTED | PostgreSQL authority for status, consent and nonces; T-CA-03 (Valkey down fails rate-limited flows closed and nothing else) | |
+| TH-34 Biometric oracle probing | IMPLEMENTED | match only after liveness PASS; attempt caps; `TheIssuerSeesItsReferenceOpenedAndNotWhoAsked` | A relier cannot run the matcher: it gets PASS/FAIL/UNKNOWN and never a distance |
+| TH-35 Status oracle | IMPLEMENTED | `relierStatus` §15.6 table; `TheRelierSeesNoStatusBeforeVerification`; T-KC-12 | **E2E-04** asserts a failed presentation reads identically to an abandoned one |
+| TH-36 Clock manipulation / skew | IMPLEMENTED | ordering by `log_seq` and sequence numbers, never timestamps; database `now()`; ±60 s tolerance | **E2E-03** measures the compromise window in log positions; **T-TR-05** shows the ±60 s tolerance is real |
+| TH-37 Canonicalisation / parser differential | IMPLEMENTED | `crypto/canonjson` strict profile with the RFC 8785 vectors; strict decoder rejecting duplicate keys and floats | |
+| TH-38 Algorithm substitution / downgrade | IMPLEMENTED | `alg` taken from the registry, not the artefact; purpose table | |
+| TH-39 Ciphertext swapping | IMPLEMENTED | split AAD binding tenant, institution, object type and id, field, schema version and `dek_id`; `crypto/envelope/aad.go` | |
+| TH-40 Compromised or malicious provider | IMPLEMENTED | signed provider responses; `ResponseSignatureStatus`; T-LV-06 | An unverifiable response is `UNKNOWN(RESPONSE_SIGNATURE_INVALID)`, never a finding |
+| TH-41 Denial of service | PARTIAL | upload size and duration limits; code-redemption and per-tenant rate limits in `internal/ratelimit`; lineage throttle | The limits that protect correctness are built. Capacity-level protection is unmeasured — **Phase 6** (R-19) |
+| TH-42 PII leakage via logs, metrics, errors | IMPLEMENTED | `internal/logging` allowlist boundary; PII lint and captured-log scan in `verify.sh` and CI; `TestTheGatewayLogsNothingPersonal` | |
+| TH-43 Holder page phishing / clickjacking | IMPLEMENTED | `Content-Security-Policy` with `frame-ancestors 'none'` on the holder origin; platform-rendered page | |
+| TH-44 Holder session hijacking | IMPLEMENTED | `HttpOnly`, `Secure`, `SameSite=Strict`, bound to one transfer, `X-UKYC-Holder-CSRF` on every holder change | |
+| TH-45 Model supply chain / licence | PARTIAL | `weights_digest` and `model_version` on every evidence record | The provenance fields are carried and asserted. **G-02 stands: the InsightFace weights are non-commercial, which is a deployment blocker**, and no model is validated — **Phase 3**, with P1.12 at the end of the roadmap |
+
+**Totals: 31 implemented, 14 partial, 0 silently deferred.** Every partial row names the phase that
+finishes it and the thing that is missing. Two rows — TH-04 and TH-05 — are the reason this phase's
+output is not a production system, and they were always going to be: liveness is a Phase 3 problem
+with a Phase 1 contract around it.
+
+**The two rows the walk-through changed.** TH-01 and TH-19 were written as implemented in the design
+and are partial as built: the customer-upload review path went to Phase 4 by decision, and nothing
+detects an issuer revoking at abusive scale. Both are now marked and noted rather than left to read
+as done.
+
+
 ## 41. Privacy Model
 
 ### 41.1 Principles
@@ -159,6 +233,26 @@
 | Rejected-session raw material | Policy `retain_rejected` (legal review) | Session terminal |
 | Audit records, events | Retention period for audit (legal review), then signed archive export | Partition age |
 | Registry, receipts, status lists | Indefinite (verification history; no personal data) | — |
+
+**As built (Sprint 1.9).** The privacy claims above were walked against the code with
+[§40.4](#404-walk-through-against-the-implemented-controls-sprint-19). Three notes:
+
+- **§41.6 holds in full.** A template is created only under `BIOMETRIC_REUSE_ENROLLMENT` consent
+  (`domain/biometricref`), unwrapped only for `HOLDER_MATCH` and zeroed after the comparison, matched
+  1:1 with no gallery or search anywhere in the core, aged out by `MaxAge` and destroyed on
+  revocation, expiry or the block's revocation. Liveness runs first and a failed-liveness capture
+  never reaches the matcher — asserted in **E2E-04**, where the match is only computed because
+  liveness passed.
+- **§41.7's mechanism is built; its schedule is not.** Purge by key destruction, legal hold, the
+  `PURGE_PENDING` retry (T-EN-08) and the reliance `retention_until` date all exist and are tested.
+  But `retain_rejected` and `retention_period` are named in the table above and are **not
+  configuration that exists** — there is no policy key for either, and no scheduler reads them.
+  [§44.2](16-phase-boundaries-and-roadmap.md#442-cut-or-deferred-from-phase-1-to-keep-it-practical)
+  already defers the retention scheduler to Phase 2; the table should be read as the intended
+  defaults, not as behaviour. Dates are enforced today only where a state machine enforces them.
+- **§41.5's accepted risks are still accepted, and still unmitigated.** A credential presented to two
+  reliers is linkable by its bytes, and nothing in Phase 1B changes that. It is recorded here because
+  an accepted risk that stops being restated stops being accepted and starts being forgotten.
 
 ### 41.8 Holder Transparency and Rights
 

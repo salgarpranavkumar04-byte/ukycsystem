@@ -131,11 +131,44 @@ func (f *fake) Evaluate(_ context.Context, req verification.ProviderRequest) (ve
 type spyEngine struct {
 	scoring.Engine
 	calls atomic.Int64
+	// fault, when set, is how the engine misbehaves. §27.5 says every way an
+	// engine can fail becomes an ERRORED result rather than an error, so the
+	// ways it can fail have to be reachable from a test.
+	fault atomic.Pointer[engineFault]
 }
+
+// engineFault is one way a scoring engine can be broken. Exactly one field is
+// set.
+type engineFault struct {
+	err     error           // the engine returns an error
+	panics  bool            // the engine panics
+	runs    time.Duration   // the engine runs for this long, past its deadline
+	returns *scoring.Result // the engine returns a result that breaks its contract
+}
+
+func (s *spyEngine) breaks(f engineFault) { s.fault.Store(&f) }
+func (s *spyEngine) mends()               { s.fault.Store(nil) }
 
 func (s *spyEngine) Score(ctx context.Context, in scoring.Input) (scoring.Result, error) {
 	s.calls.Add(1)
-	return s.Engine.Score(ctx, in)
+	f := s.fault.Load()
+	if f == nil {
+		return s.Engine.Score(ctx, in)
+	}
+	switch {
+	case f.panics:
+		panic("spyEngine: a deliberate fault")
+	case f.runs > 0:
+		select {
+		case <-time.After(f.runs):
+		case <-ctx.Done():
+		}
+		return s.Engine.Score(ctx, in)
+	case f.returns != nil:
+		return *f.returns, nil
+	default:
+		return scoring.Result{}, f.err
+	}
 }
 
 type env struct {

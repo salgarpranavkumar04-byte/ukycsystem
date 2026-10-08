@@ -405,6 +405,7 @@ func TestUnknownAggregateAndForeignTenantAreBothNotFound(t *testing.T) {
 
 // --------------------------------------------------------------- idempotency
 
+// T-SM-06 (F14): a replayed command applies once and returns the original result.
 func TestReplayedCommandDoesNotApplyTwice(t *testing.T) {
 	f := newFixture(t)
 	f.create(t)
@@ -482,6 +483,8 @@ func TestConcurrentReplaysOfOneCommandApplyItOnce(t *testing.T) {
 
 // --------------------------------------------------------------- concurrency
 
+// T-SM-05 (F13): two transitions on one aggregate — one wins, the loser gets a
+// retryable CONFLICT rather than a lost update.
 func TestConcurrentTransitionsProduceExactlyOneWinner(t *testing.T) {
 	f := newFixture(t)
 	f.create(t)

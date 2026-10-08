@@ -334,6 +334,8 @@ func TestTheIntakeAnswersOnlyForItsOwnSessionsDelivery(t *testing.T) {
 // What the intake refuses that a working platform never produces. Each case is
 // the real delivery with one thing changed, because a check nobody can reach is
 // a check nobody has tested.
+// T-TR-19 (F35): a delivery addressed to another institution cannot be replayed
+// into this one's reuse intake.
 func TestTheIntakeRefusesADeliveryThatIsNotItsOwn(t *testing.T) {
 	ctx := context.Background()
 	d := newDelivered(t)

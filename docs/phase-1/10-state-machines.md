@@ -906,8 +906,25 @@ stateDiagram-v2
 |---|---|---|---|---|---|---|---|---|---|---|
 | — | GENERATED | Engine returns | SYS:orchestrator | Input valid; gates passed | Insert result with versions and `input_hash` | ScoreGenerated | SCORE_GENERATED | NONE | NAT(session_id, input_hash, model_version) | — |
 | — | NOT_SCORED | Hard gate FAIL | SYS:orchestrator | — | Insert result | ScoreNotComputed | SCORE_NOT_SCORED | NONE | NAT(session_id, `NOT_SCORED`) | — |
-| — | ERRORED | Engine error or contract violation | SYS:orchestrator | — | Insert result with reason | ScoreErrored | SCORE_ERRORED | NONE | NAT(session_id, input_hash, model_version) | Alert |
+| — | ERRORED | Engine error or contract violation | SYS:orchestrator | — | Insert result with reason | ScoreErrored | SCORE_ERRORED | NONE | NAT(session_id, input_hash, model_version), **except an engine fault: CMD** | Alert |
 | GENERATED, ERRORED | SUPERSEDED | Re-score in manual review | SYS:orchestrator | New result for same session | Update status + `superseded_by` | ScoreSuperseded | SCORE_SUPERSEDED | NONE | CMD | — |
+
+**The natural key and the engine-fault exception (as built, Sprint 1.9).** `NAT(session_id,
+input_hash, model_version)` rests on determinism: the same input under the same model is the same
+result, so a second row would be noise. That holds for every result that is a *function of its
+input* — a score, a `MISSING_FEATURE`, an `INPUT_OUT_OF_RANGE` — and fails for the three reasons
+that describe the engine rather than the input: `ENGINE_FAILED`, `TIMEOUT` and
+`MODEL_VERSION_UNAVAILABLE`.
+
+An engine fault is therefore idempotent on the **command** alone: a redelivered message writes
+nothing new, but a genuinely new attempt at the same input may record a different result. Without
+this, a broken engine's verdict was the permanent answer for that input and
+[§39's F6](13-end-to-end-flows.md#39-failure-and-recovery-matrix) recovery — "fix engine; rescore" —
+could not be carried out. Enforced in the database by migration `000038`, whose partial unique index
+excludes engine faults, and in `Scorer.RecordIn`. The same distinction gates `RequestRescore`: an
+engine fault may be re-scored with no new evidence, a missing feature may not, so a reviewer still
+cannot re-roll an incomplete session. Found by T-FR-06, which could not otherwise reach the recovery
+the design claims.
 
 ### 30.19 Decision
 

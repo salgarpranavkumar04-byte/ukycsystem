@@ -2,10 +2,12 @@ package onboarding_test
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -340,6 +342,8 @@ func TestASessionIsJudgedUnderThePolicyItWasCreatedUnder(t *testing.T) {
 	}
 }
 
+// T-FR-07 (F7): a manual review that passes its SLA expires the session and
+// discards its provisional block.
 func TestSessionsEndByCancellationOrExpiry(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -494,3 +498,122 @@ func TestAnUnavailableDocumentProviderEndsInReview(t *testing.T) {
 		t.Fatalf("%d exhaustion records, want 1", n)
 	}
 }
+
+// T-FR-06 (F6): a scoring engine that fails does not strand the session. §27.5
+// says every way an engine can fail becomes an ERRORED ScoreResult rather than a
+// Go error, because the session still needs something to decide on; policy maps
+// ERRORED to manual review, and the SCORE_ERRORED audit record is what an
+// operator is alerted on.
+//
+// The point of the test is that the *session* survives a broken engine: a
+// customer who did nothing wrong reaches a human instead of a dead end, and the
+// block they are waiting on is not activated on an absent score.
+func TestABrokenScoringEngineGoesToReviewWithAnErroredResult(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		fault  engineFault
+		reason string
+	}{
+		"the engine returns an error": {
+			fault:  engineFault{err: errors.New("feature store unreachable")},
+			reason: scoring.ReasonEngineFailed,
+		},
+		"the engine panics": {
+			fault:  engineFault{panics: true},
+			reason: scoring.ReasonEngineFailed,
+		},
+		"the engine runs past its deadline": {
+			fault:  engineFault{runs: 3 * time.Second},
+			reason: scoring.ReasonEngineTimeout,
+		},
+		"the engine returns a score outside its own bounds": {
+			fault: engineFault{returns: &scoring.Result{
+				Status: scoring.StatusGenerated, Score: ptr(5000),
+				ModelVersion: scoring.StubV0{}.ModelVersion(), FeatureSchemaVersion: scoring.StubV0{}.FeatureSchemaVersion(),
+			}},
+			reason: scoring.ReasonEngineFailed,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.engine.breaks(c.fault)
+
+			p := newPerson()
+			created := e.toCapture(t, p)
+			e.submit(t, created.SessionID, p.capture())
+			if step := e.drive(t, created.SessionID); step.To != verification.StateManualReview {
+				t.Fatalf("with a broken engine the session is %s, want MANUAL_REVIEW", step.To)
+			}
+
+			// There is a ScoreResult, and it is ERRORED with a reason — not an
+			// absent row, and not a score the engine never produced.
+			score, err := scoring.Current(ctx, e.pool, e.tenantID, created.SessionID)
+			must(t, err)
+			if score.State != scoring.StateErrored {
+				t.Fatalf("the score result is %s, want ERRORED", score.State)
+			}
+			if score.Result.Score != nil {
+				t.Fatalf("an ERRORED result carries score %d; there is no default score", *score.Result.Score)
+			}
+			if len(score.Result.ReasonCodes) != 1 || score.Result.ReasonCodes[0] != c.reason {
+				t.Fatalf("reasons %v, want exactly [%s]", score.Result.ReasonCodes, c.reason)
+			}
+
+			// The decision says why, under its own rule, so a reviewer opening
+			// it is not left guessing whether the customer or the engine failed.
+			decision, err := policy.Current(ctx, e.pool, e.tenantID, created.SessionID)
+			must(t, err)
+			if decision.Decision.Outcome != policy.OutcomeManualReview ||
+				decision.Decision.Rule != policy.RuleScoringErrored ||
+				!slices.Contains(decision.Decision.ReasonCodes, policy.ReasonScoringErrored) {
+				t.Fatalf("decision %s under %s %v", decision.Decision.Outcome, decision.Decision.Rule, decision.Decision.ReasonCodes)
+			}
+
+			// The alert: F6's own audit record, in the institution's own tenant.
+			if n := e.count(t, `SELECT count(*) FROM audit_records
+				WHERE tenant_id = $1 AND audit_type = 'SCORE_ERRORED' AND target_id = $2`,
+				e.tenantID, score.ScoreResultID.String()); n != 1 {
+				t.Fatalf("%d SCORE_ERRORED audit records; an operator has nothing to alert on", n)
+			}
+
+			// Nothing was activated on the strength of a score that does not exist.
+			block, err := identityblock.Load(ctx, e.pool, e.tenantID, created.BlockID)
+			must(t, err)
+			if block.State != identityblock.StateProvisional {
+				t.Fatalf("the block is %s while its score errored", block.State)
+			}
+
+			// And the session is not stuck: once the engine is mended, a
+			// re-score supersedes the errored result and the session finishes.
+			e.engine.mends()
+			if step, err := e.orch.RequestRescore(ctx, e.tenantID, created.SessionID, "rev_1", uuid.NewString()); err != nil ||
+				step.To != verification.StateScoring {
+				t.Fatalf("RequestRescore after mending the engine: %+v %v", step, err)
+			}
+			if step := e.drive(t, created.SessionID); step.To != verification.StateVerified {
+				t.Fatalf("after the re-score the session is %s, want VERIFIED", step.To)
+			}
+			errored, err := scoring.Load(ctx, e.pool, e.tenantID, score.ScoreResultID)
+			must(t, err)
+			if errored.State != scoring.StateSuperseded {
+				t.Fatalf("the errored result is %s after the re-score; nothing is edited in place", errored.State)
+			}
+			// Two rows: the engine's failure and the score that replaced it.
+			// The failure is still readable, which is how anyone later can see
+			// that this session was decided by a human for an engine's reasons.
+			if n := e.count(t, `SELECT count(*) FROM score_results WHERE session_id = $1`, created.SessionID); n != 2 {
+				t.Fatalf("%d score results, want the failure and its replacement", n)
+			}
+			final, err := scoring.Current(ctx, e.pool, e.tenantID, created.SessionID)
+			must(t, err)
+			if final.State != scoring.StateGenerated || final.Result.Score == nil {
+				t.Fatalf("the result after the re-score is %s with score %v", final.State, final.Result.Score)
+			}
+			if err := audittest.VerifyTenant(t, e.pool, e.tenantID); err != nil {
+				t.Fatalf("audit chain: %v", err)
+			}
+		})
+	}
+}
+
+func ptr[T any](v T) *T { return &v }

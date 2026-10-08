@@ -413,3 +413,103 @@ func TestStoredResultsSurviveANewEngineVersion(t *testing.T) {
 		t.Fatal("a stored result changed")
 	}
 }
+
+// Migration 000038 and §27.5: an engine fault is not an answer about the input.
+//
+// Results are deduplicated on the input hash because scoring is deterministic —
+// the same input under the same model is the same result, and a second row
+// would be noise. An engine fault breaks that reasoning: ENGINE_FAILED and
+// TIMEOUT describe the engine at a moment, not the input. Treating one as the
+// answer for that input made a broken engine's verdict permanent, so F6's
+// recovery ("fix engine; rescore") could not happen — found by T-FR-06.
+//
+// The distinction is between a result that is a function of its input and one
+// that is not; the test asserts both sides of it.
+func TestAnEngineFaultIsNotThePermanentAnswerForAnInput(t *testing.T) {
+	f := newStoreFixture(t)
+	s := f.scorer(t)
+	ctx := context.Background()
+
+	// One input, computed once. Only the engine's verdict differs below, so
+	// the input hash is identical throughout.
+	session := f.session(t)
+	good := f.compute(t, s, session, withEvidence(verification.ResultPass, ""), scoring.StubModelVersion)
+	broken := erroredAs(good, scoring.ReasonEngineFailed)
+
+	req := scoring.RecordRequest{
+		TenantID: f.tenantID, InstitutionID: f.instID, SessionID: session,
+		Computed: broken, CommandID: uuid.NewString(),
+	}
+	fault, err := s.Record(ctx, req)
+	if err != nil || fault.Existing {
+		t.Fatalf("recording the engine's failure: %+v %v", fault, err)
+	}
+
+	// A redelivered message is still a replay: it writes nothing new.
+	replay, err := s.Record(ctx, req)
+	if err != nil || !replay.Existing || replay.ScoreResultID != fault.ScoreResultID {
+		t.Fatalf("replaying the same command: %+v %v", replay, err)
+	}
+
+	// The engine is mended and the same input scored again. This is the line
+	// the migration draws: the fault was never the answer.
+	mended, err := s.Record(ctx, scoring.RecordRequest{
+		TenantID: f.tenantID, InstitutionID: f.instID, SessionID: session,
+		Computed: good, Supersedes: &fault.ScoreResultID, CommandID: uuid.NewString(),
+	})
+	if err != nil || mended.Existing {
+		t.Fatalf("scoring the same input after the engine was mended: %+v %v", mended, err)
+	}
+	if mended.ScoreResultID == fault.ScoreResultID {
+		t.Fatal("the mended engine's score reused the failure's row; a result is never edited")
+	}
+	if st := f.load(t, fault.ScoreResultID); st.State != scoring.StateSuperseded {
+		t.Fatalf("the failure is %s after the re-score, want SUPERSEDED", st.State)
+	}
+	var rows int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM score_results WHERE session_id = $1`, session).Scan(&rows); err != nil {
+		t.Fatalf("count results: %v", err)
+	}
+	if rows != 2 {
+		t.Fatalf("%d results for one input, want the failure and the score that replaced it", rows)
+	}
+
+	// The other side of the distinction. A result that ERRORED because the
+	// input was incomplete *is* a statement about that input: scored again it
+	// would say the same thing, so it stays the answer and no second row is
+	// written. Without this, a reviewer could re-roll an unfinished session.
+	incomplete := f.session(t)
+	ic := f.compute(t, s, incomplete, withEvidence(verification.ResultPass, ""), scoring.StubModelVersion)
+	missing := erroredAs(ic, scoring.ReasonMissingFeature)
+	first, err := s.Record(ctx, scoring.RecordRequest{
+		TenantID: f.tenantID, InstitutionID: f.instID, SessionID: incomplete,
+		Computed: missing, CommandID: uuid.NewString(),
+	})
+	if err != nil || first.Existing {
+		t.Fatalf("recording a missing feature: %+v %v", first, err)
+	}
+	again, err := s.Record(ctx, scoring.RecordRequest{
+		TenantID: f.tenantID, InstitutionID: f.instID, SessionID: incomplete,
+		Computed: missing, CommandID: uuid.NewString(),
+	})
+	if err != nil || !again.Existing || again.ScoreResultID != first.ScoreResultID {
+		t.Fatalf("the same incomplete input under another command: %+v %v", again, err)
+	}
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM score_results WHERE session_id = $1`, incomplete).Scan(&rows); err != nil {
+		t.Fatalf("count results: %v", err)
+	}
+	if rows != 1 {
+		t.Fatalf("%d results for one incomplete input, want 1", rows)
+	}
+}
+
+// erroredAs keeps a computed input and replaces its result with an ERRORED one,
+// which is how a test gets two different verdicts over one input hash.
+func erroredAs(c scoring.Computed, reason string) scoring.Computed {
+	c.Result = scoring.Result{
+		Status: scoring.StatusErrored, ModelVersion: c.Result.ModelVersion,
+		FeatureSchemaVersion: c.Result.FeatureSchemaVersion, ScoringConfigVersion: "none",
+		EngineBuildDigest: "none", ReasonCodes: []string{reason},
+	}
+	return c
+}

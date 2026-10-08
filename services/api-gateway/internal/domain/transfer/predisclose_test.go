@@ -88,6 +88,7 @@ func TestTheReliersPolicyAcceptsBeforeAnythingIsDisclosed(t *testing.T) {
 // §28.4 rows 1 and 2: what a relier refuses, and why. A rejection ends the
 // transfer, revokes the consent, and tells the relier its own reasons — they
 // are its own policy's, and reveal nothing about the credential.
+// T-TR-07 (F31): the relier's own policy refuses, with its own reason codes.
 func TestTheReliersPolicyRefusesWithItsOwnReasons(t *testing.T) {
 	ctx := context.Background()
 	for _, tc := range []struct {
