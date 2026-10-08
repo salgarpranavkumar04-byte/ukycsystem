@@ -120,6 +120,24 @@ func (e ChangeNotificationViewClass) Valid() bool {
 	}
 }
 
+// Defines values for ChangeReleaseViewOutcome.
+const (
+	ChangeReleaseViewOutcomeREFUSED  ChangeReleaseViewOutcome = "REFUSED"
+	ChangeReleaseViewOutcomeRELEASED ChangeReleaseViewOutcome = "RELEASED"
+)
+
+// Valid indicates whether the value is a known member of the ChangeReleaseViewOutcome enum.
+func (e ChangeReleaseViewOutcome) Valid() bool {
+	switch e {
+	case ChangeReleaseViewOutcomeREFUSED:
+		return true
+	case ChangeReleaseViewOutcomeRELEASED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CheckViewResult.
 const (
 	CheckViewResultFAIL    CheckViewResult = "FAIL"
@@ -978,21 +996,63 @@ func (e RelierTransferViewStatus) Valid() bool {
 	}
 }
 
+// Defines values for ReuseNoticeViewChangeKind.
+const (
+	ReuseNoticeViewChangeKindREVOKED    ReuseNoticeViewChangeKind = "REVOKED"
+	ReuseNoticeViewChangeKindSUPERSEDED ReuseNoticeViewChangeKind = "SUPERSEDED"
+	ReuseNoticeViewChangeKindSUSPENDED  ReuseNoticeViewChangeKind = "SUSPENDED"
+)
+
+// Valid indicates whether the value is a known member of the ReuseNoticeViewChangeKind enum.
+func (e ReuseNoticeViewChangeKind) Valid() bool {
+	switch e {
+	case ReuseNoticeViewChangeKindREVOKED:
+		return true
+	case ReuseNoticeViewChangeKindSUPERSEDED:
+		return true
+	case ReuseNoticeViewChangeKindSUSPENDED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReuseNoticeViewState.
+const (
+	ReuseNoticeViewStateACKNOWLEDGED ReuseNoticeViewState = "ACKNOWLEDGED"
+	ReuseNoticeViewStatePENDING      ReuseNoticeViewState = "PENDING"
+	ReuseNoticeViewStateRELEASED     ReuseNoticeViewState = "RELEASED"
+)
+
+// Valid indicates whether the value is a known member of the ReuseNoticeViewState enum.
+func (e ReuseNoticeViewState) Valid() bool {
+	switch e {
+	case ReuseNoticeViewStateACKNOWLEDGED:
+		return true
+	case ReuseNoticeViewStatePENDING:
+		return true
+	case ReuseNoticeViewStateRELEASED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ReuseResultViewOutcome.
 const (
-	NOELIGIBLEVERIFICATION ReuseResultViewOutcome = "NO_ELIGIBLE_VERIFICATION"
-	REFUSED                ReuseResultViewOutcome = "REFUSED"
-	RELEASED               ReuseResultViewOutcome = "RELEASED"
+	ReuseResultViewOutcomeNOELIGIBLEVERIFICATION ReuseResultViewOutcome = "NO_ELIGIBLE_VERIFICATION"
+	ReuseResultViewOutcomeREFUSED                ReuseResultViewOutcome = "REFUSED"
+	ReuseResultViewOutcomeRELEASED               ReuseResultViewOutcome = "RELEASED"
 )
 
 // Valid indicates whether the value is a known member of the ReuseResultViewOutcome enum.
 func (e ReuseResultViewOutcome) Valid() bool {
 	switch e {
-	case NOELIGIBLEVERIFICATION:
+	case ReuseResultViewOutcomeNOELIGIBLEVERIFICATION:
 		return true
-	case REFUSED:
+	case ReuseResultViewOutcomeREFUSED:
 		return true
-	case RELEASED:
+	case ReuseResultViewOutcomeRELEASED:
 		return true
 	default:
 		return false
@@ -1586,6 +1646,24 @@ type ChangeNotificationView struct {
 
 // ChangeNotificationViewClass defines model for ChangeNotificationView.Class.
 type ChangeNotificationViewClass string
+
+// ChangeReleaseView defines model for ChangeReleaseView.
+type ChangeReleaseView struct {
+	// Binding What the package is bound to
+	Binding        *map[string]interface{} `json:"binding,omitempty"`
+	ChangeNoticeId openapi_types.UUID      `json:"change_notice_id"`
+
+	// ChangeReceipt A signing object exactly as it was signed, and its detached signature.
+	ChangeReceipt *SignedObject            `json:"change_receipt,omitempty"`
+	Outcome       ChangeReleaseViewOutcome `json:"outcome"`
+
+	// Package The issuer's release
+	Package    *map[string]interface{} `json:"package,omitempty"`
+	ReasonCode *string                 `json:"reason_code,omitempty"`
+}
+
+// ChangeReleaseViewOutcome defines model for ChangeReleaseView.Outcome.
+type ChangeReleaseViewOutcome string
 
 // CheckList defines model for CheckList.
 type CheckList struct {
@@ -2442,6 +2520,25 @@ type RequestCodeRedemption struct {
 	RequestCode string `json:"request_code"`
 }
 
+// ReuseNoticeView defines model for ReuseNoticeView.
+type ReuseNoticeView struct {
+	ChangeKind          ReuseNoticeViewChangeKind `json:"change_kind"`
+	ChangeNoticeId      openapi_types.UUID        `json:"change_notice_id"`
+	CreatedAt           time.Time                 `json:"created_at"`
+	IssuerInstitutionId openapi_types.UUID        `json:"issuer_institution_id"`
+	PurposeCode         string                    `json:"purpose_code"`
+
+	// RelationshipRef The relier's own pairwise reference
+	RelationshipRef string               `json:"relationship_ref"`
+	State           ReuseNoticeViewState `json:"state"`
+}
+
+// ReuseNoticeViewChangeKind defines model for ReuseNoticeView.ChangeKind.
+type ReuseNoticeViewChangeKind string
+
+// ReuseNoticeViewState defines model for ReuseNoticeView.State.
+type ReuseNoticeViewState string
+
 // ReuseResultView defines model for ReuseResultView.
 type ReuseResultView struct {
 	// Binding What the package is bound to
@@ -3144,6 +3241,32 @@ type SuspendRelianceLinkParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// ListReuseNoticesParams defines parameters for ListReuseNotices.
+type ListReuseNoticesParams struct {
+	// Pending Only notices not yet released or acknowledged.
+	Pending *bool `form:"pending,omitempty" json:"pending,omitempty"`
+	Limit   *int  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// AcknowledgeReuseNoticeParams defines parameters for AcknowledgeReuseNotice.
+type AcknowledgeReuseNoticeParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// ReleaseReuseNoticeJSONBody defines parameters for ReleaseReuseNotice.
+type ReleaseReuseNoticeJSONBody struct {
+	// Nonce base64url
+	Nonce string `json:"nonce"`
+
+	// RecipientKey A fresh one-time HPKE public key
+	RecipientKey string `json:"recipient_key"`
+}
+
+// ReleaseReuseNoticeParams defines parameters for ReleaseReuseNotice.
+type ReleaseReuseNoticeParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
 // CreateReuseRequestJSONBody defines parameters for CreateReuseRequest.
 type CreateReuseRequestJSONBody struct {
 	// CaptureDigest base64url SHA-256 of the capture
@@ -3395,6 +3518,9 @@ type RevokeRelianceLinkJSONRequestBody = RelianceLinkReasonRequest
 // SuspendRelianceLinkJSONRequestBody defines body for SuspendRelianceLink for application/json ContentType.
 type SuspendRelianceLinkJSONRequestBody = RelianceLinkReasonRequest
 
+// ReleaseReuseNoticeJSONRequestBody defines body for ReleaseReuseNotice for application/json ContentType.
+type ReleaseReuseNoticeJSONRequestBody ReleaseReuseNoticeJSONBody
+
 // CreateReuseRequestJSONRequestBody defines body for CreateReuseRequest for application/json ContentType.
 type CreateReuseRequestJSONRequestBody CreateReuseRequestJSONBody
 
@@ -3625,6 +3751,15 @@ type ServerInterface interface {
 	// SuspendRelianceLink Stop relying on a link, with a reason
 	// (POST /api/v1/reliance-links/{link_id}/suspend)
 	SuspendRelianceLink(w http.ResponseWriter, r *http.Request, linkId LinkId, params SuspendRelianceLinkParams)
+	// ListReuseNotices Changes to what this institution relied on in a reuse, newest first
+	// (GET /api/v1/reuse-notices)
+	ListReuseNotices(w http.ResponseWriter, r *http.Request, params ListReuseNoticesParams)
+	// AcknowledgeReuseNotice Record that the relier has dealt with a notice
+	// (POST /api/v1/reuse-notices/{change_notice_id}/acknowledgement)
+	AcknowledgeReuseNotice(w http.ResponseWriter, r *http.Request, changeNoticeId openapi_types.UUID, params AcknowledgeReuseNoticeParams)
+	// ReleaseReuseNotice Collect the successor a SUPERSEDED notice offers
+	// (POST /api/v1/reuse-notices/{change_notice_id}/release)
+	ReleaseReuseNotice(w http.ResponseWriter, r *http.Request, changeNoticeId openapi_types.UUID, params ReleaseReuseNoticeParams)
 	// CreateReuseRequest Reuse another institution's verification of a customer in your own app
 	// (POST /api/v1/reuse-requests)
 	CreateReuseRequest(w http.ResponseWriter, r *http.Request, params CreateReuseRequestParams)
@@ -6926,6 +7061,160 @@ func (siw *ServerInterfaceWrapper) SuspendRelianceLink(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// ListReuseNotices operation middleware
+func (siw *ServerInterfaceWrapper) ListReuseNotices(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListReuseNoticesParams
+
+	// ------------- Optional query parameter "pending" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "pending", r.URL.Query(), &params.Pending, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "pending"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pending", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListReuseNotices(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AcknowledgeReuseNotice operation middleware
+func (siw *ServerInterfaceWrapper) AcknowledgeReuseNotice(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "change_notice_id" -------------
+	var changeNoticeId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "change_notice_id", r.PathValue("change_notice_id"), &changeNoticeId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "change_notice_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AcknowledgeReuseNoticeParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AcknowledgeReuseNotice(w, r, changeNoticeId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReleaseReuseNotice operation middleware
+func (siw *ServerInterfaceWrapper) ReleaseReuseNotice(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "change_notice_id" -------------
+	var changeNoticeId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "change_notice_id", r.PathValue("change_notice_id"), &changeNoticeId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "change_notice_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReleaseReuseNoticeParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReleaseReuseNotice(w, r, changeNoticeId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CreateReuseRequest operation middleware
 func (siw *ServerInterfaceWrapper) CreateReuseRequest(w http.ResponseWriter, r *http.Request) {
 
@@ -8212,6 +8501,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/evidence/{evidence_id}/invalidate", wrapper.InvalidateEvidence)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/reuse-requests", wrapper.CreateReuseRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/reuse-requests/{request_id}/acceptance", wrapper.AcceptReuseRequest)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/reuse-notices", wrapper.ListReuseNotices)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/reuse-notices/{change_notice_id}/release", wrapper.ReleaseReuseNotice)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/reuse-notices/{change_notice_id}/acknowledgement", wrapper.AcknowledgeReuseNotice)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/review-tasks", wrapper.ListReviewTasks)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/review-tasks/{task_id}/resolve", wrapper.ResolveReviewTask)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/trust/registry/checkpoints/latest", wrapper.GetLatestRegistryCheckpoint)
@@ -10754,6 +11046,122 @@ func (response SuspendRelianceLinkdefaultJSONResponse) VisitSuspendRelianceLinkR
 	return err
 }
 
+type ListReuseNoticesRequestObject struct {
+	Params ListReuseNoticesParams
+}
+
+type ListReuseNoticesResponseObject interface {
+	VisitListReuseNoticesResponse(w http.ResponseWriter) error
+}
+
+type ListReuseNotices200JSONResponse struct {
+	Notices []ReuseNoticeView `json:"notices"`
+}
+
+func (response ListReuseNotices200JSONResponse) VisitListReuseNoticesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReuseNoticesdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListReuseNoticesdefaultJSONResponse) VisitListReuseNoticesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeReuseNoticeRequestObject struct {
+	ChangeNoticeId openapi_types.UUID `json:"change_notice_id"`
+	Params         AcknowledgeReuseNoticeParams
+}
+
+type AcknowledgeReuseNoticeResponseObject interface {
+	VisitAcknowledgeReuseNoticeResponse(w http.ResponseWriter) error
+}
+
+type AcknowledgeReuseNotice204Response struct {
+}
+
+func (response AcknowledgeReuseNotice204Response) VisitAcknowledgeReuseNoticeResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type AcknowledgeReuseNoticedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response AcknowledgeReuseNoticedefaultJSONResponse) VisitAcknowledgeReuseNoticeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseReuseNoticeRequestObject struct {
+	ChangeNoticeId openapi_types.UUID `json:"change_notice_id"`
+	Params         ReleaseReuseNoticeParams
+	Body           *ReleaseReuseNoticeJSONRequestBody
+}
+
+type ReleaseReuseNoticeResponseObject interface {
+	VisitReleaseReuseNoticeResponse(w http.ResponseWriter) error
+}
+
+type ReleaseReuseNotice201JSONResponse ChangeReleaseView
+
+func (response ReleaseReuseNotice201JSONResponse) VisitReleaseReuseNoticeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReleaseReuseNoticedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ReleaseReuseNoticedefaultJSONResponse) VisitReleaseReuseNoticeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateReuseRequestRequestObject struct {
 	Params CreateReuseRequestParams
 	Body   *CreateReuseRequestJSONRequestBody
@@ -11984,6 +12392,15 @@ type StrictServerInterface interface {
 	// SuspendRelianceLink Stop relying on a link, with a reason
 	// (POST /api/v1/reliance-links/{link_id}/suspend)
 	SuspendRelianceLink(ctx context.Context, request SuspendRelianceLinkRequestObject) (SuspendRelianceLinkResponseObject, error)
+	// ListReuseNotices Changes to what this institution relied on in a reuse, newest first
+	// (GET /api/v1/reuse-notices)
+	ListReuseNotices(ctx context.Context, request ListReuseNoticesRequestObject) (ListReuseNoticesResponseObject, error)
+	// AcknowledgeReuseNotice Record that the relier has dealt with a notice
+	// (POST /api/v1/reuse-notices/{change_notice_id}/acknowledgement)
+	AcknowledgeReuseNotice(ctx context.Context, request AcknowledgeReuseNoticeRequestObject) (AcknowledgeReuseNoticeResponseObject, error)
+	// ReleaseReuseNotice Collect the successor a SUPERSEDED notice offers
+	// (POST /api/v1/reuse-notices/{change_notice_id}/release)
+	ReleaseReuseNotice(ctx context.Context, request ReleaseReuseNoticeRequestObject) (ReleaseReuseNoticeResponseObject, error)
 	// CreateReuseRequest Reuse another institution's verification of a customer in your own app
 	// (POST /api/v1/reuse-requests)
 	CreateReuseRequest(ctx context.Context, request CreateReuseRequestRequestObject) (CreateReuseRequestResponseObject, error)
@@ -13973,6 +14390,93 @@ func (sh *strictHandler) SuspendRelianceLink(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SuspendRelianceLinkResponseObject); ok {
 		if err := validResponse.VisitSuspendRelianceLinkResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListReuseNotices operation middleware
+func (sh *strictHandler) ListReuseNotices(w http.ResponseWriter, r *http.Request, params ListReuseNoticesParams) {
+	var request ListReuseNoticesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListReuseNotices(ctx, request.(ListReuseNoticesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListReuseNotices")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListReuseNoticesResponseObject); ok {
+		if err := validResponse.VisitListReuseNoticesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AcknowledgeReuseNotice operation middleware
+func (sh *strictHandler) AcknowledgeReuseNotice(w http.ResponseWriter, r *http.Request, changeNoticeId openapi_types.UUID, params AcknowledgeReuseNoticeParams) {
+	var request AcknowledgeReuseNoticeRequestObject
+
+	request.ChangeNoticeId = changeNoticeId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AcknowledgeReuseNotice(ctx, request.(AcknowledgeReuseNoticeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AcknowledgeReuseNotice")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AcknowledgeReuseNoticeResponseObject); ok {
+		if err := validResponse.VisitAcknowledgeReuseNoticeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReleaseReuseNotice operation middleware
+func (sh *strictHandler) ReleaseReuseNotice(w http.ResponseWriter, r *http.Request, changeNoticeId openapi_types.UUID, params ReleaseReuseNoticeParams) {
+	var request ReleaseReuseNoticeRequestObject
+
+	request.ChangeNoticeId = changeNoticeId
+	request.Params = params
+
+	var body ReleaseReuseNoticeJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReleaseReuseNotice(ctx, request.(ReleaseReuseNoticeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReleaseReuseNotice")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReleaseReuseNoticeResponseObject); ok {
+		if err := validResponse.VisitReleaseReuseNoticeResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -57,6 +57,10 @@ const (
 	// released for a reuse request: the credential, the anchor commitment and
 	// the consent it acted on (ADR-030).
 	CtxReuseReceipt Context = "ukyc/reuse-receipt/v1"
+	// CtxChangeReceipt is uKYC's statement to a relier that the credential it
+	// relied on was replaced, and what it released in its place under the
+	// consent the relier already holds (Phase 2B step 10).
+	CtxChangeReceipt Context = "ukyc/change-receipt/v1"
 	// CtxVerificationAttestation is an institution stating that it verified
 	// one exact government-signed document and the person behind it (ADR-030).
 	// Signed by the institution's own credential_signing key, but under its own
@@ -121,7 +125,7 @@ var purposeContexts = map[Purpose][]Context{
 	PurposeInstitutionAdmin:    {CtxInstitutionCosign, CtxHPKEKeyBinding},
 	PurposeRegistryOps:         {CtxRegistryEntry, CtxRegistryCheckpoint, CtxAuditCheckpoint},
 	PurposeTrustLog:            {CtxIssuanceReceipt},
-	PurposePresentationBinding: {CtxPresentationReceipt, CtxReleaseAuthorization, CtxReuseReceipt},
+	PurposePresentationBinding: {CtxPresentationReceipt, CtxReleaseAuthorization, CtxReuseReceipt, CtxChangeReceipt},
 	PurposeTrustRoot:           {CtxRootCertification},
 	PurposeDocumentIssuer:      {CtxSourceDocument},
 	PurposeProviderResponse:    {CtxProviderResponse},

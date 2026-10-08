@@ -478,6 +478,9 @@ func (s *Service) Accept(ctx context.Context, tenantID, requestID uuid.UUID, v V
 		*anchorID, inst).Scan(&ref); err != nil {
 		return "", err
 	}
+	if err := s.rely(ctx, tenantID, requestID, ref); err != nil {
+		return "", err
+	}
 	if _, err := s.db.Exec(ctx, `UPDATE reuse_requests SET outcome = 'ACCEPTED', accepted_at = now()
 		WHERE request_id = $1 AND tenant_id = $2 AND outcome = 'RELEASED'`, requestID, tenantID); err != nil {
 		return "", err

@@ -14,6 +14,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/custody"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
+	"ukyc/services/api-gateway/internal/domain/institutionreuse"
 	"ukyc/services/api-gateway/internal/domain/kycchange"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
@@ -51,6 +52,9 @@ type sweeps struct {
 	governance *trust.Governance
 	// propagations dispatches change notifications and closes their windows.
 	propagations *kycchange.Propagations
+	// reuse tells reliers in institution custody that what they relied on
+	// changed (Phase 2B step 10).
+	reuse *institutionreuse.Service
 	// webhooks offers the notifications an institution asked to be told about.
 	// Nil where none are configured, and the job is then not scheduled.
 	webhooks *webhook.Deliveries
@@ -146,6 +150,9 @@ func jobs(unit time.Duration, s sweeps) []Job {
 			Job{Name: "link-closure", Every: 60 * unit, Run: func(ctx context.Context) (int, error) {
 				return s.links.CloseDue(ctx, s.app, s.tenants, batch)
 			}})
+	}
+	if s.reuse != nil {
+		all = append(all, Job{Name: "institution-change-propagation", Every: 2 * unit, Run: s.reuse.Propagate})
 	}
 	if s.propagations != nil {
 		// 18 §E and §F: the news is written where reliers read it, and the

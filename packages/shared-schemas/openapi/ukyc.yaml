@@ -980,6 +980,86 @@ paths:
                   relationship_ref: { type: string }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/reuse-notices:
+    get:
+      summary: Changes to what this institution relied on in a reuse, newest first
+      description: >-
+        When the issuing institution replaces, suspends or revokes the credential a relier accepted, uKYC gives
+        the relier a notice naming its own relationship reference. The issuer is not told who relies on it.
+      operationId: ListReuseNotices
+      parameters:
+        - name: pending
+          in: query
+          description: Only notices not yet released or acknowledged.
+          schema: { type: boolean }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        '200':
+          description: The notices
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [notices]
+                properties:
+                  notices:
+                    type: array
+                    items: { $ref: '#/components/schemas/ReuseNoticeView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/reuse-notices/{change_notice_id}/release:
+    post:
+      summary: Collect the successor a SUPERSEDED notice offers
+      description: >-
+        The issuing institution releases the successor credential, the exact government-signed document it
+        verified for the change, its attestation and the openings of the claims originally consented to,
+        sealed to the relier's new one-time key. uKYC signs a change receipt binding the predecessor, the
+        successor, the consent and the nonce. The relier verifies it itself, then acknowledges.
+      operationId: ReleaseReuseNotice
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - name: change_notice_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nonce, recipient_key]
+              properties:
+                nonce: { description: base64url, at least 16 bytes, never reused, type: string }
+                recipient_key: { description: A fresh one-time HPKE public key, type: string }
+      responses:
+        '201':
+          description: The outcome; with RELEASED, the sealed package and uKYC's change receipt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChangeReleaseView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/reuse-notices/{change_notice_id}/acknowledgement:
+    post:
+      summary: Record that the relier has dealt with a notice
+      description: >-
+        For a replacement, after the relier verified the successor; from then on it relies on the successor.
+        A suspension or revocation is acknowledged directly.
+      operationId: AcknowledgeReuseNotice
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - name: change_notice_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Acknowledged
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/review-tasks:
     get:
       summary: Review tasks this institution has been asked to answer, newest first
@@ -2396,6 +2476,29 @@ components:
         package: { description: The issuer's release, HPKE-sealed to the one-time key, type: object, additionalProperties: true }
         binding: { description: What the package is bound to, type: object, additionalProperties: true }
         reuse_receipt: { $ref: '#/components/schemas/SignedObject' }
+
+    ReuseNoticeView:
+      type: object
+      required: [change_notice_id, change_kind, state, relationship_ref, issuer_institution_id, purpose_code, created_at]
+      properties:
+        change_notice_id: { type: string, format: uuid }
+        change_kind: { type: string, enum: [SUPERSEDED, SUSPENDED, REVOKED] }
+        state: { type: string, enum: [PENDING, RELEASED, ACKNOWLEDGED] }
+        relationship_ref: { description: The relier's own pairwise reference, type: string }
+        issuer_institution_id: { type: string, format: uuid }
+        purpose_code: { type: string }
+        created_at: { type: string, format: date-time }
+
+    ChangeReleaseView:
+      type: object
+      required: [change_notice_id, outcome]
+      properties:
+        change_notice_id: { type: string, format: uuid }
+        outcome: { type: string, enum: [RELEASED, REFUSED] }
+        reason_code: { type: string }
+        package: { description: The issuer's release, HPKE-sealed to the one-time key, type: object, additionalProperties: true }
+        binding: { description: What the package is bound to, type: object, additionalProperties: true }
+        change_receipt: { $ref: '#/components/schemas/SignedObject' }
 
     ReviewTaskView:
       description: >-

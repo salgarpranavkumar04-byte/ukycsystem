@@ -715,6 +715,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		statuses: statuses, publisher: publisher, transfers: transfers, validator: validator, deliveries: deliveries,
 		links: links, app: app, pushes: pushes, revocations: revocations, epochs: epochs,
 		propagations: propagations,
+		reuse:        reuseService,
 	})
 	return svc, nil
 }

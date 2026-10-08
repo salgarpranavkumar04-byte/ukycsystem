@@ -172,8 +172,12 @@ func (c *Changes) affected(ctx context.Context, ch Change) ([]Affected, error) {
 	// any other reason is not: the issuer ended it, and a change does not
 	// resurrect what an issuer ended.
 	rows, err := c.db.Query(ctx, `
-		SELECT c.lineage_id, c.credential_id, c.signed_bytes
+		SELECT c.lineage_id, c.credential_id, COALESCE(c.signed_bytes, j.signing_object)
 		  FROM credentials c
+		  -- In institution custody the credential's bytes are the issuer's; the
+		  -- job kept what was signed, which states claim names and commitments,
+		  -- never values.
+		  JOIN issuance_jobs j ON j.issuance_job_id = c.issuance_job_id
 		 WHERE c.block_id = $1 AND c.tenant_id = $2 AND c.block_version < $3
 		   AND NOT EXISTS (SELECT 1 FROM credentials s WHERE s.supersedes = c.credential_id)
 		   AND (c.state IN ('ACTIVE', 'SUSPENDED') OR (c.state = 'REVOKED' AND $4 AND (

@@ -56,10 +56,13 @@ var bodies = map[string]any{
 	"POST /api/v1/notices/{notice_id}/acknowledge":                                  nil,
 	"POST /api/v1/evidence/{evidence_id}/invalidate":                                map[string]any{"reason_code": "REVIEWER_FINDING"},
 	"POST /api/v1/reuse-requests/{request_id}/acceptance":                           map[string]any{"accepted": true},
-	"POST /api/v1/review-tasks/{task_id}/resolve":                                   map[string]any{"resolution": "RELIANCE_UPHELD"},
-	"POST /api/v1/reliance-links/{link_id}/suspend":                                 map[string]any{"reason_code": "INTRUDER"},
-	"POST /api/v1/reliance-links/{link_id}/reinstate":                               map[string]any{"reason_code": "INTRUDER"},
-	"POST /api/v1/reliance-links/{link_id}/revoke":                                  map[string]any{"reason_code": "INTRUDER"},
+	"POST /api/v1/reuse-notices/{change_notice_id}/release": map[string]any{
+		"nonce": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "recipient_key": "AAAA"},
+	"POST /api/v1/reuse-notices/{change_notice_id}/acknowledgement": nil,
+	"POST /api/v1/review-tasks/{task_id}/resolve":                   map[string]any{"resolution": "RELIANCE_UPHELD"},
+	"POST /api/v1/reliance-links/{link_id}/suspend":                 map[string]any{"reason_code": "INTRUDER"},
+	"POST /api/v1/reliance-links/{link_id}/reinstate":               map[string]any{"reason_code": "INTRUDER"},
+	"POST /api/v1/reliance-links/{link_id}/revoke":                  map[string]any{"reason_code": "INTRUDER"},
 	"POST /api/v1/identity-blocks/{block_id}/changes": map[string]any{
 		"source": "CUSTOMER_REQUEST", "change_type": "ADDRESS_CHANGE", "claims": []string{"address"}},
 	"POST /api/v1/change-notifications/{notification_id}/acknowledge": map[string]any{
@@ -115,10 +118,11 @@ func TestEveryObjectRouteHidesAnotherTenantsResources(t *testing.T) {
 	// task to the institution asked to answer it.
 	evidence, task := ownedEvidenceAndTask(t, w, session)
 	reuseRequest := ownedReuseRequest(t, w)
-	owned := map[string]string{"evidence_id": evidence, "task_id": task, "request_id": reuseRequest, "session_id": session, "ovd_id": ovd, "block_id": block, "checkpoint_seq": "2", "key_id": key,
+	changeNotice := ownedChangeNotice(t, w, credential)
+	owned := map[string]string{"evidence_id": evidence, "task_id": task, "request_id": reuseRequest, "change_notice_id": changeNotice, "session_id": session, "ovd_id": ovd, "block_id": block, "checkpoint_seq": "2", "key_id": key,
 		"job_id": job, "credential_id": credential, "presentation_id": transferID, "notice_id": notice,
 		"link_id": link, "change_id": change, "notification_id": notification, "endpoint_id": endpoint}
-	absent := map[string]string{"evidence_id": uuid.NewString(), "task_id": uuid.NewString(), "request_id": uuid.NewString(), "session_id": uuid.NewString(), "ovd_id": uuid.NewString(), "block_id": uuid.NewString(),
+	absent := map[string]string{"evidence_id": uuid.NewString(), "task_id": uuid.NewString(), "request_id": uuid.NewString(), "change_notice_id": uuid.NewString(), "session_id": uuid.NewString(), "ovd_id": uuid.NewString(), "block_id": uuid.NewString(),
 		"checkpoint_seq": "999999", "key_id": uuid.NewString() + ".credential_signing.v1", "job_id": uuid.NewString(),
 		"credential_id": uuid.NewString(), "presentation_id": uuid.NewString(), "notice_id": uuid.NewString(),
 		"link_id": uuid.NewString(), "change_id": uuid.NewString(),
@@ -238,6 +242,41 @@ func ownedReuseRequest(t *testing.T, w *world) string {
 		t.Fatalf("insert reuse request: %v", err)
 	}
 	return id.String()
+}
+
+// ownedChangeNotice is a change notice for a reliance this world's institution
+// holds on a credential, written directly: what an intruder must not be able
+// to collect or acknowledge.
+func ownedChangeNotice(t *testing.T, w *world, credential string) string {
+	t.Helper()
+	ctx := context.Background()
+	anchor, request, reliance, notice := uuid.New(), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7()), uuid.Must(uuid.NewV7())
+	ref := "rel_" + uuid.NewString()
+	issuer := w.stack.IssuingTenant(t, false)
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO identity_anchors (anchor_id) VALUES ($1)`, []any{anchor}},
+		{`INSERT INTO reuse_requests (request_id, tenant_id, relier_institution_id, purpose_code, requested_claims,
+			consent_artefact_digest, outcome, credential_id, anchor_id, issuer_institution_id)
+			VALUES ($1,$2,$3,'ACCOUNT_OPENING','{subject_token}',$4,'ACCEPTED',$5,$6,$7)`,
+			[]any{request, w.tenant.ID, w.tenant.InstitutionID, make([]byte, 32), credential, anchor, issuer.InstitutionID}},
+		{`INSERT INTO anchor_relationships (relationship_ref, anchor_id, institution_id, tenant_id, reuse_request_id)
+			VALUES ($1,$2,$3,$4,$5)`, []any{ref, anchor, w.tenant.InstitutionID, w.tenant.ID, request}},
+		{`INSERT INTO institution_reliances (reliance_id, tenant_id, relier_institution_id, issuer_institution_id,
+			relationship_ref, reuse_request_id, lineage_id, credential_id, purpose_code, claims, consent_artefact_digest)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'ACCOUNT_OPENING','{subject_token}',$9)`,
+			[]any{reliance, w.tenant.ID, w.tenant.InstitutionID, issuer.InstitutionID, ref, request, uuid.New(), credential,
+				make([]byte, 32)}},
+		{`INSERT INTO institution_change_notices (notice_id, reliance_id, tenant_id, change_kind, predecessor_credential_id)
+			VALUES ($1,$2,$3,'REVOKED',$4)`, []any{notice, reliance, w.tenant.ID, credential}},
+	} {
+		if _, err := w.stack.Pool.Exec(ctx, q.sql, q.args...); err != nil {
+			t.Fatalf("change notice fixture: %v", err)
+		}
+	}
+	return notice.String()
 }
 
 // ownedEvidenceAndTask is one of the session's findings, and a review task

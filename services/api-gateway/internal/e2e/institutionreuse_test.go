@@ -44,7 +44,7 @@ func TestReuseAsSpecified(t *testing.T) {
 	apex := s.IssuingTenant(t, false)
 	agents.Add(t, apex.InstitutionID, "dev", apex.CredentialKey, apex.StatusKey)
 	person := "reuse-" + uuid.NewString()[:8]
-	credID, _ := s.Issued(t, apex, person)
+	credID, blockID := s.Issued(t, apex, person)
 	must(t, s.Publish(t, apex.ID))
 
 	// Nova: control of the identity now, a fresh short video, a nonce, a
@@ -145,5 +145,71 @@ func TestReuseAsSpecified(t *testing.T) {
 	must(t, err)
 	if len(ref) < 10 || ref[:4] != "rel_" {
 		t.Fatalf("relationship reference %q", ref)
+	}
+
+	// Step 10 — Apex re-verifies after a KYC change and re-issues. Nova is told,
+	// collects the successor from Apex sealed to a new one-time key, and checks
+	// it continues what it relied on. Apex is never told who relies on it.
+	changed := "changed-" + uuid.NewString()[:8]
+	s.Change(t, apex, blockID, "CONTACT_CHANGE", "subject_token", testenv.AsPerson(changed))
+	s.Sign(t, apex.ID)
+	s.Follow(t, apex.ID)
+	must(t, s.Publish(t, apex.ID))
+	if n, err := svc.Propagate(ctx); err != nil || n != 1 {
+		t.Fatalf("propagate: %d notices, %v", n, err)
+	}
+	notices, err := svc.Notices(ctx, nova.ID, true, 10)
+	must(t, err)
+	if len(notices) != 1 || notices[0].Kind != institutionreuse.ChangeSuperseded || notices[0].RelationshipRef != ref {
+		t.Fatalf("notices %+v", notices)
+	}
+	pub2, priv2, err := hpke.GenerateKey()
+	must(t, err)
+	key2, err := hpke.MarshalPublicKey(pub2)
+	must(t, err)
+	nonce2 := make([]byte, 32)
+	_, _ = rand.Read(nonce2)
+	ch, err := svc.ReleaseChange(ctx, institutionreuse.ChangeRequest{TenantID: nova.ID, NoticeID: notices[0].NoticeID,
+		Nonce: nonce2, RecipientKey: key2})
+	must(t, err)
+	if ch.Outcome != institutionreuse.OutcomeReleased {
+		t.Fatalf("change release: %s %s", ch.Outcome, ch.Reason)
+	}
+	var successorList string
+	must(t, s.Pool.QueryRow(ctx, `SELECT status_list_id FROM credentials WHERE supersedes = $1`, credID).Scan(&successorList))
+	list2, err := credential.LatestList(ctx, s.Pool, apex.InstitutionID, successorList)
+	must(t, err)
+	changeIn := verifier.ChangeInput{AudienceInstitutionID: nova.InstitutionID.String(), PredecessorCredential: got.Credential,
+		ConsentArtefact: consent, Nonce: nonce2, OneTimeKey: priv2, Package: ch.Package,
+		Binding: ch.Binding, ReceiptSigned: ch.Receipt.SignedBytes, ReceiptSig: ch.Receipt.Bytes,
+		StatusListSigned: list2.SignedBytes, StatusListSig: list2.Signature}
+	// A verifier holds the registry head it accepted; this test hands it a whole
+	// new snapshot rather than the increment a relier fetches, so it starts one.
+	snap = s.Snapshot(t)
+	v, err = verifier.New(verifier.Config{Environment: "dev"})
+	must(t, err)
+	if r := v.VerifyChange(changeIn, snap); !r.Accepted || r.Claims["subject_token"] != changed {
+		t.Fatalf("Nova refused a genuine successor: %v", r.ReasonCodes)
+	}
+	for name, mutate := range map[string]func(*verifier.ChangeInput){
+		"another nonce":        func(i *verifier.ChangeInput) { i.Nonce = []byte("not-the-nonce-nova-sent") },
+		"another consent":      func(i *verifier.ChangeInput) { i.ConsentArtefact = []byte(`{}`) },
+		"another predecessor":  func(i *verifier.ChangeInput) { i.PredecessorCredential = []byte(`{"payload":{}}`) },
+		"another audience":     func(i *verifier.ChangeInput) { i.AudienceInstitutionID = apex.InstitutionID.String() },
+		"the original package": func(i *verifier.ChangeInput) { i.Package, i.Binding, i.OneTimeKey = res.Package, res.Binding, priv },
+	} {
+		broken := changeIn
+		mutate(&broken)
+		if r := v.VerifyChange(broken, snap); r.Accepted {
+			t.Errorf("change with %s: accepted", name)
+		}
+	}
+	if again, err := svc.ReleaseChange(ctx, institutionreuse.ChangeRequest{TenantID: nova.ID, NoticeID: notices[0].NoticeID,
+		Nonce: nonce2, RecipientKey: key2}); err != nil || again.Reason != institutionreuse.ReasonNoticeNotReleasable {
+		t.Fatalf("a notice released twice: %+v %v", again, err)
+	}
+	must(t, svc.Acknowledge(ctx, nova.ID, notices[0].NoticeID))
+	if n, err := svc.Propagate(ctx); err != nil || n != 0 {
+		t.Fatalf("after acknowledgement: %d new notices, %v", n, err)
 	}
 }

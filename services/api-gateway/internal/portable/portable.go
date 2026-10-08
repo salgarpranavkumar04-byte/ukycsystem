@@ -321,6 +321,7 @@ func ParsePayload(raw []byte) (Payload, error) {
 const (
 	ReleaseAuthorizationHeaderType = "ReleaseAuthorization"
 	ReuseReceiptHeaderType         = "ReuseReceipt"
+	ChangeReceiptHeaderType        = "ChangeReceipt"
 )
 
 // ReleaseAuthorizationPayload is uKYC asking an issuing institution to release
@@ -362,6 +363,27 @@ type ReuseReceiptPayload struct {
 	ReleasedClaims        []string `json:"released_claims"`
 	AuthorizationExpires  string   `json:"authorization_expires_at"`
 	IssuedAt              string   `json:"issued_at"`
+}
+
+// ChangeReceiptPayload is uKYC's signed account of a change released to a
+// relier (Phase 2B step 10): the credential it relied on, its successor in the
+// same lineage, and what was released under the consent the relier holds. The
+// relier compares every field with what it holds and what it opened.
+type ChangeReceiptPayload struct {
+	NoticeID                    string   `json:"notice_id"`
+	AudienceInstitutionID       string   `json:"audience_institution_id"`
+	IssuerInstitutionID         string   `json:"issuer_institution_id"`
+	PurposeCode                 string   `json:"purpose_code"`
+	PredecessorCredentialDigest string   `json:"predecessor_credential_digest"`
+	CredentialDigest            string   `json:"credential_digest"`
+	AttestationDigest           string   `json:"attestation_digest"`
+	AnchorCommitment            string   `json:"anchor_commitment"`
+	DocumentDigest              string   `json:"document_digest"`
+	ConsentArtefactDigest       string   `json:"consent_artefact_digest"`
+	NonceDigest                 string   `json:"nonce_digest"`
+	ReleasedClaims              []string `json:"released_claims"`
+	AuthorizationExpires        string   `json:"authorization_expires_at"`
+	IssuedAt                    string   `json:"issued_at"`
 }
 
 // VerificationAttestationHeaderType is the attestation's header type.

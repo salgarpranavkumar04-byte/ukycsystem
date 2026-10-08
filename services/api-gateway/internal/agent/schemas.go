@@ -48,6 +48,8 @@ var schemas = map[signing.Context]schema{
 	signing.CtxReleaseAuthorization: {typ: portable.ReleaseAuthorizationHeaderType, modes: []Mode{ModeTrust},
 		check: checkReleaseAuthorization},
 	signing.CtxReuseReceipt: {typ: portable.ReuseReceiptHeaderType, modes: []Mode{ModeTrust}, check: checkReuseReceipt},
+	signing.CtxChangeReceipt: {typ: portable.ChangeReceiptHeaderType, modes: []Mode{ModeTrust},
+		check: checkChangeReceipt},
 	signing.CtxVerificationAttestation: {typ: portable.VerificationAttestationHeaderType, modes: []Mode{ModeInstitution},
 		check: checkVerificationAttestation},
 }
@@ -133,6 +135,34 @@ func checkReuseReceipt(_ Config, payload json.RawMessage) error {
 		"attestation_digest": p.AttestationDigest, "document_digest": p.DocumentDigest,
 		"control_document_digest": p.ControlDocumentDigest, "consent_artefact_digest": p.ConsentArtefactDigest,
 		"nonce_digest": p.NonceDigest, "capture_digest": p.CaptureDigest} {
+		if err := digest32(field, d); err != nil {
+			return err
+		}
+	}
+	return timestamp("issued_at", p.IssuedAt)
+}
+
+// checkChangeReceipt checks uKYC's change receipt: its notice and both
+// institutions are named, both credentials and every bound artefact are
+// digests.
+func checkChangeReceipt(_ Config, payload json.RawMessage) error {
+	var p portable.ChangeReceiptPayload
+	if err := strict(payload, &p); err != nil {
+		return err
+	}
+	for field, id := range map[string]string{"notice_id": p.NoticeID, "audience_institution_id": p.AudienceInstitutionID,
+		"issuer_institution_id": p.IssuerInstitutionID} {
+		if _, err := uuid.Parse(id); err != nil {
+			return fmt.Errorf("agent: %s is not a uuid", field)
+		}
+	}
+	if !entryTypePattern.MatchString(p.PurposeCode) || len(p.ReleasedClaims) == 0 {
+		return errors.New("agent: a change receipt names its purpose and the claims released")
+	}
+	for field, d := range map[string]string{"predecessor_credential_digest": p.PredecessorCredentialDigest,
+		"credential_digest": p.CredentialDigest, "anchor_commitment": p.AnchorCommitment,
+		"attestation_digest": p.AttestationDigest, "document_digest": p.DocumentDigest,
+		"consent_artefact_digest": p.ConsentArtefactDigest, "nonce_digest": p.NonceDigest} {
 		if err := digest32(field, d); err != nil {
 			return err
 		}
