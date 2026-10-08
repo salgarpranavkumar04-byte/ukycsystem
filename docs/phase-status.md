@@ -1,9 +1,14 @@
 # uKYC — Project Phase Status
 
-_Last updated: 2026-10-08 — **Phase 2 BUILD COMPLETE; Gate 2 awaiting product-owner acceptance.** All nine
+_Last updated: 2026-10-08 — **Gate 2 PASSED 2026-10-08** by the product owner's explicit acceptance; item
+4's open parts (gateway digest keyring on disk, OpenBao policies between core and agent tokens) moved to
+Phase 6. **Phase 2B (Institution Custody & Institution-Driven Reuse) inserted before Phase 3 and IN
+PROGRESS** — scope, decisions and ADR-027–030 in `docs/phase-2b/`. Previously: **Phase 2 BUILD COMPLETE.** All nine
 epics are built (P2.1 finished today: signing agents sign in OpenBao), `verify.sh` is green and all five
 drills pass; the Gate 2 assessment is under "Phase 2 — Gate 2 readiness" below, with the items that are
-open named. Earlier history follows. — **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** by product-owner acceptance.
+open named. **A target architecture — institution-held custody, identity anchor, institution-driven reuse,
+no holder app — is PROPOSED, not approved:** `docs/target-architecture/`. Earlier history follows.
+— **Phase 1A COMPLETE: Gate 1A passed 2026-09-18** by product-owner acceptance.
 **Phase 1B IN PROGRESS: Sprint 1.4 (P1.6, trust registry and signing agents) complete and pushed; its PR
 and CI are pending.** Plan and review in `docs/phase-1/sprint-1.4-plan.md`. **Sprint 1.5 (P1.7 issuance,
 P1.8 verifier) built: all 8 batches committed locally, reviewed against the design; not yet pushed**, plan,
@@ -40,7 +45,8 @@ Phase 0 — Foundations                          COMPLETE (gate passed 2026-09-1
 Phase 1A — Core Onboarding Skeleton            COMPLETE (gate passed 2026-09-18)
 Phase 1B — Reusable Credential Core            COMPLETE (gate passed 2026-10-02)
                                                P1.12 deferred to after Phase 6
-Phase 2 — Core Hardening                       BUILT; Gate 2 awaiting acceptance (2026-10-08)
+Phase 2 — Core Hardening                       COMPLETE (gate passed 2026-10-08)
+Phase 2B — Institution Custody & Reuse         IN PROGRESS (from 2026-10-08; ADR-027–030)
 Phase 3 — AI/ML Platform                       LOCKED
 Phase 4 — Mock Ecosystem                       LOCKED
 Phase 5 — Trust Mesh + Consortium Ledger       LOCKED
@@ -1183,10 +1189,33 @@ binaries against a throwaway database: trust-registry 26, issuance 23, transfer 
 | 9 | Threat model re-walked (TH-14, 16, 17, 19, 20, 21) | **Met** | TH-14, TH-17 → IMPLEMENTED; the rest PARTIAL with what remains and its phase; `designcheck` green |
 | 10 | `verify.sh` green, drills green, per-batch check under a minute | **Met** | Runs above. Both E2E-03 and the trust-registry drill had to learn the rotation delay set in `6c6a5a7`, which had never been through a full run |
 | 11 | Docs as-built; R-18, R-21, R-23, R-24 closed or re-recorded | **Met** | Risk register and §41.7 updated; R-23 closed on OD-26's unit-test evidence |
-| 12 | Explicit acceptance by the product owner | **Pending** | Includes confirming OD-26, and deciding whether item 4's open parts block Gate 2 or move to Phase 6 |
+| 12 | Explicit acceptance by the product owner | **Met 2026-10-08** | Accepted; item 4's open parts moved to Phase 6. OD-26 stands as unit-test evidence |
 
 **Not verified on this machine:** the OpenBao service in CI and compose (no Docker here). The first CI
 run on the pushed branch is that check.
+
+## Target Architecture — Accepted as Phase 2B (2026-10-08)
+
+The product owner set a new direction: institutions hold their customers' documents, videos, claims and
+credentials; uKYC becomes the identity/trust network layer; no holder or wallet app; reuse is
+institution-driven and verified against both the government/source signature and the original
+institution's signature.
+
+- [x] Read-only audit of the current code against that target: `docs/target-architecture/01-audit.md`.
+      Verdict: **currently a different design** — hosted custody, encrypted and tenant-scoped, but
+      platform-stored and platform-keyed. It also found that a relier cannot re-verify a government
+      signature today (the document commitment covers a platform HMAC, and government keys are never
+      written to the registry).
+- [x] Migration plan: `docs/target-architecture/02-migration-plan.md` — 13 steps, additive first, no
+      registry redesign, legacy records readable throughout, nothing deleted before a verified export.
+- [x] **OD-1: roadmap amended and ADRs written (2026-10-08).** Phase 2B inserted before Phase 3;
+      ADR-027–030 in `docs/phase-2b/adr/`. Product-owner notes: initial KYC documents come in through
+      `/ovd-sources` (uKYC pulls from the government source); at reuse the relier checks the digital
+      signatures of both the government and the institution that verified the person. Original text: The plan pulls Phase 4 (mock institutions) and Phase 5
+      (identity resolution, cross-institution reuse) ahead of Phase 3, which the phase rule does not
+      allow without the product owner's explicit re-sequencing. Nothing in it is built until Gate 2 is
+      accepted and that decision is made.
+- [ ] OD-2 … OD-14, listed in the plan's §25.
 
 ## Decisions Log
 

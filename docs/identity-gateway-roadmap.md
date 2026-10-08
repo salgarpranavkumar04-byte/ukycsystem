@@ -27,7 +27,8 @@ So: you'll act as both roles sequentially, but the contract boundary in `/packag
 | 1A | Core onboarding skeleton (single institution) | 0 | End-to-end single-institution flow with stand-ins, hard gates, `score-stub-v0`, encrypted versioned Identity Block, hash-chained audit |
 | 1B | Reusable credential core (simulated institutions) | 1A | Bank A signs, Bank B verifies via trust registry + status list, consented single-capture holder verification, delivery, reliance links |
 | 2 | Core hardening | 1B | Key custody outside the host (OpenBao), HPKE delivery, WebAuthn holder binding, webhooks, step-up, observability, threat model v1 mapped to code |
-| 3 | AI/ML platform | 2 | Real liveness, document AI, matching feed real scoring features |
+| 2B | Institution custody & institution-driven reuse | 2 | Institutions hold documents, videos, claims and credentials; uKYC holds anchors, commitments and metadata; a relier reuses only after verifying the government signature, the original institution's signature, the uKYC anchor and status — no holder app |
+| 3 | AI/ML platform | 2B | Real liveness, document AI, matching feed real scoring features |
 | 4 | Mock ecosystem | 3 | Adversarial test harness Core+ML survive |
 | 5 | Multi-institution trust mesh + ledger | 4 | Cross-institution reuse + consent, privacy-preserving |
 | 6 | Production ops & scale | 5 | Deployed, measured, DR-tested, legally reviewed |
@@ -44,6 +45,16 @@ Phases 0–3 are where most of the "does this system actually work" risk lives. 
 > [`docs/phase-1/16-phase-boundaries-and-roadmap.md`](phase-1/16-phase-boundaries-and-roadmap.md) and
 > [`ADR-001`](phase-1/adr/ADR-001-advanced-phase-1-core.md). The full architecture is in
 > [`docs/phase-1/`](phase-1/README.md).
+
+> **Amendment (2026-10-08, product-owner decision; ADR-027 – ADR-030).** A new **Phase 2B — Institution
+> Custody & Institution-Driven Reuse** is inserted between Phase 2 and Phase 3. Institutions become the
+> holders of their customers' KYC data and credentials; uKYC becomes the identity and trust layer; the
+> holder channel is frozen for new flows. Two narrow items move earlier by explicit decision: **mock
+> institution nodes** (from Phase 4, only as far as Phase 2B needs separate institutions to exist) and
+> **identity resolution with cross-institution reuse** (from Phase 5, without any ledger — the consortium
+> ledger and multi-party governance stay in Phase 5). The trust registry is not redesigned. Plan and
+> audit: [`docs/target-architecture/`](target-architecture/README.md); phase scope:
+> [`docs/phase-2b/`](phase-2b/README.md).
 
 ---
 
