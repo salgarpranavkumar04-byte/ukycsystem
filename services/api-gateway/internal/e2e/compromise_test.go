@@ -140,6 +140,17 @@ func TestE2E03AKeyCompromiseSuspectsItsWindowAndSparesHistory(t *testing.T) {
 		t.Fatalf("a compromised key vouched for its successor's continuity: %v", err)
 	}
 	replacement := s.RegisterKey(t, issuer.InstitutionID, issuer.Admin, signing.PurposeCredentialSigning, 2, nil)
+	// And it waits (P2.9): an emergency replacement activates only after the
+	// registry has moved on by the delay it was registered under, so a stolen
+	// admin key cannot install a successor and use it in the same breath.
+	err = s.Governance.ActivateKey(ctx, trust.KeyDecisionRequest{KeyID: replacement.KeyID(),
+		Principal: "prin_testenv-governance", CommandID: uuid.NewString()})
+	if reasonOf(err) != trust.ReasonRotationDelay {
+		t.Fatalf("an emergency replacement activated at once: %v", err)
+	}
+	// The registry moves on the way it does in life — another institution
+	// joins — and the replacement may then be activated.
+	s.IssuingTenant(t, false)
 	s.ActivateKey(t, replacement.KeyID())
 	agents.Add(t, issuer.InstitutionID, "dev", replacement, issuer.StatusKey)
 

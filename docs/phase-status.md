@@ -910,11 +910,46 @@ signature to another presentation, because the thing being approved *is* the cha
       - Tested: the judgement table on its own, including a large issuer's ordinary day and a small
         one's emptied book, and the counting query run against a real database so a schema change is
         caught rather than discovered by the job failing quietly at three in the morning.
-- [ ] **P2.9 remainder:** epoch KEKs (R-18), retention configuration, R-23/R-24. **Quorum approvals
-      are Phase 5**, not Phase 2: the P2.9 line reads "rotation-delay and quorum enforcement", but
-      06 §21 assigns quorum to consortium governance in Phase 5. Recorded rather than built early. **Quorum approvals are Phase 5**, not Phase 2: the P2.9 line reads
-      "rotation-delay and quorum enforcement", but 06 §21 assigns quorum to consortium governance in
-      Phase 5. Recorded rather than built early.
+- [x] **P2.9 complete (2026-10-08) — the last four of Phase 1B's debts.** Built under the
+      compressed discipline, at the product owner's direction to finish the build in one day:
+      `scripts/check.sh` per item, a few targeted tests where a step was destructive or uncertain, and
+      `verify.sh` once at the end. **Quorum approvals are Phase 5**, not Phase 2: the P2.9 line reads
+      "rotation-delay and quorum enforcement", but 06 §21 assigns quorum to consortium governance.
+      Recorded rather than built early.
+      - **R-24, evidence invalidation and its review task** (`37324ab`). An institution withdraws its
+        own finding (`POST /api/v1/evidence/{evidence_id}/invalidate`, reviewer role, one of four reason
+        codes). The router now consumes the evidence topic: on `EvidenceInvalidated` it tells every
+        relier whose link basis names the finding — all five kinds of finding are searched — and opens
+        a `RELIANCE_REVIEW` task in that relier's tenant about its own link, plus a `DECISION_REVIEW`
+        task for the recording institution about the session that consumed it. **Nothing is suspended
+        or reversed automatically**: the evidence machine's own doc calls it a judgement, not a
+        cascade, and one bad provider severing every link that ever used it is the larger harm. Tasks
+        are answered `RELIANCE_UPHELD` or `RELIANCE_WITHDRAWN` over `/api/v1/review-tasks`; the answer
+        is audited in the recipient's chain and never rewritten. Migration 000048. The design checks
+        caught three conventions on the way: a constraint ending `_known` is read as a state machine's,
+        new subject columns need a PII review entry, and the BOLA suite needs an owned object for every
+        object route.
+      - **§41.7 retention as configuration** (`0c6685f`). `retention_period_days`, `retain_rejected`
+        and `rejected_retention_days` are policy keys, validated at load (`retain_rejected` without a
+        period is refused), defaults in `policy.DefaultRetention`. A block's retention clock uses its
+        institution's own period. Two sweeps settle what Phase 1 left undecided — a rejected, expired
+        or cancelled session's raw material sat `STAGED_ENCRYPTED` for ever; it is now kept until a
+        date or purged — and schedule the purge of kept material whose date has passed. The periods
+        still need legal review (Phase 6).
+      - **R-18, epoch KEKs** (`45028a8`). Each KEK version is an epoch. The `kek-epochs` job turns it
+        every 30 days, rewraps live DEKs forward (conditional on the version read, so a key destroyed
+        meanwhile stays destroyed), marks a version drained when nothing live uses it, and destroys it
+        35 days after that — the backup window — via the keyring's files or OpenBao's
+        `min_decryption_version` and `trim`. A destroyed DEK is never rewrapped, so its copies in
+        backups and WAL die with their epoch. `kek_epochs` (migration 000049) records when each epoch
+        started, drained and was retired. **A test earned its place:** OpenBao refuses to trim until
+        `min_encryption_version` is raised too, which the transit test found before the job did.
+        Both providers are tested: the carried-forward key still opens, the left-behind one does not.
+      - **R-23, minimal disclosure** (`82dda6d`), on unit-test evidence (**OD-26**, see the Decisions
+        Log). The two selection points become `DisclosableClaims` and `SelectDisclosed` and are tested
+        on a four-claim credential with a strict-subset request: only those claims are delivered, each
+        opens its own commitment, the withheld ones cannot be opened with any delivered salt, a claim
+        below the relier's assurance refuses the request, and nothing absent is invented.
 - [x] **P2.2 HPKE push delivery.** The relier is sent the package instead of collecting it — and can
       still collect it, whatever the push does.
       - **The crypto** (`internal/crypto/hpke`, RFC 9180 via `cloudflare/circl`, to the §22.11
@@ -1159,6 +1194,11 @@ failed eventually on CI or on a demo machine for no visible reason.
     replacing it; the biometric capture may be skipped only when the passkey required on-device user
     verification. Replacing it outright would let a stolen unlocked phone present a credential, and for
     KYC the presence of a *person* is the point. This keeps §18.2's outcome matrix intact.
+  - **OD-26 — minimal disclosure evidence (2026-10-08, pending explicit confirmation):** accepted
+    as **unit-test evidence** rather than extending the signed-document stand-in to carry a name and
+    date of birth. Taken as the default when the product owner asked for P2.9 to be finished in one
+    day, and stated to them before the work started; the alternative remains open for Phase 4's mock
+    ecosystem. Gate 2 acceptance should confirm or overturn it.
   - **OD-26 — minimal disclosure (R-23):** deferred to Phase 4 with the mock ecosystem. Extending the
     signed-document stand-in touches signed fixtures and the drill catalogue, which is not a 5-day
     change; R-23 stands recorded, and E2E-02's assertion D still fails the day a credential grows.
