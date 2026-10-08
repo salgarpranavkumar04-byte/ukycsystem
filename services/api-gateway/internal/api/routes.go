@@ -137,8 +137,24 @@ var Routes = map[string]RouteSpec{
 	"POST /api/v1/holder/sessions/current/captures":             {Holder: transfer.ScopeSelected, Idempotent: true},
 	"POST /api/v1/holder/sessions/current/consent:revoke":       {Holder: transfer.ScopeVerifiedHolder, Idempotent: true},
 	"POST /api/v1/holder/sessions/current/consent:withdraw":     {Holder: transfer.ScopeVerifiedHolder, Idempotent: true},
+	// The holder's own history, and the one thing they can do about it.
+	"GET /api/v1/holder/sessions/current/consents": {Holder: transfer.ScopeVerifiedHolder},
+	"POST /api/v1/holder/reliance-challenges":      {Holder: transfer.ScopeVerifiedHolder, Idempotent: true},
 	// The development holder page itself, which is no API operation.
 	HolderPageRoute: {Public: true},
+
+	// §34.2 G: a relier's own reliance graph. No traversal, no counts: its own
+	// links for its own block, and one of its own links.
+	"GET /api/v1/reliance-links":                    {Action: authz.ActionLinkRead},
+	"GET /api/v1/reliance-links/{link_id}":          {Action: authz.ActionLinkRead, Object: true},
+	"POST /api/v1/reliance-links/{link_id}/suspend": {Action: authz.ActionLinkLifecycle, Idempotent: true, Object: true},
+	"POST /api/v1/reliance-links/{link_id}/reinstate": {Action: authz.ActionLinkLifecycle, Idempotent: true,
+		Object: true},
+	"POST /api/v1/reliance-links/{link_id}/revoke": {Action: authz.ActionLinkLifecycle, Idempotent: true, Object: true},
+
+	// §34.2 G: notices are pulled, and acknowledged by their recipient.
+	"GET /api/v1/notices":                          {Action: authz.ActionNoticeRead},
+	"POST /api/v1/notices/{notice_id}/acknowledge": {Action: authz.ActionNoticeAck, Idempotent: true, Object: true},
 
 	"GET /api/v1/audit/checkpoints/latest":                        {Action: authz.ActionCheckpointRead},
 	"POST /api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge": {Action: authz.ActionCheckpointAck, Idempotent: true, Object: true},

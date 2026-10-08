@@ -27,9 +27,11 @@ func (h *Handlers) sessionView(ctx context.Context, c caller, sessionID uuid.UUI
 		reviewDue   *time.Time
 	)
 	err := h.deps.DB.QueryRow(ctx, `
-		SELECT session_id, session_type, subtype, state, block_id, check_plan_version, expires_at, review_due_at
+		SELECT session_id, session_type, subtype, state, block_id, transfer_session_id, check_plan_version,
+		       expires_at, review_due_at
 		  FROM verification_sessions WHERE session_id = $1 AND tenant_id = $2`, sessionID, c.TenantID).
-		Scan(&v.SessionId, &sessionType, &subtype, &v.State, &v.BlockId, &v.CheckPlanVersion, &v.ExpiresAt, &reviewDue)
+		Scan(&v.SessionId, &sessionType, &subtype, &v.State, &v.BlockId, &v.TransferSessionId, &v.CheckPlanVersion,
+			&v.ExpiresAt, &reviewDue)
 	if isNoRows(err) {
 		return v, notFound("session " + sessionID.String())
 	}
@@ -61,6 +63,8 @@ func waitingFor(s verification.State) *string {
 	switch s {
 	case verification.StateCreated:
 		return ptr(onboarding.WaitingForDocument)
+	case verification.StateReuseEvidencePending, verification.StateReuseEvidenceVerified:
+		return ptr(onboarding.WaitingForChecks)
 	case verification.StateDocumentVerified:
 		return ptr(onboarding.WaitingForCapture)
 	case verification.StateDocumentPending, verification.StateLivenessPending, verification.StateIdentityPending,
@@ -72,16 +76,39 @@ func waitingFor(s verification.State) *string {
 	return nil
 }
 
+// reuseSubtype reports whether a subtype opens a reuse session.
+func reuseSubtype(s generated.CreateVerificationSessionRequestSubtype) bool {
+	return s == generated.CreateVerificationSessionRequestSubtypeCLAIMS ||
+		s == generated.CreateVerificationSessionRequestSubtypeLINKONLY
+}
+
 // CreateVerificationSession implements the generated interface.
 func (h *Handlers) CreateVerificationSession(ctx context.Context, req generated.CreateVerificationSessionRequestObject) (generated.CreateVerificationSessionResponseObject, error) {
 	c, err := h.caller(ctx)
 	if err != nil {
 		return nil, err
 	}
-	created, err := h.deps.Orchestrator.CreateSession(ctx, onboarding.CreateRequest{
-		TenantID: c.TenantID, InstitutionID: c.institutionID, Subtype: string(req.Body.Subtype), BlockID: req.Body.BlockId,
-		Principal: c.AuditID(), CommandID: c.command(req.Params.IdempotencyKey, "create-session"),
-	})
+	var created onboarding.Created
+	if reuseSubtype(req.Body.Subtype) {
+		// A reuse session decides on a delivery this institution collected, so
+		// it names that delivery rather than a document of its own.
+		if req.Body.TransferSessionId == nil {
+			return nil, fsm.PreconditionFailed("TRANSFER_REQUIRED", "a %s session names the delivery it onboards on", req.Body.Subtype)
+		}
+		created, err = h.deps.Orchestrator.CreateReuseSession(ctx, onboarding.ReuseRequest{
+			TenantID: c.TenantID, InstitutionID: c.institutionID, TransferID: *req.Body.TransferSessionId,
+			Subtype: string(req.Body.Subtype), BlockID: req.Body.BlockId, Principal: c.AuditID(),
+			CommandID: c.command(req.Params.IdempotencyKey, "create-session"),
+		})
+	} else {
+		if req.Body.TransferSessionId != nil {
+			return nil, fsm.PreconditionFailed("TRANSFER_NOT_EXPECTED", "a %s session onboards on documents, not on a delivery", req.Body.Subtype)
+		}
+		created, err = h.deps.Orchestrator.CreateSession(ctx, onboarding.CreateRequest{
+			TenantID: c.TenantID, InstitutionID: c.institutionID, Subtype: string(req.Body.Subtype), BlockID: req.Body.BlockId,
+			Principal: c.AuditID(), CommandID: c.command(req.Params.IdempotencyKey, "create-session"),
+		})
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -6,8 +6,9 @@ and CI are pending.** Plan and review in `docs/phase-1/sprint-1.4-plan.md`. **Sp
 P1.8 verifier) built: all 8 batches committed locally, reviewed against the design; not yet pushed**, plan,
 review and retrospective in `docs/phase-1/sprint-1.5-plan.md`. **Sprint 1.6 (P1.9 holder channel and consent,
 P1.10 transfer) complete (2026-09-26)**, review, design pass and retrospective in
-`docs/phase-1/sprint-1.6-plan.md`. Next: Sprint 1.7 (P1.11 reuse onboarding and reliance links, P1.14
-KYC change propagation).
+`docs/phase-1/sprint-1.6-plan.md`. **Sprint 1.7 (P1.11 reuse onboarding and the reliance graph) complete
+(2026-09-29)**, review, design pass and retrospective in `docs/phase-1/sprint-1.7-plan.md`. Next: Sprint
+1.8 (P1.12 liveness adapter, P1.14 KYC change propagation).
 Phase 0 gate passed 2026-09-16; ADR-001 accepted. Before P1.12 (liveness adapter), ask the product owner
 for the current liveness engine path._
 
@@ -354,6 +355,72 @@ Sprint plan: `docs/phase-1/sprint-1.4-plan.md` (Phase 1B at a glance: Sprints 1.
 - [x] **Sprint 1.6 complete (2026-09-26)** — review, design pass and retrospective in
       `docs/phase-1/sprint-1.6-plan.md`. A person verified once at Bank A can be accepted by Bank B,
       with the holder in the middle and neither bank learning what it should not.
+- [x] Sprint 1.7 — P1.11 (reuse onboarding and the reliance graph), 7 batches. Plan:
+      `docs/phase-1/sprint-1.7-plan.md`. Branch `feature/phase-1b-sprint-1.7-reliance`, stacked on the
+      Sprint 1.6 branch.
+  - [x] Batch 1: foundations. The Reliance Link machine (§30.11; the Phase 5 states reserved, not built)
+        and the opaque `issuer_lineage_ref` as a keyed digest with its preimage pinned. Migration 000030:
+        `reliance_links` (one per relier block and issuer lineage), `reliance_link_basis` (append-only,
+        with invariant I11 as a trigger — a basis needs a DELIVERED transfer addressed to this
+        institution and a VERIFIED reuse session of its own), `reliance_link_events`, the platform's
+        router mapping and `institution_notices`. `testenv.Delivered` drives a whole transfer for what is
+        built on one. `verify.sh` 774 + 42; 17 of 17 mutations caught, four of them after the tests
+        were strengthened (an extra machine row, the unpinned derivation, the trigger conditions no case
+        reached, and the rewritable provenance).
+  - [x] Batch 2: reuse intake. `ONBOARDING_REUSE`/`CLAIMS` sessions on a collected delivery (§30.4's
+        preconditions in the inserting transaction, one live session per delivery, a block whose origin
+        says it was not verified here), the `CREDENTIAL_REUSE_INTAKE` check in `internal/domain/reuse`
+        with `HG-REUSE-INTAKE`, and the relier-side checks moved into the isolated verifier so
+        `trustctl delivery verify` runs the same code. The `reuse_onboarding` policy section (moved
+        forward from batch 3, since a session freezes a check plan) and per-session-type required
+        features. Migration 000031. A verified reuse decision waits at `DECISION_MADE` for batch 3's
+        effects. `verify.sh` 784 + 42; 19 of 19 mutations caught, four after the tests were
+        strengthened.
+  - [x] Batch 3: link creation. A verified reuse session activates the relier's block with the claims the
+        holder disclosed and writes one reliance link — its basis and the router mapping — in the same
+        unit as the session's move to `VERIFIED`, after that move, because the I11 trigger refuses a basis
+        before it. A later presentation of the same lineage appends a basis and extends the reliance
+        (`LINK_ONLY` sessions, which link a customer the relier already holds and touch no block); an
+        `EXPIRED` link is renewed; a suspended or revoked one stops the session until the relier clears
+        it. Migration 000032 (a version rests on documents **or** evidence) and the `link_only` policy
+        context. Open question for the design pass: the lookup index is not comparable across block
+        origins, so a duplicate can exist between a direct and a reuse block. `verify.sh` 791 + 42;
+        19 of 19 mutations caught, five after the tests were strengthened.
+  - [x] Batch 4: notices and routing. A platform consumer of the issuer's outbox resolves a lineage
+        through the router's own mapping and writes a coarse notice into each relier's tenant — the
+        recipient's own link, a notice type and a reason class, never the issuer's own reason code or
+        records — and applies §8.4's default action: suspend on a revocation or suspension upstream,
+        nothing on a supersession, suspend what a compromised key signed inside its window. A
+        reinstatement clears only a suspension the router itself made, which needed §30.11's reinstate
+        row to admit `SYS:router` (recorded in the design as built). Migration 000033: a notice names the
+        event it came from, so a redelivered message writes nothing. `GET /api/v1/notices` and
+        `POST /api/v1/notices/{id}/acknowledge`, both in the BOLA suite. `verify.sh` 801 + 42; 18 of 18
+        mutations caught.
+  - [x] Batch 5: the relier's own links (G1, G2 and the lifecycle with reasons, all scoped to its own
+        block and its own link), the link's append-only history, retention and de-routing at the ends,
+        and the holder's own consent history (G5) with the challenge that suspends a link. §8.3's
+        visibility matrix as tests. `verify.sh` 806 + 42; 12 of 12 mutations caught.
+  - [x] Batch 7: drill, docs, review. `scripts/drills/reuse.sh` (55 checks with the real binaries) runs
+        the whole of it: Bank B onboards on a delivery, the link exists and Bank A cannot see it, the
+        holder reads their own consent history and challenges a link, Bank A's revocation arrives as a
+        notice, and the withdrawal ends the reliance. The drill found three faults no unit test could:
+        the service never drove reuse sessions at all (its sweeper knew only the full onboarding's
+        states), the issuance drill's policy edit broke on the new section, and a one-second wait for the
+        signing agent was too short on a cold binary. Docs as built. `verify.sh` 810 + 42; drills 25/25,
+        23/23, 32/32 and 55/55.
+  - [x] Batch 6: ends. A withdrawn consent or a closed (or revoked) relier block moves the links to
+        `RETENTION_ONLY` with a retention date and stops routing to them; a suspended block leaves them
+        alone. Withdrawal is routed like every other notice, so the holder's request learns nothing about
+        who relied. The sweeps expire links past their validity and close them past their retention, per
+        tenant. `verify.sh` 810 + 42; 11 mutations, 10 killed and one equivalent (the machine refuses what
+        it would have allowed).
+
+- [x] **Sprint 1.7 complete (2026-09-29)** — review, design pass and retrospective in
+      `docs/phase-1/sprint-1.7-plan.md`. Bank B can onboard its customer on a delivery it received, and
+      the reliance that results is Bank B's own record: Bank A never learns of it, the holder can see and
+      challenge it, and nothing about it is ever deleted. Open question for the design: a block onboarded
+      by reuse has no document, so its lookup index is not comparable with a directly onboarded block's,
+      and a duplicate can exist between the two origins.
 
 ## Decisions Log
 

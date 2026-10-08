@@ -169,6 +169,39 @@ presentation receipt under a certified `presentation_binding` key and
 addressed to this institution and this presentation, and that every claim
 opens the issuer's own commitment. The platform is trusted for none of it.
 
+### Reuse onboarding and the reliance graph (Phase 1B)
+
+Bank B, having received a delivery, finishes onboarding its customer on it. The
+platform's own intake verifies what was delivered as a relier must — the
+issuer's signature and receipt against the registry, the presentation receipt's
+audience, every claim against its commitment, the purpose — and Bank B's policy
+decides. On VERIFIED, Bank B's block becomes ACTIVE and one reliance link is
+written in the same transaction, with the presentation it rests on.
+
+What the link is for, and what it is not: Bank B may treat its block as the same
+person the credential is about, and receives Bank A's status notices about it.
+Bank A is never told that the link exists. `scripts/drills/reuse.sh` runs the
+whole of it with the real binaries: the onboarding, the link, Bank A's
+revocation arriving as a notice, the holder challenging a link, and the holder
+withdrawing the consent it all rested on.
+
+```bash
+# Bank B, on a delivery it has collected:
+POST /api/v1/verification-sessions        {"subtype":"CLAIMS","transfer_session_id":"..."}
+GET  /api/v1/reliance-links?block_id=...  # its own links for its own block
+GET  /api/v1/reliance-links/{id}          # one link, its provenance and its history
+POST /api/v1/reliance-links/{id}/suspend  # · /reinstate · /revoke, each with a reason
+GET  /api/v1/notices                      # what it has been told about its own records
+
+# The holder, on the platform's own channel:
+GET  /api/v1/holder/sessions/current/consents   # who received this credential, and the links
+POST /api/v1/holder/reliance-challenges         # "this was not me": the link is suspended
+```
+
+A link is never deleted. A withdrawn consent or a closed block leaves it
+RETENTION_ONLY — kept, relied on by nobody — and the sweeps expire it when its
+validity passes and close it when its retention does.
+
 ### Running the service and tests
 
 ```bash

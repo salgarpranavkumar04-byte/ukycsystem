@@ -156,8 +156,10 @@ Served on the platform origin. Cookie-bound holder session; CSP `frame-ancestors
 **Phase 1B implementation notes (group E, Sprint 1.6 batches 3, 5 and 6).**
 
 - **Built:** open (redeem the request code), read, select (redeem the share code), cancel, the consent
-  (read it, confirm or decline it, revoke it), and holder verification: ask for a challenge, answer it
-  with one capture. Withdrawal and the consent list arrive with batch 8.
+  (read it, confirm or decline it, revoke it), holder verification (ask for a challenge, answer it with
+  one capture), and withdrawal. **Sprint 1.7 adds** the holder's own consent history for the credential
+  they are verified for — every institution that received it, as the registry names it, with the link
+  each produced — and the challenge that suspends one of those links.
 - **The challenge** is shown once — nonce, visual code and active sequence — and kept only as digests.
   One is live per transfer; asking again revokes the last. The capture carries the challenge id, the
   nonce, the code the page displayed, a reference to the media, its SHA-256 and its duration. Nothing
@@ -202,6 +204,22 @@ The baseline's `POST /api/v1/consents` and `POST /api/v1/consents/{id}/revoke` f
 | POST | `/api/v1/reliance-links/{link_id}/suspend` · `/reinstate` · `/revoke` | RP | Lifecycle with reason | IK |
 | GET | `/api/v1/notices` | INST / RP | Pull notices | — |
 | POST | `/api/v1/notices/{notice_id}/acknowledge` | INST / RP | Acknowledge | IK |
+
+**Phase 1B implementation notes (group G, Sprint 1.7).**
+
+- **Built, all of it.** Reuse onboarding runs on the same `POST /api/v1/verification-sessions`, with
+  `subtype` `CLAIMS` or `LINK_ONLY` and the `transfer_session_id` it decides on. The link routes read this
+  institution's own links for its own block (G1) and one of its own links with the presentations behind it
+  and its history (G2), and suspend, reinstate and revoke it with a reason code. Notices are pulled and
+  acknowledged.
+- **What is *not* here** is as much of the design as what is: no listing of links by issuer or by lineage,
+  no count of anything, and no traversal. A link of another institution's is **not found**, and so is a
+  lifecycle call on one — the tenant is part of the lock the kernel takes, not a check the handler makes.
+- **A notice** names the recipient's own subject (its link), a notice type and a reason *class*. The
+  issuer's own reason code never crosses: an `ADMINISTRATIVE` revocation reaches a relier as
+  `ISSUER_REVOKED`. Acknowledging one is recorded in the recipient's own audit chain, once.
+- **The holder's two routes** (group E above) are the only place the system answers "who else received
+  this credential", and they answer it to the person it is about.
 
 #### H. Trust — Participant Read (Phase 1B)
 

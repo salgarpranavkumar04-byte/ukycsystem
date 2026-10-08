@@ -126,7 +126,9 @@ func (e ConsentDecisionDecision) Valid() bool {
 // Defines values for CreateVerificationSessionRequestSubtype.
 const (
 	CreateVerificationSessionRequestSubtypeCDDREFRESH CreateVerificationSessionRequestSubtype = "CDD_REFRESH"
+	CreateVerificationSessionRequestSubtypeCLAIMS     CreateVerificationSessionRequestSubtype = "CLAIMS"
 	CreateVerificationSessionRequestSubtypeINITIAL    CreateVerificationSessionRequestSubtype = "INITIAL"
+	CreateVerificationSessionRequestSubtypeLINKONLY   CreateVerificationSessionRequestSubtype = "LINK_ONLY"
 )
 
 // Valid indicates whether the value is a known member of the CreateVerificationSessionRequestSubtype enum.
@@ -134,7 +136,11 @@ func (e CreateVerificationSessionRequestSubtype) Valid() bool {
 	switch e {
 	case CreateVerificationSessionRequestSubtypeCDDREFRESH:
 		return true
+	case CreateVerificationSessionRequestSubtypeCLAIMS:
+		return true
 	case CreateVerificationSessionRequestSubtypeINITIAL:
+		return true
+	case CreateVerificationSessionRequestSubtypeLINKONLY:
 		return true
 	default:
 		return false
@@ -795,6 +801,24 @@ func (e RegisterInstitutionRequestEnvironment) Valid() bool {
 	}
 }
 
+// Defines values for RelianceLinkViewLinkType.
+const (
+	CREDENTIALRELIANCE   RelianceLinkViewLinkType = "CREDENTIAL_RELIANCE"
+	EXISTINGCUSTOMERLINK RelianceLinkViewLinkType = "EXISTING_CUSTOMER_LINK"
+)
+
+// Valid indicates whether the value is a known member of the RelianceLinkViewLinkType enum.
+func (e RelianceLinkViewLinkType) Valid() bool {
+	switch e {
+	case CREDENTIALRELIANCE:
+		return true
+	case EXISTINGCUSTOMERLINK:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RelierTransferViewCoarseReason.
 const (
 	HOLDERDIDNOTCOMPLETE        RelierTransferViewCoarseReason = "HOLDER_DID_NOT_COMPLETE"
@@ -1154,13 +1178,16 @@ func (e VerificationSessionSubtype) Valid() bool {
 
 // Defines values for VerificationSessionViewSessionType.
 const (
-	VerificationSessionViewSessionTypeONBOARDINGFULL VerificationSessionViewSessionType = "ONBOARDING_FULL"
+	VerificationSessionViewSessionTypeONBOARDINGFULL  VerificationSessionViewSessionType = "ONBOARDING_FULL"
+	VerificationSessionViewSessionTypeONBOARDINGREUSE VerificationSessionViewSessionType = "ONBOARDING_REUSE"
 )
 
 // Valid indicates whether the value is a known member of the VerificationSessionViewSessionType enum.
 func (e VerificationSessionViewSessionType) Valid() bool {
 	switch e {
 	case VerificationSessionViewSessionTypeONBOARDINGFULL:
+		return true
+	case VerificationSessionViewSessionTypeONBOARDINGREUSE:
 		return true
 	default:
 		return false
@@ -1170,7 +1197,9 @@ func (e VerificationSessionViewSessionType) Valid() bool {
 // Defines values for VerificationSessionViewSubtype.
 const (
 	VerificationSessionViewSubtypeCDDREFRESH VerificationSessionViewSubtype = "CDD_REFRESH"
+	VerificationSessionViewSubtypeCLAIMS     VerificationSessionViewSubtype = "CLAIMS"
 	VerificationSessionViewSubtypeINITIAL    VerificationSessionViewSubtype = "INITIAL"
+	VerificationSessionViewSubtypeLINKONLY   VerificationSessionViewSubtype = "LINK_ONLY"
 )
 
 // Valid indicates whether the value is a known member of the VerificationSessionViewSubtype enum.
@@ -1178,7 +1207,11 @@ func (e VerificationSessionViewSubtype) Valid() bool {
 	switch e {
 	case VerificationSessionViewSubtypeCDDREFRESH:
 		return true
+	case VerificationSessionViewSubtypeCLAIMS:
+		return true
 	case VerificationSessionViewSubtypeINITIAL:
+		return true
+	case VerificationSessionViewSubtypeLINKONLY:
 		return true
 	default:
 		return false
@@ -1404,12 +1437,17 @@ type ConsentView struct {
 
 // CreateVerificationSessionRequest defines model for CreateVerificationSessionRequest.
 type CreateVerificationSessionRequest struct {
-	// BlockId Required for CDD_REFRESH; the institution's own ACTIVE or SUSPENDED block.
-	BlockId *openapi_types.UUID                     `json:"block_id,omitempty"`
+	// BlockId Required for CDD_REFRESH (the institution's own ACTIVE or SUSPENDED block) and for LINK_ONLY (its own ACTIVE block).
+	BlockId *openapi_types.UUID `json:"block_id,omitempty"`
+
+	// Subtype INITIAL and CDD_REFRESH open an ONBOARDING_FULL session; CLAIMS and LINK_ONLY open an ONBOARDING_REUSE session on a delivery this institution has collected. LINK_ONLY links a customer it already holds and delivers no claim.
 	Subtype CreateVerificationSessionRequestSubtype `json:"subtype"`
+
+	// TransferSessionId Required for CLAIMS; the DELIVERED transfer this institution onboards on.
+	TransferSessionId *openapi_types.UUID `json:"transfer_session_id,omitempty"`
 }
 
-// CreateVerificationSessionRequestSubtype defines model for CreateVerificationSessionRequest.Subtype.
+// CreateVerificationSessionRequestSubtype INITIAL and CDD_REFRESH open an ONBOARDING_FULL session; CLAIMS and LINK_ONLY open an ONBOARDING_REUSE session on a delivery this institution has collected. LINK_ONLY links a customer it already holds and delivers no claim.
 type CreateVerificationSessionRequestSubtype string
 
 // CredentialReceipt defines model for CredentialReceipt.
@@ -1660,6 +1698,18 @@ type HolderCaptureSubmission struct {
 	VisualCode string `json:"visual_code"`
 }
 
+// HolderConsentHistoryView One consent the holder gave for this credential, and the reliance it produced. The recipient is named as the holder chose it: by the display name the trust registry holds.
+type HolderConsentHistoryView struct {
+	ConsentId   openapi_types.UUID  `json:"consent_id"`
+	GrantedAt   *time.Time          `json:"granted_at,omitempty"`
+	LinkId      *openapi_types.UUID `json:"link_id,omitempty"`
+	LinkState   *string             `json:"link_state,omitempty"`
+	PurposeCode string              `json:"purpose_code"`
+	Recipient   string              `json:"recipient"`
+	State       string              `json:"state"`
+	WithdrawnAt *time.Time          `json:"withdrawn_at,omitempty"`
+}
+
 // HolderConsentView The consent text the platform renders from its own catalogue, and the digest of it. A confirmation presents that digest, so what is recorded is what was shown.
 type HolderConsentView struct {
 	// Claims Exactly what would be disclosed
@@ -1859,6 +1909,17 @@ type ManualReviewResolutionRequest struct {
 // ManualReviewResolutionRequestResolution VERIFIED or REJECTED resolve the review; RECHECK runs a check again as its next attempt; RESCORE scores again once new evidence exists.
 type ManualReviewResolutionRequestResolution string
 
+// NoticeView A notice in the recipient's own vocabulary: its link, its block, its credential. What happened is a type and a reason class, never the issuer's own reason code or records.
+type NoticeView struct {
+	AcknowledgedAt *time.Time         `json:"acknowledged_at,omitempty"`
+	CreatedAt      time.Time          `json:"created_at"`
+	NoticeId       openapi_types.UUID `json:"notice_id"`
+	NoticeType     string             `json:"notice_type"`
+	ReasonClass    *string            `json:"reason_class,omitempty"`
+	SubjectId      openapi_types.UUID `json:"subject_id"`
+	SubjectType    string             `json:"subject_type"`
+}
+
 // OvdClaimsView defines model for OvdClaimsView.
 type OvdClaimsView struct {
 	DocumentNumber *string `json:"document_number,omitempty"`
@@ -1991,6 +2052,63 @@ type RegistryNonce struct {
 	// Nonce Named in the key record and signed by its proof of possession; returned once
 	Nonce string `json:"nonce"`
 }
+
+// RelianceBasisView One presentation a link rests on, in the relier's own records.
+type RelianceBasisView struct {
+	AuthorizationId     openapi_types.UUID `json:"authorization_id"`
+	ConsentId           openapi_types.UUID `json:"consent_id"`
+	CreatedAt           time.Time          `json:"created_at"`
+	DecisionId          openapi_types.UUID `json:"decision_id"`
+	DisclosedClaims     *[]string          `json:"disclosed_claims,omitempty"`
+	RelierPolicyVersion *string            `json:"relier_policy_version,omitempty"`
+	ReuseSessionId      openapi_types.UUID `json:"reuse_session_id"`
+	TransferSessionId   openapi_types.UUID `json:"transfer_session_id"`
+}
+
+// RelianceLinkDetailView defines model for RelianceLinkDetailView.
+type RelianceLinkDetailView struct {
+	// Basis The presentations this link rests on, oldest first.
+	Basis []RelianceBasisView `json:"basis"`
+
+	// Events What has happened to the link, in order.
+	Events []RelianceLinkEventView `json:"events"`
+
+	// Link A relier's own link. It names the issuer's institution — which the relier already knew from the credential — and never the issuer's block, subject or credential.
+	Link RelianceLinkView `json:"link"`
+}
+
+// RelianceLinkEventView One change in a link's history, with the reason and the kind of actor behind it.
+type RelianceLinkEventView struct {
+	ActorKind  string    `json:"actor_kind"`
+	At         time.Time `json:"at"`
+	FromState  string    `json:"from_state"`
+	ReasonCode string    `json:"reason_code"`
+	Seq        int64     `json:"seq"`
+	ToState    string    `json:"to_state"`
+}
+
+// RelianceLinkReasonRequest defines model for RelianceLinkReasonRequest.
+type RelianceLinkReasonRequest struct {
+	ReasonCode string `json:"reason_code"`
+}
+
+// RelianceLinkView A relier's own link. It names the issuer's institution — which the relier already knew from the credential — and never the issuer's block, subject or credential.
+type RelianceLinkView struct {
+	BlockId                     openapi_types.UUID       `json:"block_id"`
+	HolderVerificationAssurance *string                  `json:"holder_verification_assurance,omitempty"`
+	IssuerInstitutionId         openapi_types.UUID       `json:"issuer_institution_id"`
+	LinkId                      openapi_types.UUID       `json:"link_id"`
+	LinkType                    RelianceLinkViewLinkType `json:"link_type"`
+	PurposeCode                 string                   `json:"purpose_code"`
+	RelianceValidUntil          time.Time                `json:"reliance_valid_until"`
+	RetentionUntil              *time.Time               `json:"retention_until,omitempty"`
+	State                       string                   `json:"state"`
+	UpstreamAssurance           *string                  `json:"upstream_assurance,omitempty"`
+	ValidFrom                   time.Time                `json:"valid_from"`
+}
+
+// RelianceLinkViewLinkType defines model for RelianceLinkView.LinkType.
+type RelianceLinkViewLinkType string
 
 // RelierTransferView The relier's projection (docs/phase-1/04-credential-and-presentation.md §15.6). Before the holder is verified it is IN_PROGRESS or NOT_COMPLETED, with a coarse reason that says nothing of the credential.
 type RelierTransferView struct {
@@ -2239,7 +2357,10 @@ type VerificationSessionView struct {
 	State            string                             `json:"state"`
 	Subtype          VerificationSessionViewSubtype     `json:"subtype"`
 
-	// WaitingFor What the session needs next when it is not moving (DOCUMENT, CAPTURE, CHECKS, REVIEWER).
+	// TransferSessionId The delivery a reuse session onboards on.
+	TransferSessionId *openapi_types.UUID `json:"transfer_session_id,omitempty"`
+
+	// WaitingFor What the session needs next when it is not moving (DOCUMENT, CAPTURE, CHECKS, REVIEWER, LINK_CREATION).
 	WaitingFor *string `json:"waiting_for,omitempty"`
 }
 
@@ -2275,6 +2396,9 @@ type JobId = openapi_types.UUID
 
 // KeyId defines model for KeyId.
 type KeyId = string
+
+// LinkId defines model for LinkId.
+type LinkId = openapi_types.UUID
 
 // OvdId defines model for OvdId.
 type OvdId = openapi_types.UUID
@@ -2413,6 +2537,16 @@ type SuspendCredentialParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// ChallengeRelianceLinkJSONBody defines parameters for ChallengeRelianceLink.
+type ChallengeRelianceLinkJSONBody struct {
+	LinkId openapi_types.UUID `json:"link_id"`
+}
+
+// ChallengeRelianceLinkParams defines parameters for ChallengeRelianceLink.
+type ChallengeRelianceLinkParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
 // OpenHolderSessionParams defines parameters for OpenHolderSession.
 type OpenHolderSessionParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
@@ -2532,8 +2666,41 @@ type SuspendIdentityBlockParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// ListNoticesParams defines parameters for ListNotices.
+type ListNoticesParams struct {
+	// Unacknowledged Only notices not yet acknowledged.
+	Unacknowledged *bool `form:"unacknowledged,omitempty" json:"unacknowledged,omitempty"`
+	Limit          *int  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// AcknowledgeNoticeParams defines parameters for AcknowledgeNotice.
+type AcknowledgeNoticeParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
 // ReadOvdClaimsParams defines parameters for ReadOvdClaims.
 type ReadOvdClaimsParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// ListRelianceLinksParams defines parameters for ListRelianceLinks.
+type ListRelianceLinksParams struct {
+	// BlockId The institution's own block.
+	BlockId openapi_types.UUID `form:"block_id" json:"block_id"`
+}
+
+// ReinstateRelianceLinkParams defines parameters for ReinstateRelianceLink.
+type ReinstateRelianceLinkParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// RevokeRelianceLinkParams defines parameters for RevokeRelianceLink.
+type RevokeRelianceLinkParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// SuspendRelianceLinkParams defines parameters for SuspendRelianceLink.
+type SuspendRelianceLinkParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
@@ -2643,6 +2810,9 @@ type RevokeCredentialJSONRequestBody = LifecycleRequest
 // SuspendCredentialJSONRequestBody defines body for SuspendCredential for application/json ContentType.
 type SuspendCredentialJSONRequestBody = LifecycleRequest
 
+// ChallengeRelianceLinkJSONRequestBody defines body for ChallengeRelianceLink for application/json ContentType.
+type ChallengeRelianceLinkJSONRequestBody ChallengeRelianceLinkJSONBody
+
 // OpenHolderSessionJSONRequestBody defines body for OpenHolderSession for application/json ContentType.
 type OpenHolderSessionJSONRequestBody = RequestCodeRedemption
 
@@ -2672,6 +2842,15 @@ type SuspendIdentityBlockJSONRequestBody = LifecycleRequest
 
 // ReadOvdClaimsJSONRequestBody defines body for ReadOvdClaims for application/json ContentType.
 type ReadOvdClaimsJSONRequestBody = ClaimsReadRequest
+
+// ReinstateRelianceLinkJSONRequestBody defines body for ReinstateRelianceLink for application/json ContentType.
+type ReinstateRelianceLinkJSONRequestBody = RelianceLinkReasonRequest
+
+// RevokeRelianceLinkJSONRequestBody defines body for RevokeRelianceLink for application/json ContentType.
+type RevokeRelianceLinkJSONRequestBody = RelianceLinkReasonRequest
+
+// SuspendRelianceLinkJSONRequestBody defines body for SuspendRelianceLink for application/json ContentType.
+type SuspendRelianceLinkJSONRequestBody = RelianceLinkReasonRequest
 
 // RegisterSigningKeyJSONRequestBody defines body for RegisterSigningKey for application/json ContentType.
 type RegisterSigningKeyJSONRequestBody = KeyRegistrationRequest
@@ -2768,6 +2947,9 @@ type ServerInterface interface {
 	// SuspendCredential Suspend one of the caller's credentials (INVESTIGATION, HOLDER_REQUEST)
 	// (POST /api/v1/credentials/{credential_id}/suspend)
 	SuspendCredential(w http.ResponseWriter, r *http.Request, credentialId CredentialId, params SuspendCredentialParams)
+	// ChallengeRelianceLink Challenge a link ("this was not me")
+	// (POST /api/v1/holder/reliance-challenges)
+	ChallengeRelianceLink(w http.ResponseWriter, r *http.Request, params ChallengeRelianceLinkParams)
 	// OpenHolderSession The holder redeems a request code and opens a holder session with its transfer, carried in an HttpOnly, Secure, SameSite=Strict cookie. Every failure to redeem is the same NOT_FOUND.
 	// (POST /api/v1/holder/sessions)
 	OpenHolderSession(w http.ResponseWriter, r *http.Request, params OpenHolderSessionParams)
@@ -2795,6 +2977,9 @@ type ServerInterface interface {
 	// WithdrawConsent The holder withdraws a consent that has already been used (scope VERIFIED_HOLDER). Claims already materialised stay in the recipient's custody under its own retention obligations; an open delivery is revoked and its authorization invalidated.
 	// (POST /api/v1/holder/sessions/current/consent:withdraw)
 	WithdrawConsent(w http.ResponseWriter, r *http.Request, params WithdrawConsentParams)
+	// ListHolderConsents The holder's own consents for this credential, and the links they produced
+	// (GET /api/v1/holder/sessions/current/consents)
+	ListHolderConsents(w http.ResponseWriter, r *http.Request)
 	// SelectCredential The holder redeems the issuer's share code, selecting its credential (scope ENGAGED)
 	// (POST /api/v1/holder/sessions/current/credential-selection)
 	SelectCredential(w http.ResponseWriter, r *http.Request, params SelectCredentialParams)
@@ -2819,12 +3004,33 @@ type ServerInterface interface {
 	// GetIssuanceJob One of the caller's issuance jobs
 	// (GET /api/v1/issuance-jobs/{job_id})
 	GetIssuanceJob(w http.ResponseWriter, r *http.Request, jobId JobId)
+	// ListNotices Notices this institution has been sent, newest first
+	// (GET /api/v1/notices)
+	ListNotices(w http.ResponseWriter, r *http.Request, params ListNoticesParams)
+	// AcknowledgeNotice Acknowledge a notice
+	// (POST /api/v1/notices/{notice_id}/acknowledge)
+	AcknowledgeNotice(w http.ResponseWriter, r *http.Request, noticeId openapi_types.UUID, params AcknowledgeNoticeParams)
 	// GetOvd Document record metadata; claim names and masked number only
 	// (GET /api/v1/ovds/{ovd_id})
 	GetOvd(w http.ResponseWriter, r *http.Request, ovdId OvdId)
 	// ReadOvdClaims Decrypted document claims for a reviewer, under CDD_REVIEW; audited
 	// (POST /api/v1/ovds/{ovd_id}/claims:read)
 	ReadOvdClaims(w http.ResponseWriter, r *http.Request, ovdId OvdId, params ReadOvdClaimsParams)
+	// ListRelianceLinks This institution's links for one of its own blocks
+	// (GET /api/v1/reliance-links)
+	ListRelianceLinks(w http.ResponseWriter, r *http.Request, params ListRelianceLinksParams)
+	// GetRelianceLink One of this institution's links, with the presentations it rests on
+	// (GET /api/v1/reliance-links/{link_id})
+	GetRelianceLink(w http.ResponseWriter, r *http.Request, linkId LinkId)
+	// ReinstateRelianceLink Rely on a link again, with a reason
+	// (POST /api/v1/reliance-links/{link_id}/reinstate)
+	ReinstateRelianceLink(w http.ResponseWriter, r *http.Request, linkId LinkId, params ReinstateRelianceLinkParams)
+	// RevokeRelianceLink Stop relying on a link for good, with a reason
+	// (POST /api/v1/reliance-links/{link_id}/revoke)
+	RevokeRelianceLink(w http.ResponseWriter, r *http.Request, linkId LinkId, params RevokeRelianceLinkParams)
+	// SuspendRelianceLink Stop relying on a link, with a reason
+	// (POST /api/v1/reliance-links/{link_id}/suspend)
+	SuspendRelianceLink(w http.ResponseWriter, r *http.Request, linkId LinkId, params SuspendRelianceLinkParams)
 	// RegisterSigningKey Register one of the caller's own signing keys, with its proof of possession, admin co-signature and continuity signature
 	// (POST /api/v1/trust/key-registrations)
 	RegisterSigningKey(w http.ResponseWriter, r *http.Request, params RegisterSigningKeyParams)
@@ -3982,6 +4188,51 @@ func (siw *ServerInterfaceWrapper) SuspendCredential(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// ChallengeRelianceLink operation middleware
+func (siw *ServerInterfaceWrapper) ChallengeRelianceLink(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ChallengeRelianceLinkParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ChallengeRelianceLink(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // OpenHolderSession operation middleware
 func (siw *ServerInterfaceWrapper) OpenHolderSession(w http.ResponseWriter, r *http.Request) {
 
@@ -4595,6 +4846,20 @@ func (siw *ServerInterfaceWrapper) WithdrawConsent(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// ListHolderConsents operation middleware
+func (siw *ServerInterfaceWrapper) ListHolderConsents(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListHolderConsents(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SelectCredential operation middleware
 func (siw *ServerInterfaceWrapper) SelectCredential(w http.ResponseWriter, r *http.Request) {
 
@@ -5000,6 +5265,106 @@ func (siw *ServerInterfaceWrapper) GetIssuanceJob(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// ListNotices operation middleware
+func (siw *ServerInterfaceWrapper) ListNotices(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListNoticesParams
+
+	// ------------- Optional query parameter "unacknowledged" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "unacknowledged", r.URL.Query(), &params.Unacknowledged, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "unacknowledged"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "unacknowledged", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListNotices(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AcknowledgeNotice operation middleware
+func (siw *ServerInterfaceWrapper) AcknowledgeNotice(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "notice_id" -------------
+	var noticeId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "notice_id", r.PathValue("notice_id"), &noticeId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "notice_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AcknowledgeNoticeParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AcknowledgeNotice(w, r, noticeId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetOvd operation middleware
 func (siw *ServerInterfaceWrapper) GetOvd(w http.ResponseWriter, r *http.Request) {
 
@@ -5071,6 +5436,227 @@ func (siw *ServerInterfaceWrapper) ReadOvdClaims(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ReadOvdClaims(w, r, ovdId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListRelianceLinks operation middleware
+func (siw *ServerInterfaceWrapper) ListRelianceLinks(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListRelianceLinksParams
+
+	// ------------- Required query parameter "block_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "block_id", r.URL.Query(), &params.BlockId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "block_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "block_id", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRelianceLinks(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRelianceLink operation middleware
+func (siw *ServerInterfaceWrapper) GetRelianceLink(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "link_id" -------------
+	var linkId LinkId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "link_id", r.PathValue("link_id"), &linkId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "link_id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRelianceLink(w, r, linkId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReinstateRelianceLink operation middleware
+func (siw *ServerInterfaceWrapper) ReinstateRelianceLink(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "link_id" -------------
+	var linkId LinkId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "link_id", r.PathValue("link_id"), &linkId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "link_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReinstateRelianceLinkParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReinstateRelianceLink(w, r, linkId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokeRelianceLink operation middleware
+func (siw *ServerInterfaceWrapper) RevokeRelianceLink(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "link_id" -------------
+	var linkId LinkId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "link_id", r.PathValue("link_id"), &linkId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "link_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RevokeRelianceLinkParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokeRelianceLink(w, r, linkId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SuspendRelianceLink operation middleware
+func (siw *ServerInterfaceWrapper) SuspendRelianceLink(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "link_id" -------------
+	var linkId LinkId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "link_id", r.PathValue("link_id"), &linkId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "link_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SuspendRelianceLinkParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SuspendRelianceLink(w, r, linkId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5981,6 +6567,15 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/admin/trust/keys/{key_id}/reject", wrapper.RejectSigningKey)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/admin/trust/keys/{key_id}/compromise", wrapper.DeclareSigningKeyCompromise)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/trust/registry/entries", wrapper.ListRegistryEntries)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/reliance-links", wrapper.ListRelianceLinks)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/reliance-links/{link_id}", wrapper.GetRelianceLink)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/reliance-links/{link_id}/suspend", wrapper.SuspendRelianceLink)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/reliance-links/{link_id}/reinstate", wrapper.ReinstateRelianceLink)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/reliance-links/{link_id}/revoke", wrapper.RevokeRelianceLink)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/holder/sessions/current/consents", wrapper.ListHolderConsents)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/reliance-challenges", wrapper.ChallengeRelianceLink)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/notices", wrapper.ListNotices)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/notices/{notice_id}/acknowledge", wrapper.AcknowledgeNotice)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/trust/registry/checkpoints/latest", wrapper.GetLatestRegistryCheckpoint)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/issuance-jobs", wrapper.RequestIssuance)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/issuance-jobs/{job_id}", wrapper.GetIssuanceJob)
@@ -6954,6 +7549,40 @@ func (response SuspendCredentialdefaultJSONResponse) VisitSuspendCredentialRespo
 	return err
 }
 
+type ChallengeRelianceLinkRequestObject struct {
+	Params ChallengeRelianceLinkParams
+	Body   *ChallengeRelianceLinkJSONRequestBody
+}
+
+type ChallengeRelianceLinkResponseObject interface {
+	VisitChallengeRelianceLinkResponse(w http.ResponseWriter) error
+}
+
+type ChallengeRelianceLink202Response struct {
+}
+
+func (response ChallengeRelianceLink202Response) VisitChallengeRelianceLinkResponse(w http.ResponseWriter) error {
+	w.WriteHeader(202)
+	return nil
+}
+
+type ChallengeRelianceLinkdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ChallengeRelianceLinkdefaultJSONResponse) VisitChallengeRelianceLinkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type OpenHolderSessionRequestObject struct {
 	Params OpenHolderSessionParams
 	Body   *OpenHolderSessionJSONRequestBody
@@ -7318,6 +7947,46 @@ func (response WithdrawConsentdefaultJSONResponse) VisitWithdrawConsentResponse(
 	return err
 }
 
+type ListHolderConsentsRequestObject struct {
+}
+
+type ListHolderConsentsResponseObject interface {
+	VisitListHolderConsentsResponse(w http.ResponseWriter) error
+}
+
+type ListHolderConsents200JSONResponse struct {
+	Consents []HolderConsentHistoryView `json:"consents"`
+}
+
+func (response ListHolderConsents200JSONResponse) VisitListHolderConsentsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListHolderConsentsdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListHolderConsentsdefaultJSONResponse) VisitListHolderConsentsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SelectCredentialRequestObject struct {
 	Params SelectCredentialParams
 	Body   *SelectCredentialJSONRequestBody
@@ -7641,6 +8310,87 @@ func (response GetIssuanceJobdefaultJSONResponse) VisitGetIssuanceJobResponse(w 
 	return err
 }
 
+type ListNoticesRequestObject struct {
+	Params ListNoticesParams
+}
+
+type ListNoticesResponseObject interface {
+	VisitListNoticesResponse(w http.ResponseWriter) error
+}
+
+type ListNotices200JSONResponse struct {
+	Notices []NoticeView `json:"notices"`
+}
+
+func (response ListNotices200JSONResponse) VisitListNoticesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNoticesdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListNoticesdefaultJSONResponse) VisitListNoticesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeNoticeRequestObject struct {
+	NoticeId openapi_types.UUID `json:"notice_id"`
+	Params   AcknowledgeNoticeParams
+}
+
+type AcknowledgeNoticeResponseObject interface {
+	VisitAcknowledgeNoticeResponse(w http.ResponseWriter) error
+}
+
+type AcknowledgeNotice200JSONResponse NoticeView
+
+func (response AcknowledgeNotice200JSONResponse) VisitAcknowledgeNoticeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcknowledgeNoticedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response AcknowledgeNoticedefaultJSONResponse) VisitAcknowledgeNoticeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetOvdRequestObject struct {
 	OvdId OvdId `json:"ovd_id"`
 }
@@ -7710,6 +8460,209 @@ type ReadOvdClaimsdefaultJSONResponse struct {
 }
 
 func (response ReadOvdClaimsdefaultJSONResponse) VisitReadOvdClaimsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRelianceLinksRequestObject struct {
+	Params ListRelianceLinksParams
+}
+
+type ListRelianceLinksResponseObject interface {
+	VisitListRelianceLinksResponse(w http.ResponseWriter) error
+}
+
+type ListRelianceLinks200JSONResponse struct {
+	Links []RelianceLinkView `json:"links"`
+}
+
+func (response ListRelianceLinks200JSONResponse) VisitListRelianceLinksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRelianceLinksdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListRelianceLinksdefaultJSONResponse) VisitListRelianceLinksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRelianceLinkRequestObject struct {
+	LinkId LinkId `json:"link_id"`
+}
+
+type GetRelianceLinkResponseObject interface {
+	VisitGetRelianceLinkResponse(w http.ResponseWriter) error
+}
+
+type GetRelianceLink200JSONResponse RelianceLinkDetailView
+
+func (response GetRelianceLink200JSONResponse) VisitGetRelianceLinkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRelianceLinkdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response GetRelianceLinkdefaultJSONResponse) VisitGetRelianceLinkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReinstateRelianceLinkRequestObject struct {
+	LinkId LinkId `json:"link_id"`
+	Params ReinstateRelianceLinkParams
+	Body   *ReinstateRelianceLinkJSONRequestBody
+}
+
+type ReinstateRelianceLinkResponseObject interface {
+	VisitReinstateRelianceLinkResponse(w http.ResponseWriter) error
+}
+
+type ReinstateRelianceLink200JSONResponse RelianceLinkView
+
+func (response ReinstateRelianceLink200JSONResponse) VisitReinstateRelianceLinkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReinstateRelianceLinkdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ReinstateRelianceLinkdefaultJSONResponse) VisitReinstateRelianceLinkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeRelianceLinkRequestObject struct {
+	LinkId LinkId `json:"link_id"`
+	Params RevokeRelianceLinkParams
+	Body   *RevokeRelianceLinkJSONRequestBody
+}
+
+type RevokeRelianceLinkResponseObject interface {
+	VisitRevokeRelianceLinkResponse(w http.ResponseWriter) error
+}
+
+type RevokeRelianceLink200JSONResponse RelianceLinkView
+
+func (response RevokeRelianceLink200JSONResponse) VisitRevokeRelianceLinkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeRelianceLinkdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RevokeRelianceLinkdefaultJSONResponse) VisitRevokeRelianceLinkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuspendRelianceLinkRequestObject struct {
+	LinkId LinkId `json:"link_id"`
+	Params SuspendRelianceLinkParams
+	Body   *SuspendRelianceLinkJSONRequestBody
+}
+
+type SuspendRelianceLinkResponseObject interface {
+	VisitSuspendRelianceLinkResponse(w http.ResponseWriter) error
+}
+
+type SuspendRelianceLink200JSONResponse RelianceLinkView
+
+func (response SuspendRelianceLink200JSONResponse) VisitSuspendRelianceLinkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SuspendRelianceLinkdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response SuspendRelianceLinkdefaultJSONResponse) VisitSuspendRelianceLinkResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -8505,6 +9458,9 @@ type StrictServerInterface interface {
 	// SuspendCredential Suspend one of the caller's credentials (INVESTIGATION, HOLDER_REQUEST)
 	// (POST /api/v1/credentials/{credential_id}/suspend)
 	SuspendCredential(ctx context.Context, request SuspendCredentialRequestObject) (SuspendCredentialResponseObject, error)
+	// ChallengeRelianceLink Challenge a link ("this was not me")
+	// (POST /api/v1/holder/reliance-challenges)
+	ChallengeRelianceLink(ctx context.Context, request ChallengeRelianceLinkRequestObject) (ChallengeRelianceLinkResponseObject, error)
 	// OpenHolderSession The holder redeems a request code and opens a holder session with its transfer, carried in an HttpOnly, Secure, SameSite=Strict cookie. Every failure to redeem is the same NOT_FOUND.
 	// (POST /api/v1/holder/sessions)
 	OpenHolderSession(ctx context.Context, request OpenHolderSessionRequestObject) (OpenHolderSessionResponseObject, error)
@@ -8532,6 +9488,9 @@ type StrictServerInterface interface {
 	// WithdrawConsent The holder withdraws a consent that has already been used (scope VERIFIED_HOLDER). Claims already materialised stay in the recipient's custody under its own retention obligations; an open delivery is revoked and its authorization invalidated.
 	// (POST /api/v1/holder/sessions/current/consent:withdraw)
 	WithdrawConsent(ctx context.Context, request WithdrawConsentRequestObject) (WithdrawConsentResponseObject, error)
+	// ListHolderConsents The holder's own consents for this credential, and the links they produced
+	// (GET /api/v1/holder/sessions/current/consents)
+	ListHolderConsents(ctx context.Context, request ListHolderConsentsRequestObject) (ListHolderConsentsResponseObject, error)
 	// SelectCredential The holder redeems the issuer's share code, selecting its credential (scope ENGAGED)
 	// (POST /api/v1/holder/sessions/current/credential-selection)
 	SelectCredential(ctx context.Context, request SelectCredentialRequestObject) (SelectCredentialResponseObject, error)
@@ -8556,12 +9515,33 @@ type StrictServerInterface interface {
 	// GetIssuanceJob One of the caller's issuance jobs
 	// (GET /api/v1/issuance-jobs/{job_id})
 	GetIssuanceJob(ctx context.Context, request GetIssuanceJobRequestObject) (GetIssuanceJobResponseObject, error)
+	// ListNotices Notices this institution has been sent, newest first
+	// (GET /api/v1/notices)
+	ListNotices(ctx context.Context, request ListNoticesRequestObject) (ListNoticesResponseObject, error)
+	// AcknowledgeNotice Acknowledge a notice
+	// (POST /api/v1/notices/{notice_id}/acknowledge)
+	AcknowledgeNotice(ctx context.Context, request AcknowledgeNoticeRequestObject) (AcknowledgeNoticeResponseObject, error)
 	// GetOvd Document record metadata; claim names and masked number only
 	// (GET /api/v1/ovds/{ovd_id})
 	GetOvd(ctx context.Context, request GetOvdRequestObject) (GetOvdResponseObject, error)
 	// ReadOvdClaims Decrypted document claims for a reviewer, under CDD_REVIEW; audited
 	// (POST /api/v1/ovds/{ovd_id}/claims:read)
 	ReadOvdClaims(ctx context.Context, request ReadOvdClaimsRequestObject) (ReadOvdClaimsResponseObject, error)
+	// ListRelianceLinks This institution's links for one of its own blocks
+	// (GET /api/v1/reliance-links)
+	ListRelianceLinks(ctx context.Context, request ListRelianceLinksRequestObject) (ListRelianceLinksResponseObject, error)
+	// GetRelianceLink One of this institution's links, with the presentations it rests on
+	// (GET /api/v1/reliance-links/{link_id})
+	GetRelianceLink(ctx context.Context, request GetRelianceLinkRequestObject) (GetRelianceLinkResponseObject, error)
+	// ReinstateRelianceLink Rely on a link again, with a reason
+	// (POST /api/v1/reliance-links/{link_id}/reinstate)
+	ReinstateRelianceLink(ctx context.Context, request ReinstateRelianceLinkRequestObject) (ReinstateRelianceLinkResponseObject, error)
+	// RevokeRelianceLink Stop relying on a link for good, with a reason
+	// (POST /api/v1/reliance-links/{link_id}/revoke)
+	RevokeRelianceLink(ctx context.Context, request RevokeRelianceLinkRequestObject) (RevokeRelianceLinkResponseObject, error)
+	// SuspendRelianceLink Stop relying on a link, with a reason
+	// (POST /api/v1/reliance-links/{link_id}/suspend)
+	SuspendRelianceLink(ctx context.Context, request SuspendRelianceLinkRequestObject) (SuspendRelianceLinkResponseObject, error)
 	// RegisterSigningKey Register one of the caller's own signing keys, with its proof of possession, admin co-signature and continuity signature
 	// (POST /api/v1/trust/key-registrations)
 	RegisterSigningKey(ctx context.Context, request RegisterSigningKeyRequestObject) (RegisterSigningKeyResponseObject, error)
@@ -9374,6 +10354,39 @@ func (sh *strictHandler) SuspendCredential(w http.ResponseWriter, r *http.Reques
 	}
 }
 
+// ChallengeRelianceLink operation middleware
+func (sh *strictHandler) ChallengeRelianceLink(w http.ResponseWriter, r *http.Request, params ChallengeRelianceLinkParams) {
+	var request ChallengeRelianceLinkRequestObject
+
+	request.Params = params
+
+	var body ChallengeRelianceLinkJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ChallengeRelianceLink(ctx, request.(ChallengeRelianceLinkRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ChallengeRelianceLink")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ChallengeRelianceLinkResponseObject); ok {
+		if err := validResponse.VisitChallengeRelianceLinkResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // OpenHolderSession operation middleware
 func (sh *strictHandler) OpenHolderSession(w http.ResponseWriter, r *http.Request, params OpenHolderSessionParams) {
 	var request OpenHolderSessionRequestObject
@@ -9622,6 +10635,30 @@ func (sh *strictHandler) WithdrawConsent(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(WithdrawConsentResponseObject); ok {
 		if err := validResponse.VisitWithdrawConsentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListHolderConsents operation middleware
+func (sh *strictHandler) ListHolderConsents(w http.ResponseWriter, r *http.Request) {
+	var request ListHolderConsentsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListHolderConsents(ctx, request.(ListHolderConsentsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListHolderConsents")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListHolderConsentsResponseObject); ok {
+		if err := validResponse.VisitListHolderConsentsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -9884,6 +10921,59 @@ func (sh *strictHandler) GetIssuanceJob(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
+// ListNotices operation middleware
+func (sh *strictHandler) ListNotices(w http.ResponseWriter, r *http.Request, params ListNoticesParams) {
+	var request ListNoticesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListNotices(ctx, request.(ListNoticesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListNotices")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListNoticesResponseObject); ok {
+		if err := validResponse.VisitListNoticesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AcknowledgeNotice operation middleware
+func (sh *strictHandler) AcknowledgeNotice(w http.ResponseWriter, r *http.Request, noticeId openapi_types.UUID, params AcknowledgeNoticeParams) {
+	var request AcknowledgeNoticeRequestObject
+
+	request.NoticeId = noticeId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AcknowledgeNotice(ctx, request.(AcknowledgeNoticeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AcknowledgeNotice")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AcknowledgeNoticeResponseObject); ok {
+		if err := validResponse.VisitAcknowledgeNoticeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetOvd operation middleware
 func (sh *strictHandler) GetOvd(w http.ResponseWriter, r *http.Request, ovdId OvdId) {
 	var request GetOvdRequestObject
@@ -9937,6 +11027,160 @@ func (sh *strictHandler) ReadOvdClaims(w http.ResponseWriter, r *http.Request, o
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ReadOvdClaimsResponseObject); ok {
 		if err := validResponse.VisitReadOvdClaimsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListRelianceLinks operation middleware
+func (sh *strictHandler) ListRelianceLinks(w http.ResponseWriter, r *http.Request, params ListRelianceLinksParams) {
+	var request ListRelianceLinksRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListRelianceLinks(ctx, request.(ListRelianceLinksRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRelianceLinks")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRelianceLinksResponseObject); ok {
+		if err := validResponse.VisitListRelianceLinksResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetRelianceLink operation middleware
+func (sh *strictHandler) GetRelianceLink(w http.ResponseWriter, r *http.Request, linkId LinkId) {
+	var request GetRelianceLinkRequestObject
+
+	request.LinkId = linkId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetRelianceLink(ctx, request.(GetRelianceLinkRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRelianceLink")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetRelianceLinkResponseObject); ok {
+		if err := validResponse.VisitGetRelianceLinkResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReinstateRelianceLink operation middleware
+func (sh *strictHandler) ReinstateRelianceLink(w http.ResponseWriter, r *http.Request, linkId LinkId, params ReinstateRelianceLinkParams) {
+	var request ReinstateRelianceLinkRequestObject
+
+	request.LinkId = linkId
+	request.Params = params
+
+	var body ReinstateRelianceLinkJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReinstateRelianceLink(ctx, request.(ReinstateRelianceLinkRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReinstateRelianceLink")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReinstateRelianceLinkResponseObject); ok {
+		if err := validResponse.VisitReinstateRelianceLinkResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeRelianceLink operation middleware
+func (sh *strictHandler) RevokeRelianceLink(w http.ResponseWriter, r *http.Request, linkId LinkId, params RevokeRelianceLinkParams) {
+	var request RevokeRelianceLinkRequestObject
+
+	request.LinkId = linkId
+	request.Params = params
+
+	var body RevokeRelianceLinkJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RevokeRelianceLink(ctx, request.(RevokeRelianceLinkRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeRelianceLink")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RevokeRelianceLinkResponseObject); ok {
+		if err := validResponse.VisitRevokeRelianceLinkResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SuspendRelianceLink operation middleware
+func (sh *strictHandler) SuspendRelianceLink(w http.ResponseWriter, r *http.Request, linkId LinkId, params SuspendRelianceLinkParams) {
+	var request SuspendRelianceLinkRequestObject
+
+	request.LinkId = linkId
+	request.Params = params
+
+	var body SuspendRelianceLinkJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SuspendRelianceLink(ctx, request.(SuspendRelianceLinkRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SuspendRelianceLink")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SuspendRelianceLinkResponseObject); ok {
+		if err := validResponse.VisitSuspendRelianceLinkResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

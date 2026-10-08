@@ -531,6 +531,197 @@ paths:
               schema: { $ref: '#/components/schemas/RegistryEntryPage' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/reliance-links:
+    get:
+      summary: This institution's links for one of its own blocks
+      description: >-
+        Query G1 (02 §8.6). There is no traversal and no count: a relier reads its own links for its own
+        block, and nothing about any other institution's.
+      operationId: ListRelianceLinks
+      parameters:
+        - name: block_id
+          in: query
+          required: true
+          description: The institution's own block.
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The links
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [links]
+                properties:
+                  links:
+                    type: array
+                    items: { $ref: '#/components/schemas/RelianceLinkView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/reliance-links/{link_id}:
+    get:
+      summary: One of this institution's links, with the presentations it rests on
+      operationId: GetRelianceLink
+      parameters: [{ $ref: '#/components/parameters/LinkId' }]
+      responses:
+        '200':
+          description: The link, its provenance and its history
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RelianceLinkDetailView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/reliance-links/{link_id}/suspend:
+    post:
+      summary: Stop relying on a link, with a reason
+      operationId: SuspendRelianceLink
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - { $ref: '#/components/parameters/LinkId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RelianceLinkReasonRequest' }
+      responses:
+        '200':
+          description: The link
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RelianceLinkView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/reliance-links/{link_id}/reinstate:
+    post:
+      summary: Rely on a link again, with a reason
+      operationId: ReinstateRelianceLink
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - { $ref: '#/components/parameters/LinkId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RelianceLinkReasonRequest' }
+      responses:
+        '200':
+          description: The link
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RelianceLinkView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/reliance-links/{link_id}/revoke:
+    post:
+      summary: Stop relying on a link for good, with a reason
+      operationId: RevokeRelianceLink
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - { $ref: '#/components/parameters/LinkId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RelianceLinkReasonRequest' }
+      responses:
+        '200':
+          description: The link
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RelianceLinkView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/consents:
+    get:
+      summary: The holder's own consents for this credential, and the links they produced
+      description: >-
+        Query G5 (02 §8.6). The holder is the one party who may see every institution that received this
+        credential: they are the person it is about, and they consented to each one.
+      operationId: ListHolderConsents
+      responses:
+        '200':
+          description: The consents
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [consents]
+                properties:
+                  consents:
+                    type: array
+                    items: { $ref: '#/components/schemas/HolderConsentHistoryView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/reliance-challenges:
+    post:
+      summary: Challenge a link ("this was not me")
+      description: >-
+        Suspends the link and nothing more: whether the reliance was wrong is the relier's to find out,
+        and the holder's word is enough to stop it being relied on meanwhile.
+      operationId: ChallengeRelianceLink
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [link_id]
+              properties:
+                link_id: { type: string, format: uuid }
+      responses:
+        '202':
+          description: The challenge was recorded and the link suspended
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/notices:
+    get:
+      summary: Notices this institution has been sent, newest first
+      description: >-
+        Coarse notices about this institution's own records: what happened, to which of its links, and a
+        reason class. Never another institution's identifiers, and never a count of anything.
+      operationId: ListNotices
+      parameters:
+        - name: unacknowledged
+          in: query
+          description: Only notices not yet acknowledged.
+          schema: { type: boolean }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        '200':
+          description: The notices
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [notices]
+                properties:
+                  notices:
+                    type: array
+                    items: { $ref: '#/components/schemas/NoticeView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/notices/{notice_id}/acknowledge:
+    post:
+      summary: Acknowledge a notice
+      operationId: AcknowledgeNotice
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - name: notice_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The notice, acknowledged
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NoticeView' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/trust/registry/checkpoints/latest:
     get:
       summary: The trust registry's latest signed checkpoint (any authenticated tenant)
@@ -864,6 +1055,12 @@ components:
         The csrf_token of the holder's own view, sent back on every change. The gateway checks it before
         the handler runs, so a cross-site request carrying only the cookie is refused (§23.4, B5).
       schema: { type: string }
+    LinkId:
+      name: link_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -1399,9 +1596,21 @@ components:
       additionalProperties: false
       required: [subtype]
       properties:
-        subtype: { type: string, enum: [INITIAL, CDD_REFRESH] }
+        subtype:
+          description: >-
+            INITIAL and CDD_REFRESH open an ONBOARDING_FULL session; CLAIMS and LINK_ONLY open an
+            ONBOARDING_REUSE session on a delivery this institution has collected. LINK_ONLY links a
+            customer it already holds and delivers no claim.
+          type: string
+          enum: [INITIAL, CDD_REFRESH, CLAIMS, LINK_ONLY]
         block_id:
-          description: Required for CDD_REFRESH; the institution's own ACTIVE or SUSPENDED block.
+          description: >-
+            Required for CDD_REFRESH (the institution's own ACTIVE or SUSPENDED block) and for
+            LINK_ONLY (its own ACTIVE block).
+          type: string
+          format: uuid
+        transfer_session_id:
+          description: Required for CLAIMS; the DELIVERED transfer this institution onboards on.
           type: string
           format: uuid
 
@@ -1418,20 +1627,123 @@ components:
         policy_version: { type: string }
         decided_at: { type: string, format: date-time }
 
+    RelianceLinkView:
+      description: >-
+        A relier's own link. It names the issuer's institution — which the relier already knew from the
+        credential — and never the issuer's block, subject or credential.
+      type: object
+      required: [link_id, block_id, issuer_institution_id, link_type, purpose_code, state, valid_from, reliance_valid_until]
+      properties:
+        link_id: { type: string, format: uuid }
+        block_id: { type: string, format: uuid }
+        issuer_institution_id: { type: string, format: uuid }
+        link_type: { type: string, enum: [CREDENTIAL_RELIANCE, EXISTING_CUSTOMER_LINK] }
+        purpose_code: { type: string }
+        state: { type: string }
+        valid_from: { type: string, format: date-time }
+        reliance_valid_until: { type: string, format: date-time }
+        upstream_assurance: { type: string }
+        holder_verification_assurance: { type: string }
+        retention_until: { type: string, format: date-time }
+
+    RelianceLinkDetailView:
+      type: object
+      required: [link, basis, events]
+      properties:
+        link: { $ref: '#/components/schemas/RelianceLinkView' }
+        basis:
+          description: The presentations this link rests on, oldest first.
+          type: array
+          items: { $ref: '#/components/schemas/RelianceBasisView' }
+        events:
+          description: What has happened to the link, in order.
+          type: array
+          items: { $ref: '#/components/schemas/RelianceLinkEventView' }
+
+    RelianceBasisView:
+      description: One presentation a link rests on, in the relier's own records.
+      type: object
+      required: [transfer_session_id, reuse_session_id, decision_id, consent_id, authorization_id, created_at]
+      properties:
+        transfer_session_id: { type: string, format: uuid }
+        reuse_session_id: { type: string, format: uuid }
+        decision_id: { type: string, format: uuid }
+        consent_id: { type: string, format: uuid }
+        authorization_id: { type: string, format: uuid }
+        disclosed_claims: { type: array, items: { type: string } }
+        relier_policy_version: { type: string }
+        created_at: { type: string, format: date-time }
+
+    RelianceLinkEventView:
+      description: One change in a link's history, with the reason and the kind of actor behind it.
+      type: object
+      required: [seq, from_state, to_state, reason_code, actor_kind, at]
+      properties:
+        seq: { type: integer, format: int64 }
+        from_state: { type: string }
+        to_state: { type: string }
+        reason_code: { type: string }
+        actor_kind: { type: string }
+        at: { type: string, format: date-time }
+
+    RelianceLinkReasonRequest:
+      type: object
+      additionalProperties: false
+      required: [reason_code]
+      properties:
+        reason_code: { type: string, pattern: '^[A-Z][A-Z0-9_]{1,63}$' }
+
+    HolderConsentHistoryView:
+      description: >-
+        One consent the holder gave for this credential, and the reliance it produced. The recipient is
+        named as the holder chose it: by the display name the trust registry holds.
+      type: object
+      required: [consent_id, purpose_code, state, recipient]
+      properties:
+        consent_id: { type: string, format: uuid }
+        purpose_code: { type: string }
+        state: { type: string }
+        recipient: { type: string }
+        granted_at: { type: string, format: date-time }
+        withdrawn_at: { type: string, format: date-time }
+        link_id: { type: string, format: uuid }
+        link_state: { type: string }
+
+    NoticeView:
+      description: >-
+        A notice in the recipient's own vocabulary: its link, its block, its credential. What happened is
+        a type and a reason class, never the issuer's own reason code or records.
+      type: object
+      required: [notice_id, notice_type, subject_type, subject_id, created_at]
+      properties:
+        notice_id: { type: string, format: uuid }
+        notice_type: { type: string }
+        subject_type: { type: string }
+        subject_id: { type: string, format: uuid }
+        reason_class: { type: string }
+        created_at: { type: string, format: date-time }
+        acknowledged_at: { type: string, format: date-time }
+
     VerificationSessionView:
       type: object
       required: [session_id, session_type, subtype, state, check_plan_version, expires_at]
       properties:
         session_id: { type: string, format: uuid }
-        session_type: { type: string, enum: [ONBOARDING_FULL] }
-        subtype: { type: string, enum: [INITIAL, CDD_REFRESH] }
+        session_type: { type: string, enum: [ONBOARDING_FULL, ONBOARDING_REUSE] }
+        subtype: { type: string, enum: [INITIAL, CDD_REFRESH, CLAIMS, LINK_ONLY] }
         state: { type: string }
         block_id: { type: string, format: uuid }
+        transfer_session_id:
+          description: The delivery a reuse session onboards on.
+          type: string
+          format: uuid
         check_plan_version: { type: string }
         expires_at: { type: string, format: date-time }
         review_due_at: { type: string, format: date-time }
         waiting_for:
-          description: What the session needs next when it is not moving (DOCUMENT, CAPTURE, CHECKS, REVIEWER).
+          description: >-
+            What the session needs next when it is not moving (DOCUMENT, CAPTURE, CHECKS, REVIEWER,
+            LINK_CREATION).
           type: string
         decision: { $ref: '#/components/schemas/DecisionSummary' }
 

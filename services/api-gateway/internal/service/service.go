@@ -33,6 +33,8 @@ import (
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
+	"ukyc/services/api-gateway/internal/domain/reliance"
+	"ukyc/services/api-gateway/internal/domain/reuse"
 	"ukyc/services/api-gateway/internal/domain/scoring"
 	"ukyc/services/api-gateway/internal/domain/transfer"
 	"ukyc/services/api-gateway/internal/domain/trust"
@@ -222,13 +224,24 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		return nil, err
 	}
 	year := 365 * 24 * time.Hour
+	// The reliance graph is built before the blocks, because a block that is
+	// closed or revoked ends the reliance recorded about it, in the same unit.
+	platformTenant, err := trust.PlatformTenant(ctx, pool)
+	if err != nil {
+		return nil, err
+	}
+	links, err := reliance.NewLinks(pool, digests, platformTenant, actor)
+	if err != nil {
+		return nil, err
+	}
+	links.WithRetention(5 * year)
 	blocks, err := identityblock.NewBlocks(app, pool, keys, digests, actor, identityblock.Options{
 		// Institution policy that requires legal review (Phase 6); development defaults.
 		CDDInterval: map[identityblock.RiskCategory]time.Duration{
 			identityblock.RiskLow: 10 * year, identityblock.RiskMedium: 8 * year, identityblock.RiskHigh: 2 * year,
 		},
 		Retention: 5 * year,
-	}, references.BlockDependent(), credential.BlockDependent(issuanceActor))
+	}, references.BlockDependent(), credential.BlockDependent(issuanceActor), links.BlockDependent())
 	if err != nil {
 		return nil, err
 	}
@@ -273,29 +286,6 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, err
 	}
-	providers := append([]verification.Provider{signature, integrity, expiry, duplicate}, s.Providers...)
-	set, err := verification.NewProviderSet(providers...)
-	if err != nil {
-		return nil, err
-	}
-	routes := map[verification.EvidenceType]string{
-		verification.EvidenceDocumentSourceSignature: ovd.SignatureProviderID,
-		verification.EvidenceDocumentIntegrity:       ovd.IntegrityProviderID,
-		verification.EvidenceDocumentExpiry:          ovd.ExpiryProviderID,
-		verification.EvidenceDuplicateCheck:          onboarding.DuplicateProviderID,
-	}
-	for t, id := range s.Routes {
-		routes[t] = id
-	}
-
-	orch, err := onboarding.New(onboarding.Deps{
-		App: app, DB: pool, Checks: checks, Records: records, Materials: materials,
-		Scorer: scorer, Decisions: decisions, Blocks: blocks, Policies: policies,
-		References: references, Templates: s.Templates,
-	}, onboarding.Config{Env: s.Env, ActorID: actor, Routes: routes})
-	if err != nil {
-		return nil, err
-	}
 	cadence := s.Checkpoint
 	if cadence.Every <= 0 || cadence.Interval <= 0 {
 		cadence = checkpoint.DefaultPolicy
@@ -312,6 +302,8 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		validator    *transfer.Validator
 		deliveries   *transfer.Deliveries
 		verifierPool *pgxpool.Pool
+		reuseEffects *reuse.Onboarding
+		router       *reliance.Router
 	)
 	if s.RegistryID != "" {
 		if s.TrustAgent.URL == "" {
@@ -361,6 +353,58 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			return nil, err
 		}
 	}
+	providers := append([]verification.Provider{signature, integrity, expiry, duplicate}, s.Providers...)
+	routes := map[verification.EvidenceType]string{
+		verification.EvidenceDocumentSourceSignature: ovd.SignatureProviderID,
+		verification.EvidenceDocumentIntegrity:       ovd.IntegrityProviderID,
+		verification.EvidenceDocumentExpiry:          ovd.ExpiryProviderID,
+		verification.EvidenceDuplicateCheck:          onboarding.DuplicateProviderID,
+	}
+	// Reuse onboarding's intake verifies a delivery, so it exists only where
+	// transfers do: without a registry there is nothing to verify against, and
+	// a policy that requires the check finds no route for it.
+	if deliveries != nil {
+		snapshots, err := trust.NewSnapshotProvider(verifierPool, s.RegistryID, s.Roots)
+		if err != nil {
+			return nil, err
+		}
+		intake, err := reuse.NewIntake(pool, deliveries, snapshots, policies, s.Env, actor)
+		if err != nil {
+			return nil, err
+		}
+		providers = append(providers, intake)
+		routes[verification.EvidenceCredentialReuse] = reuse.IntakeProviderID
+
+		if reuseEffects, err = reuse.NewOnboarding(pool, deliveries, blocks, links); err != nil {
+			return nil, err
+		}
+		// Routing runs as the platform's own consumer of the issuer's outbox, so
+		// the issuer's transaction never reads a link or learns a count (§8.4).
+		if router, err = reliance.NewRouter(app, pool, links, actor); err != nil {
+			return nil, err
+		}
+	}
+	notices, err := reliance.NewNotices(app, pool)
+	if err != nil {
+		return nil, err
+	}
+	for t, id := range s.Routes {
+		routes[t] = id
+	}
+	set, err := verification.NewProviderSet(providers...)
+	if err != nil {
+		return nil, err
+	}
+
+	orch, err := onboarding.New(onboarding.Deps{
+		App: app, DB: pool, Checks: checks, Records: records, Materials: materials,
+		Scorer: scorer, Decisions: decisions, Blocks: blocks, Policies: policies,
+		References: references, Templates: s.Templates, Reuse: reuseEffects,
+	}, onboarding.Config{Env: s.Env, ActorID: actor, Routes: routes})
+	if err != nil {
+		return nil, err
+	}
+
 	if len(s.InstitutionAgents) > 0 && trustLog == nil {
 		return nil, errors.New("service: institution agents sign credentials the trust registry receipts; set TRUST_REGISTRY_ID")
 	}
@@ -416,11 +460,18 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, err
 	}
+	handlers := map[string]outbox.Handler{
+		verification.CheckTopic: checkHandler(pool, checkWorker, orch),
+	}
+	if router != nil {
+		// The issuer's own events, routed to the reliers that rely on them.
+		for topic, h := range router.Handlers() {
+			handlers[topic] = h
+		}
+	}
 	worker, err := outbox.NewWorker(pool, outbox.Config{
 		Name: "check-worker", Logger: s.Logger, Tenants: s.Tenants,
-	}, map[string]outbox.Handler{
-		verification.CheckTopic: checkHandler(pool, checkWorker, orch),
-	})
+	}, handlers)
 	if err != nil {
 		return nil, err
 	}
@@ -438,7 +489,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			DB: pool, Orchestrator: orch, Consents: consents, Records: records,
 			Blocks: blocks, Checkpoints: checkpoints, Source: s.Source,
 			Governance: gov, Registry: trustLog, Issuer: issuer, Statuses: statuses, Transfers: transfers,
-			Deliveries: deliveries,
+			Deliveries: deliveries, Notices: notices, Links: links, App: app,
 		}),
 		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
 		Agents: agents, Receipts: receipts, Issuer: issuer, Statuses: statuses, Publisher: publisher,
@@ -450,6 +501,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		materials: materials, checkpoints: checkpoints, idempotency: idem, leases: sweeper, registry: trustLog,
 		registryCadence: s.RegistryCheckpoint, governance: gov, reconciler: reconciler, issuer: issuer, policies: policies,
 		statuses: statuses, publisher: publisher, transfers: transfers, validator: validator, deliveries: deliveries,
+		links: links, app: app,
 	})
 	return svc, nil
 }

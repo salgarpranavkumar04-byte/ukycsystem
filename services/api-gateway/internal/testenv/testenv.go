@@ -41,6 +41,8 @@ import (
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
+	"ukyc/services/api-gateway/internal/domain/reliance"
+	"ukyc/services/api-gateway/internal/domain/reuse"
 	"ukyc/services/api-gateway/internal/domain/scoring"
 	"ukyc/services/api-gateway/internal/domain/transfer"
 	"ukyc/services/api-gateway/internal/domain/trust"
@@ -51,6 +53,7 @@ import (
 	"ukyc/services/api-gateway/internal/kernel/outbox"
 	"ukyc/services/api-gateway/internal/ratelimit"
 	"ukyc/services/api-gateway/internal/server"
+	"ukyc/services/api-gateway/internal/snapshot"
 )
 
 // Stack is the assembled system.
@@ -97,7 +100,17 @@ type Stack struct {
 	Validator *transfer.Validator
 	// Deliveries hands a relier what it was authorized to receive.
 	Deliveries *transfer.Deliveries
-	Limiter    *ratelimit.Memory
+	// Links and Reuse are the reliance graph and what writes to it: a verified
+	// reuse session's effects. Router turns an issuer's events into the
+	// reliers' notices, and Notices is what a relier reads.
+	Links   *reliance.Links
+	Reuse   *reuse.Onboarding
+	Router  *reliance.Router
+	Notices *reliance.Notices
+	Limiter *ratelimit.Memory
+	// startedAt is when this stack was built: what the database held before it
+	// belongs to another test.
+	startedAt time.Time
 }
 
 // New builds a stack, or skips the test when no database is configured.
@@ -115,6 +128,7 @@ func New(t testing.TB) *Stack {
 	}
 
 	s := &Stack{Pool: pool, Script: &Script{answers: map[string]Answer{}}}
+	must(t, pool.QueryRow(context.Background(), `SELECT now()`).Scan(&s.startedAt))
 	k := func(p string) []byte { return []byte("testenv-" + p + "-key-0123456789abcdefghijklmnopqr") }
 	s.Digests, err = digest.NewKeyring(1, map[string][]byte{
 		digest.PurposeEvent: k("event"), digest.PurposeAudit: k("audit"), digest.PurposeIndex: k("index"), digest.PurposeScoring: k("scoring"),
@@ -141,9 +155,13 @@ func New(t testing.TB) *Stack {
 		MaxAge: 365 * 24 * hour, MinQualityPPM: 600_000,
 	})
 	must(t, err)
+	s.Platform, err = trust.PlatformTenant(context.Background(), pool)
+	must(t, err)
+	s.Links, err = reliance.NewLinks(pool, s.Digests, s.Platform, "svc_reuse")
+	must(t, err)
 	s.Blocks, err = identityblock.NewBlocks(s.App, pool, s.Keys, s.Digests, "svc_orchestrator", identityblock.Options{
 		CDDInterval: map[identityblock.RiskCategory]time.Duration{identityblock.RiskLow: hour, identityblock.RiskMedium: hour, identityblock.RiskHigh: hour},
-	}, s.References.BlockDependent(), credential.BlockDependent("svc_issuance"))
+	}, s.References.BlockDependent(), credential.BlockDependent("svc_issuance"), s.Links.BlockDependent())
 	must(t, err)
 	s.Consents, err = consent.NewConsents(s.App, pool, "svc_orchestrator", s.References.ConsentDependent(),
 		credential.ConsentDependent("svc_issuance"))
@@ -169,8 +187,6 @@ func New(t testing.TB) *Stack {
 	s.Root, err = signing.NewLocalSigner("platform/trust_root/v1", signing.PurposeTrustRoot, rootKey)
 	must(t, err)
 	s.Roots = []trust.Root{{KeyID: s.Root.KeyID(), Public: s.Root.PublicKey()}}
-	s.Platform, err = trust.PlatformTenant(context.Background(), pool)
-	must(t, err)
 	registryID := "testenv-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
 	s.Registry, err = trust.NewLog(s.App, pool, s.Signer, s.Roots, registryID, s.Platform, "svc_trust")
 	must(t, err)
@@ -222,8 +238,23 @@ func New(t testing.TB) *Stack {
 
 	duplicate, err := onboarding.NewDuplicateProvider(pool, s.Records, s.Blocks, "svc_checks")
 	must(t, err)
-	routes := map[verification.EvidenceType]string{verification.EvidenceDuplicateCheck: onboarding.DuplicateProviderID}
-	providers := []verification.Provider{duplicate}
+	// Reuse onboarding's intake: the relier's own check over a delivery,
+	// against the same registry snapshot a relier outside would read.
+	snapshots, err := trust.NewSnapshotProvider(verifierPool, registryID, s.Roots)
+	must(t, err)
+	intake, err := reuse.NewIntake(pool, s.Deliveries, snapshots, s.Policies, "dev", "svc_checks")
+	must(t, err)
+	s.Reuse, err = reuse.NewOnboarding(pool, s.Deliveries, s.Blocks, s.Links)
+	must(t, err)
+	s.Router, err = reliance.NewRouter(s.App, pool, s.Links, "svc_router")
+	must(t, err)
+	s.Notices, err = reliance.NewNotices(s.App, pool)
+	must(t, err)
+	routes := map[verification.EvidenceType]string{
+		verification.EvidenceDuplicateCheck:  onboarding.DuplicateProviderID,
+		verification.EvidenceCredentialReuse: reuse.IntakeProviderID,
+	}
+	providers := []verification.Provider{duplicate, intake}
 	for _, typ := range []verification.EvidenceType{
 		verification.EvidenceDocumentSourceSignature, verification.EvidenceDocumentIntegrity, verification.EvidenceDocumentExpiry,
 		verification.EvidenceLiveness, verification.EvidenceIdentityMatch, verification.EvidenceSanctionsScreening,
@@ -242,7 +273,7 @@ func New(t testing.TB) *Stack {
 	s.Orchestrator, err = onboarding.New(onboarding.Deps{
 		App: s.App, DB: pool, Checks: s.Checks, Records: s.Records, Materials: s.Materials,
 		Scorer: scorer, Decisions: s.Decisions, Blocks: s.Blocks, Policies: s.Policies,
-		References: s.References, Templates: Templates{},
+		References: s.References, Templates: Templates{}, Reuse: s.Reuse,
 	}, onboarding.Config{Env: "dev", ActorID: "svc_orchestrator", Routes: routes})
 	must(t, err)
 	return s
@@ -268,6 +299,24 @@ onboarding:
     scoring: { model_version: score-stub-v0, use_score: false }
     manual_review: { sla_hours: 72, four_eyes: true }
   cdd_refresh: *context
+reuse_onboarding:
+  purposes: [ACCOUNT_OPENING, LOAN_ORIGINATION, INSURANCE_ONBOARDING, LINK_EXISTING_RELATIONSHIP]
+  claims:
+    gates: [HG-REUSE-INTAKE, HG-PROV, HG-FRESH]
+    required_checks: [CREDENTIAL_REUSE]
+    optional_checks: [SANCTIONS_SCREENING]
+    attempt_caps: { default: 3 }
+    insufficient_evidence: { default: MANUAL_REVIEW, TRUST_DATA_STALE: MANUAL_REVIEW }
+    rules: { sanctions_hit: MANUAL_REVIEW }
+    scoring: { model_version: score-stub-v0, use_score: false }
+    manual_review: { sla_hours: 72, four_eyes: true }
+  link_only:
+    gates: [HG-REUSE-INTAKE, HG-PROV, HG-FRESH]
+    required_checks: [CREDENTIAL_REUSE]
+    attempt_caps: { default: 3 }
+    insufficient_evidence: { default: MANUAL_REVIEW }
+    scoring: { model_version: score-stub-v0, use_score: false }
+    manual_review: { sla_hours: 72, four_eyes: true }
 %s`
 
 // relyingDefault is what a test relier accepts: any registered issuer, for any
@@ -316,7 +365,80 @@ func (s *Stack) Relying(t testing.TB, tn Tenant, version, relying string) {
 	must(t, s.Policies.Add(pol))
 }
 
-// Key creates an API principal for a tenant and returns its plaintext key.
+// Route runs the platform's notice router over the outbox, as the service's own
+// worker does: an issuer's events become the reliers' notices. The tenants are
+// whose events to route — the issuer's, and the platform's for the registry's
+// own — which keeps a test to its own rows in a shared database.
+func (s *Stack) Route(t testing.TB, tenants ...uuid.UUID) int {
+	t.Helper()
+	// The platform's tenant is shared by every test in the database, and other
+	// tests leave their own unrouted messages in it. Anything queued before this
+	// stack existed belongs to a test that has finished, and this worker would
+	// otherwise spend its batches on it.
+	_, err := s.Pool.Exec(context.Background(), `
+		UPDATE outbox SET published_at = now()
+		 WHERE published_at IS NULL AND tenant_id = ANY($1) AND created_at < $2`, tenants, s.startedAt)
+	must(t, err)
+	worker, err := outbox.NewWorker(s.Pool, outbox.Config{Name: "testenv-router-" + uuid.NewString()[:8],
+		Tenants: tenants, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}, s.Router.Handlers())
+	must(t, err)
+	handled := 0
+	for range 20 {
+		n, err := worker.RunOnce(context.Background())
+		must(t, err)
+		handled += n
+		if n == 0 {
+			return handled
+		}
+	}
+	t.Fatal("testenv: the outbox did not drain")
+	return handled
+}
+
+// ReusePurposes replaces a tenant's policy with one that onboards by reuse for
+// exactly these purposes, so a test can say what its relier will rely for.
+func (s *Stack) ReusePurposes(t testing.TB, tn Tenant, version string, purposes ...string) {
+	t.Helper()
+	raw := fmt.Sprintf(policyTemplate, tn.InstitutionID, relyingDefault)
+	raw = strings.Replace(raw, "policy_version: policy-v1.0.0", "policy_version: "+version, 1)
+	from := "  purposes: [ACCOUNT_OPENING, LOAN_ORIGINATION, INSURANCE_ONBOARDING, LINK_EXISTING_RELATIONSHIP]"
+	if !strings.Contains(raw, from) {
+		t.Fatal("testenv: the policy template no longer lists reuse purposes")
+	}
+	raw = strings.Replace(raw, from, "  purposes: ["+strings.Join(purposes, ", ")+"]", 1)
+	pol, err := policy.Parse([]byte(raw), "dev")
+	must(t, err)
+	must(t, s.Policies.Add(pol))
+}
+
+// NoReuse replaces a tenant's policy with one that has no reuse configuration
+// at all: an institution that does not onboard by reuse.
+func (s *Stack) NoReuse(t testing.TB, tn Tenant, version string) {
+	t.Helper()
+	raw := fmt.Sprintf(policyTemplate, tn.InstitutionID, relyingDefault)
+	raw = strings.Replace(raw, "policy_version: policy-v1.0.0", "policy_version: "+version, 1)
+	start := strings.Index(raw, "reuse_onboarding:")
+	end := strings.Index(raw, "relying:")
+	if start < 0 || end < start {
+		t.Fatal("testenv: the policy template no longer has a reuse section")
+	}
+	pol, err := policy.Parse([]byte(raw[:start]+raw[end:]), "dev")
+	must(t, err)
+	must(t, s.Policies.Add(pol))
+}
+
+// Snapshot is the trust registry at its latest checkpoint, as a relier's
+// verifier reads it.
+func (s *Stack) Snapshot(t testing.TB) snapshot.Snapshot {
+	t.Helper()
+	provider, err := trust.NewSnapshotProvider(s.Pool, s.Registry.RegistryID(), s.Roots)
+	must(t, err)
+	snap, err := provider.Latest(context.Background(), snapshot.Checkpoint{})
+	must(t, err)
+	return snap
+}
+
+// Key creates an API principal for a tenant and returns its plaintext key.// Key creates an API principal for a tenant and returns its plaintext key.
 func (s *Stack) Key(t testing.TB, tn Tenant, roles ...auth.Role) string {
 	t.Helper()
 	key, err := auth.GenerateKey("dev")
@@ -350,7 +472,7 @@ func (s *Stack) Server(t testing.TB) *httptest.Server {
 		DB: s.Pool, Orchestrator: s.Orchestrator, Consents: s.Consents, Records: s.Records,
 		Blocks: s.Blocks, Checkpoints: s.Checkpoints, Source: s.Source,
 		Governance: s.Governance, Registry: s.Registry, Issuer: s.Issuer, Statuses: s.Statuses, Transfers: s.Transfers,
-		Deliveries: s.Deliveries,
+		Deliveries: s.Deliveries, Notices: s.Notices, Links: s.Links, App: s.App,
 	})
 	// Env "dev": the stack's server serves the development holder page, as a
 	// developer's own does.

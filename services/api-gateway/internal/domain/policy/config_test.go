@@ -57,8 +57,20 @@ func TestTheDevPolicyLoadsWithItsDigest(t *testing.T) {
 	if !slices.Equal(ctx.Gates, catalogue) {
 		t.Fatalf("gates %v", ctx.Gates)
 	}
-	if _, err := p.Context(gates.SessionReuse, "CLAIMS"); err == nil {
-		t.Fatal("a reuse context was returned from a policy that configures none")
+	reuse, err := p.Context(gates.SessionReuse, "CLAIMS")
+	if err != nil {
+		t.Fatalf("Context(reuse): %v", err)
+	}
+	reuseCatalogue, _ := gates.Catalogue(gates.SessionReuse)
+	if !slices.Equal(reuse.Gates, reuseCatalogue) {
+		t.Fatalf("reuse gates %v", reuse.Gates)
+	}
+	if !slices.Contains(reuse.RequiredChecks, verification.EvidenceCredentialReuse) {
+		t.Fatalf("reuse required checks %v", reuse.RequiredChecks)
+	}
+	purposes, ok := p.ReusePurposes()
+	if !ok || !slices.Equal(purposes, []string{"ACCOUNT_OPENING", "LOAN_ORIGINATION"}) {
+		t.Fatalf("reuse purposes %v (%v)", purposes, ok)
 	}
 
 	// Any byte changes the digest: a decision names the exact file it ran under.
@@ -97,6 +109,28 @@ func TestTheIssuanceSectionLoads(t *testing.T) {
 }
 
 // T-PO-04: the schema and the semantic checks refuse every malformed policy.
+// Reuse is opt-in: an institution that has not said what it will onboard by
+// reuse for cannot onboard by reuse, and the intake refuses rather than
+// guessing (§8.5).
+func TestAPolicyWithoutAReuseSectionOnboardsNoReuse(t *testing.T) {
+	raw := string(devPolicyBytes(t))
+	start := strings.Index(raw, "reuse_onboarding:")
+	end := strings.Index(raw, "# What a VERIFIED onboarding issues")
+	if start < 0 || end < 0 || end < start {
+		t.Fatal("the fixture no longer has a reuse section to remove")
+	}
+	p, err := policy.Parse([]byte(raw[:start]+raw[end:]), "dev")
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if _, err := p.Context(gates.SessionReuse, "CLAIMS"); err == nil {
+		t.Fatal("a reuse context was returned from a policy that configures none")
+	}
+	if purposes, ok := p.ReusePurposes(); ok {
+		t.Fatalf("purposes %v were accepted for reuse", purposes)
+	}
+}
+
 func TestMalformedPoliciesAreRefused(t *testing.T) {
 	type edit struct{ old, new string }
 	cases := []struct {
@@ -138,6 +172,15 @@ func TestMalformedPoliciesAreRefused(t *testing.T) {
 		{"holder binding left unsaid", []edit{{"  require_holder_binding: false\n", ""}}, "dev", "require_holder_binding"},
 		{"a stand-in subject outside dev", []edit{{"environment: dev", "environment: prod"}}, "prod", "subject_token"},
 		{"unknown context key", []edit{{"  initial:\n", "  reuse_claims: {}\n  initial:\n"}}, "dev", "reuse_claims"},
+		{"the reuse intake gate removed", []edit{{"gates: [HG-REUSE-INTAKE, HG-PROV, HG-FRESH]", "gates: [HG-PROV, HG-FRESH]"}}, "dev", "cannot be removed"},
+		{"an onboarding gate in the reuse context", []edit{{"gates: [HG-REUSE-INTAKE, HG-PROV, HG-FRESH]", "gates: [HG-REUSE-INTAKE, HG-LIVE-INIT, HG-PROV, HG-FRESH]"}}, "dev", "not evaluated"},
+		{"the reuse intake check not required", []edit{
+			{"required_checks: [CREDENTIAL_REUSE]", "required_checks: [SANCTIONS_SCREENING]"},
+			{"    optional_checks: [SANCTIONS_SCREENING]\n", ""},
+		}, "dev", "must be required"},
+		{"a reuse purpose that is not a purpose code", []edit{{"purposes: [ACCOUNT_OPENING, LOAN_ORIGINATION]", "purposes: [\"account opening\"]"}}, "dev", "reuse_onboarding"},
+		{"a reuse section with no purposes", []edit{{"purposes: [ACCOUNT_OPENING, LOAN_ORIGINATION]", "purposes: []"}}, "dev", "purposes"},
+		{"a reuse section with no purposes at all", []edit{{"  purposes: [ACCOUNT_OPENING, LOAN_ORIGINATION]\n", ""}}, "dev", "purposes"},
 		{"an incomplete CDD refresh context", []edit{{"  initial:\n", "  cdd_refresh: {}\n  initial:\n"}}, "dev", "cdd_refresh"},
 		{"policy for another environment", nil, "prod", "environment"},
 		{"malformed institution id", []edit{{"0192f000-0000-7000-8000-00000000a001", "inst_01HBANKA"}}, "dev", "institution_id"},

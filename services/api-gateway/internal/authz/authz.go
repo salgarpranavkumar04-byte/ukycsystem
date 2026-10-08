@@ -49,6 +49,9 @@ const (
 	ActionBlockRevoke     Action = "block.revoke"
 	ActionBlockClaimsRead Action = "block.claims.read"
 	ActionNoticeRead      Action = "notice.read"
+	ActionNoticeAck       Action = "notice.acknowledge"
+	ActionLinkRead        Action = "reliance_link.read"
+	ActionLinkLifecycle   Action = "reliance_link.lifecycle"
 	ActionAuditExport     Action = "audit.export"
 	ActionCheckpointRead  Action = "checkpoint.read"
 	ActionCheckpointAck   Action = "checkpoint.acknowledge"
@@ -132,7 +135,11 @@ var rules = map[Action]rule{
 	ActionBlockRevoke:     {anyRole: []auth.Role{auth.RoleIssuerAdmin}, doc: "§34.2 B revoke own Identity Block"},
 	ActionBlockClaimsRead: {anyRole: []auth.Role{auth.RoleReviewer}, doc: "§34.2 B read own block claims (CDD_REVIEW)"},
 
-	ActionNoticeRead:     {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin, auth.RoleRelier}, doc: "§24.3 read own notices"},
+	ActionNoticeRead: {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin, auth.RoleRelier}, doc: "§24.3 read own notices"},
+	ActionNoticeAck:  {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin, auth.RoleRelier}, doc: "§8.4 acknowledge own notice"},
+	// A relier's own graph: its links for its own blocks, and their lifecycle.
+	ActionLinkRead:       {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleRelier}, doc: "§8.6 G1/G2 read own reliance links"},
+	ActionLinkLifecycle:  {anyRole: []auth.Role{auth.RoleRelier, auth.RoleIssuerAdmin}, doc: "§30.11 suspend, reinstate or revoke own link"},
 	ActionAuditExport:    {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§24.3 export own audit"},
 	ActionCheckpointRead: {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§24.3 read own audit checkpoints"},
 	ActionCheckpointAck:  {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§30.20 acknowledge own audit checkpoint"},

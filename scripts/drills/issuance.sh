@@ -148,9 +148,15 @@ check "Bank A's credential and status keys are ACTIVE" test \
 # The gateway learns Bank A's agent and policy, and restarts: an operator
 # configuring a bank the registry has just admitted. Bank A's policy is the
 # development one, with a CDD refresh judged as initial onboarding is.
+# A CDD refresh judged as initial onboarding is: the same context, anchored.
+# The insertion point is the end of the onboarding block — the next key at the
+# left margin — rather than any particular comment, so adding a section to the
+# fixture does not silently produce an invalid policy here.
 sed "s/0192f000-0000-7000-8000-00000000a001/$(inst_id bank-a)/" "$svc/internal/domain/policy/testdata/policy-dev.yaml" |
-  awk '/^# What a VERIFIED onboarding issues/ { print "  cdd_refresh: *context" }
-       { sub(/^  initial:$/, "  initial: \\&context"); print }' > "$DIR/policies/bank-a.yaml"
+  awk '/^onboarding:$/ { inside = 1 }
+       /^[a-z_]+:/ && !/^onboarding:$/ && inside { print "  cdd_refresh: *context"; inside = 0 }
+       { sub(/^  initial:$/, "  initial: \\&context"); print }
+       END { if (inside) print "  cdd_refresh: *context" }' > "$DIR/policies/bank-a.yaml"
 "$T" keyring init --institution "$(inst_id bank-a)" --path "$DIR/core" > /dev/null 2>&1
 echo "INSTITUTION_AGENTS=$(inst_id bank-a)=bank-a@https://127.0.0.1:$A_PORT" >> "$DIR/gateway.env"
 gateway

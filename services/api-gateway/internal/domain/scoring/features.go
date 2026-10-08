@@ -15,6 +15,7 @@ var featureSources = map[string]verification.EvidenceType{
 	FeatureDocumentAuthenticity: verification.EvidenceDocumentSourceSignature,
 	FeatureLivenessAssurance:    verification.EvidenceLiveness,
 	FeatureIdentityAssurance:    verification.EvidenceIdentityMatch,
+	FeatureReuseIntake:          verification.EvidenceCredentialReuse,
 }
 
 // BuildInput derives ScoringInput v1 from a session's gate input and verdict.

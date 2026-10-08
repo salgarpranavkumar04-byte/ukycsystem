@@ -13,6 +13,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
+	"ukyc/services/api-gateway/internal/domain/reuse"
 	"ukyc/services/api-gateway/internal/domain/scoring"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/kernel/applier"
@@ -74,6 +75,9 @@ func (o *Orchestrator) advance(ctx context.Context, s session) (Step, error) {
 
 	switch s.state {
 	case verification.StateCreated:
+		if s.sessionType == gates.SessionReuse {
+			return o.startReuseStage(ctx, s)
+		}
 		return o.startDocumentStage(ctx, s)
 	case verification.StateDocumentPending:
 		return o.settleStage(ctx, s, documentChecks, verification.TriggerDocumentDone)
@@ -85,7 +89,9 @@ func (o *Orchestrator) advance(ctx context.Context, s session) (Step, error) {
 		return o.startIdentityStage(ctx, s)
 	case verification.StateIdentityPending:
 		return o.settleStage(ctx, s, identityChecks, verification.TriggerIdentityDone)
-	case verification.StateIdentityVerified:
+	case verification.StateReuseEvidencePending:
+		return o.settleStage(ctx, s, reuseChecks, verification.TriggerReuseDone)
+	case verification.StateIdentityVerified, verification.StateReuseEvidenceVerified:
 		return o.simple(ctx, s, verification.TriggerStartScoring, o.service())
 	case verification.StateScoring:
 		return o.scoreAndDecide(ctx, s)
@@ -122,10 +128,33 @@ func (o *Orchestrator) simple(ctx context.Context, s session, trigger fsm.Trigge
 // meet another block for the same person, and a VERIFIED decision is never
 // superseded (§30.19). A refresh holds its own block already.
 func (o *Orchestrator) reserveSubject(ctx context.Context, s session) (*identityblock.Conflict, error) {
-	if s.subtype != "INITIAL" || s.blockID == nil {
+	if s.blockID == nil {
 		return nil, nil
 	}
-	claims, lookup, _, err := o.claims(ctx, s)
+	var (
+		claims identityblock.Claims
+		lookup identityblock.LookupSubject
+		err    error
+	)
+	switch {
+	case s.sessionType == gates.SessionReuse:
+		// The person is the one the delivery is about. A LINK_ONLY session
+		// reserves nothing: it names a block this institution already holds,
+		// and whose person it reserved when it onboarded them itself.
+		if o.Reuse == nil {
+			return nil, errors.New("onboarding: a reuse session needs the reuse effects")
+		}
+		var linkOnly bool
+		claims, lookup, linkOnly, err = o.Reuse.Subject(ctx, reuse.Request{TenantID: s.tenantID,
+			InstitutionID: s.institutionID, SessionID: s.id, BlockID: *s.blockID, CommandID: reserveCommand(s.id)})
+		if err != nil || linkOnly {
+			return nil, err
+		}
+	case s.subtype != "INITIAL":
+		return nil, nil
+	default:
+		claims, lookup, _, err = o.claims(ctx, s)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -473,7 +502,7 @@ func (o *Orchestrator) recordScoreAndDecision(ctx context.Context, u *applier.Un
 		return err
 	}
 	input := policy.Input{
-		SessionType: "ONBOARDING_FULL", Subtype: s.subtype, Gates: verdict, Evidence: in.Evidence,
+		SessionType: s.sessionType, Subtype: s.subtype, Gates: verdict, Evidence: in.Evidence,
 		Score: &policy.ScoreRef{ID: recorded.ScoreResultID, Status: recorded.Status, Score: computed.Result.Score},
 	}
 	if conflict != nil {

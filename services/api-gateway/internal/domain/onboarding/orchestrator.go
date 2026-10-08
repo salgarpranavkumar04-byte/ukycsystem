@@ -30,6 +30,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
+	"ukyc/services/api-gateway/internal/domain/reuse"
 	"ukyc/services/api-gateway/internal/domain/scoring"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/kernel/applier"
@@ -75,6 +76,12 @@ type Deps struct {
 	// without them, blocks activate with no reference.
 	References *biometricref.References
 	Templates  biometricref.TemplateExtractor
+	// Reuse applies a verified reuse session's effects: the relier's block and
+	// its reliance link (§8.5). It lives outside this package because what it
+	// touches — a delivery, the reliance graph — is the transfer's and the
+	// graph's. Without it a reuse session can be created and decided, and its
+	// decision cannot be applied.
+	Reuse *reuse.Onboarding
 }
 
 // Orchestrator drives onboarding sessions.
@@ -221,12 +228,17 @@ type session struct {
 	id            uuid.UUID
 	tenantID      uuid.UUID
 	institutionID uuid.UUID
-	subtype       string
-	state         verification.State
-	version       int
-	blockID       *uuid.UUID
-	planVersion   string
-	createdBy     string
+	// sessionType is ONBOARDING_FULL or ONBOARDING_REUSE. Both run through
+	// this orchestrator: the stages differ, the decision does not.
+	sessionType string
+	subtype     string
+	// transferID is the delivery a reuse session onboards on.
+	transferID  *uuid.UUID
+	state       verification.State
+	version     int
+	blockID     *uuid.UUID
+	planVersion string
+	createdBy   string
 }
 
 func (o *Orchestrator) load(ctx context.Context, q interface {
@@ -235,9 +247,11 @@ func (o *Orchestrator) load(ctx context.Context, q interface {
 	s := session{id: sessionID, tenantID: tenantID}
 	var state string
 	err := q.QueryRow(ctx, `
-		SELECT institution_id, subtype, state, version, block_id, check_plan_version, created_by
+		SELECT institution_id, session_type, subtype, state, version, block_id, transfer_session_id,
+		       check_plan_version, created_by
 		  FROM verification_sessions WHERE session_id = $1 AND tenant_id = $2`, sessionID, tenantID).
-		Scan(&s.institutionID, &s.subtype, &state, &s.version, &s.blockID, &s.planVersion, &s.createdBy)
+		Scan(&s.institutionID, &s.sessionType, &s.subtype, &state, &s.version, &s.blockID, &s.transferID,
+			&s.planVersion, &s.createdBy)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return session{}, fsm.NotFound("session %s does not exist", sessionID)
 	}
@@ -253,7 +267,7 @@ func (o *Orchestrator) policyContext(s session) (*policy.Policy, *policy.Context
 	if err != nil {
 		return nil, nil, err
 	}
-	ctx, err := pol.Context("ONBOARDING_FULL", s.subtype)
+	ctx, err := pol.Context(s.sessionType, s.subtype)
 	if err != nil {
 		return nil, nil, err
 	}

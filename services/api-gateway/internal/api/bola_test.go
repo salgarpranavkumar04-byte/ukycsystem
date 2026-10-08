@@ -43,6 +43,10 @@ var bodies = map[string]any{
 	"POST /api/v1/credentials/{credential_id}/share-codes":                          nil,
 	"POST /api/v1/credential-transfer-sessions/{presentation_id}/cancel":            nil,
 	"POST /api/v1/credential-transfer-sessions/{presentation_id}/delivery:retrieve": nil,
+	"POST /api/v1/notices/{notice_id}/acknowledge":                                  nil,
+	"POST /api/v1/reliance-links/{link_id}/suspend":                                 map[string]any{"reason_code": "INTRUDER"},
+	"POST /api/v1/reliance-links/{link_id}/reinstate":                               map[string]any{"reason_code": "INTRUDER"},
+	"POST /api/v1/reliance-links/{link_id}/revoke":                                  map[string]any{"reason_code": "INTRUDER"},
 }
 
 var idPattern = regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\b\d+\b`)
@@ -78,11 +82,17 @@ func TestEveryObjectRouteHidesAnotherTenantsResources(t *testing.T) {
 	job, credential := ownedCredential(t, w, session, block)
 	// A transfer belongs to the relier that asked; the intruder is not it.
 	transferID := ownedTransfer(t, w)
+	// A notice belongs to the institution it was written for, and a reliance
+	// link to the relier that made it.
+	notice := ownedNotice(t, w, block)
+	link := ownedLink(t, w, block)
 	owned := map[string]string{"session_id": session, "ovd_id": ovd, "block_id": block, "checkpoint_seq": "2", "key_id": key,
-		"job_id": job, "credential_id": credential, "presentation_id": transferID}
+		"job_id": job, "credential_id": credential, "presentation_id": transferID, "notice_id": notice,
+		"link_id": link}
 	absent := map[string]string{"session_id": uuid.NewString(), "ovd_id": uuid.NewString(), "block_id": uuid.NewString(),
 		"checkpoint_seq": "999999", "key_id": uuid.NewString() + ".credential_signing.v1", "job_id": uuid.NewString(),
-		"credential_id": uuid.NewString(), "presentation_id": uuid.NewString()}
+		"credential_id": uuid.NewString(), "presentation_id": uuid.NewString(), "notice_id": uuid.NewString(),
+		"link_id": uuid.NewString()}
 
 	// The intruder: another tenant, every role the matrix has, and an
 	// institution that may issue and rely — so the credential and transfer
@@ -166,6 +176,42 @@ func ownedTransfer(t *testing.T, w *world) string {
 		"purpose_code": "ACCOUNT_OPENING", "requested_claims": []string{"legal_name"}, "min_assurance": "AL1", "rp_nonce": rpNonce(),
 	}).must(t, http.StatusCreated)
 	return created.str("presentation_id")
+}
+
+// ownedNotice is a notice written for this world's institution, about its own
+// block: what an intruder must not be able to acknowledge.
+func ownedNotice(t *testing.T, w *world, block string) string {
+	t.Helper()
+	id := uuid.Must(uuid.NewV7())
+	_, err := w.stack.Pool.Exec(context.Background(), `
+		INSERT INTO institution_notices (notice_id, tenant_id, institution_id, notice_type, subject_type, subject_id)
+		VALUES ($1,$2,$3,'UPSTREAM_CREDENTIAL_REVOKED','identity_block',$4)`,
+		id, w.tenant.ID, w.tenant.InstitutionID, block)
+	if err != nil {
+		t.Fatalf("insert notice: %v", err)
+	}
+	return id.String()
+}
+
+// ownedLink is a reliance link this world's institution holds for its own
+// block: what an intruder must not read, suspend, reinstate or revoke. It is
+// written directly, because only a verified reuse session makes one.
+func ownedLink(t *testing.T, w *world, block string) string {
+	t.Helper()
+	id := uuid.Must(uuid.NewV7())
+	ref := make([]byte, 32)
+	copy(ref, id[:])
+	_, err := w.stack.Pool.Exec(context.Background(), `
+		INSERT INTO reliance_links (link_id, tenant_id, relier_institution_id, relier_block_id, issuer_institution_id,
+			issuer_lineage_ref, link_type, purpose_code, reliance_valid_until, upstream_assurance,
+			holder_verification_assurance, state)
+		VALUES ($1,$2,$3,$4,$3,$5,'CREDENTIAL_RELIANCE','ACCOUNT_OPENING',now() + interval '90 days','AL2',
+			'ISSUER_ENROLLED_FACE_1TO1/STAND_IN/AL2','ACTIVE')`,
+		id, w.tenant.ID, w.tenant.InstitutionID, block, ref)
+	if err != nil {
+		t.Fatalf("insert link: %v", err)
+	}
+	return id.String()
 }
 
 // snapshot is everything an intruder's request could have changed.

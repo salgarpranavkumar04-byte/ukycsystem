@@ -16,10 +16,12 @@ import (
 	"ukyc/services/api-gateway/internal/domain/onboarding"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
+	"ukyc/services/api-gateway/internal/domain/reliance"
 	"ukyc/services/api-gateway/internal/domain/transfer"
 	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/idempotency"
+	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/checkpoint"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
 	"ukyc/services/api-gateway/internal/reconcile"
@@ -54,6 +56,10 @@ type sweeps struct {
 	transfers  *transfer.Service
 	validator  *transfer.Validator
 	deliveries *transfer.Deliveries
+	// links expires reliance past its validity and closes it past its
+	// retention; app applies those moves.
+	links *reliance.Links
+	app   *applier.Applier
 }
 
 const (
@@ -114,6 +120,15 @@ func jobs(unit time.Duration, s sweeps) []Job {
 			Job{Name: "transfer-delivery", Every: unit, Run: s.makeDeliveriesAvailable},
 			Job{Name: "delivery-expiry", Every: 6 * unit, Run: s.expireDeliveries},
 			Job{Name: "delivery-invalidation", Every: 2 * unit, Run: s.invalidateDeliveries})
+	}
+	if s.links != nil && s.app != nil {
+		all = append(all,
+			Job{Name: "link-expiry", Every: 6 * unit, Run: func(ctx context.Context) (int, error) {
+				return s.links.ExpireDue(ctx, s.app, s.tenants, batch)
+			}},
+			Job{Name: "link-closure", Every: 60 * unit, Run: func(ctx context.Context) (int, error) {
+				return s.links.CloseDue(ctx, s.app, s.tenants, batch)
+			}})
 	}
 	if s.governance != nil {
 		// RETIRING keys become RETIRED once their grace window has passed
@@ -257,8 +272,12 @@ func (s sweeps) driveSessions(ctx context.Context) (int, error) {
 		SELECT s.tenant_id, s.session_id FROM verification_sessions s
 		 WHERE `+fmt.Sprintf(scoped, "s")+` AND s.session_id > $3
 		   AND (s.state IN ('DOCUMENT_PENDING', 'LIVENESS_PENDING', 'IDENTITY_PENDING', 'LIVENESS_VERIFIED',
-		                    'IDENTITY_VERIFIED', 'SCORING', 'DECISION_MADE')
-		    OR (s.state = 'CREATED' AND EXISTS (SELECT 1 FROM ovd_records o WHERE o.session_id = s.session_id))
+		                    'IDENTITY_VERIFIED', 'REUSE_EVIDENCE_PENDING', 'REUSE_EVIDENCE_VERIFIED', 'SCORING',
+		                    'DECISION_MADE')
+		    -- A full onboarding waits for its first document; a reuse session
+		    -- names the delivery it decides on from the moment it exists.
+		    OR (s.state = 'CREATED' AND (s.session_type = 'ONBOARDING_REUSE'
+		         OR EXISTS (SELECT 1 FROM ovd_records o WHERE o.session_id = s.session_id)))
 		    OR (s.state = 'MANUAL_REVIEW' AND EXISTS (
 		          SELECT 1 FROM decisions d
 		           WHERE d.session_id = s.session_id AND d.state = 'FINAL'
@@ -272,7 +291,8 @@ func (s sweeps) expireSessions(ctx context.Context) (int, error) {
 		SELECT tenant_id, session_id FROM verification_sessions s
 		 WHERE `+fmt.Sprintf(scoped, "s")+` AND s.session_id > $3
 		   AND ((state IN ('CREATED', 'DOCUMENT_PENDING', 'DOCUMENT_VERIFIED', 'LIVENESS_PENDING', 'LIVENESS_VERIFIED',
-		                   'IDENTITY_PENDING', 'IDENTITY_VERIFIED') AND expires_at < now())
+		                   'IDENTITY_PENDING', 'IDENTITY_VERIFIED', 'REUSE_EVIDENCE_PENDING',
+		                   'REUSE_EVIDENCE_VERIFIED') AND expires_at < now())
 		    OR (state = 'MANUAL_REVIEW' AND review_due_at < now()))
 		 ORDER BY s.session_id LIMIT $2`,
 		func(it item) error {

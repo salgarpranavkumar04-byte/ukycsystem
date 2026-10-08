@@ -78,6 +78,13 @@ begins.
 | Required features present | `ERRORED(MISSING_FEATURE)`; **never** default to 0 |
 | `hard_gates_all_passed == true` | `ERRORED(GATES_NOT_PASSED)` (a caller bug) |
 
+**Which features are required depends on the session type** (as built, Sprint 1.7). `features-v0` requires
+`document_authenticity`, `liveness_assurance` and `identity_assurance` of an `ONBOARDING_FULL` session, and
+`reuse_intake` — derived from the `CREDENTIAL_REUSE` evidence — of an `ONBOARDING_REUSE` one. A reuse
+session verified no document and saw no capture of its own, so requiring those of it would make every
+reuse `ERRORED(MISSING_FEATURE)`, which reads as a scoring fault rather than as the different question it
+is. The schema version does not change with the session type: one schema, one required set per type.
+
 ### 27.4 Output Contract — `ScoreResult v1`
 
 Supersedes the Phase 0 placeholder shape (`base_score`, `adjustment`, `final_score`, `tier`) with
@@ -230,8 +237,8 @@ comments included, is a new digest. Validation has three layers:
    - a policy whose `environment` is not the deployment's
 
 Check names are the evidence catalogue names (§13.3); a check of type `LIVENESS` produces evidence of type
-`LIVENESS`. Phase 1A configures `onboarding.initial` only. The relying-party, issuance and reuse sections
-are Phase 1B and, until then, are unknown keys the schema refuses.
+`LIVENESS`. Phase 1A configures `onboarding.initial` only. The issuance, relying-party and reuse sections
+arrived with Phase 1B, each as the sprint that needed it; a section the schema does not know is refused.
 
 ```yaml
 policy_version: policy-v1.0.0
@@ -288,7 +295,26 @@ onboarding:
   - A purpose the section does not mention accepts no issuer: adding a purpose is a deliberate act.
   - Per-claim assurance minimums stay with the request (`min_assurance`), which validation already
     enforces (HG-ASSURANCE); the policy's own per-purpose minimums arrive with reuse onboarding.
-- **Not yet accepted by the schema.** `reuse_onboarding`.
+- **Accepted since Sprint 1.7.** A `reuse_onboarding` section, which a policy may omit — and omitting it
+  means the institution does not onboard by reuse at all, rather than onboarding on anything:
+
+  ```yaml
+  reuse_onboarding:
+    purposes: [ACCOUNT_OPENING, LOAN_ORIGINATION]   # a purpose not named here is not onboarded for
+    claims:                                         # the check plan for an ONBOARDING_REUSE/CLAIMS session
+      gates: [HG-REUSE-INTAKE, HG-PROV, HG-FRESH]
+      required_checks: [CREDENTIAL_REUSE]
+      optional_checks: [SANCTIONS_SCREENING]        # whatever the relier requires on its own account
+      attempt_caps: { default: 3 }
+      insufficient_evidence: { default: MANUAL_REVIEW, TRUST_DATA_STALE: MANUAL_REVIEW }
+      rules: { sanctions_hit: MANUAL_REVIEW }
+      scoring: { model_version: score-stub-v0, use_score: false }
+      manual_review: { sla_hours: 72, four_eyes: true }
+  ```
+
+  - The purposes are the section's, not a context's: what an institution will rely for does not change
+    with the subtype of the session it relies in.
+  - `link_only` is an unknown key until link creation.
 
 ### 28.4 Decision Rules v1
 
