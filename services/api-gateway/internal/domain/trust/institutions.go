@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"ukyc/services/api-gateway/internal/provision"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -161,6 +162,8 @@ type Governance struct {
 	// emergencyDelay is how many registry positions a key registered on the
 	// emergency path waits before it may be activated (§21.4 step 5).
 	emergencyDelay int64
+	// nodes: every institution gets its own provisioned node (Phase 2B).
+	nodes bool
 }
 
 // NewGovernance builds the governance service over a registry log.
@@ -297,6 +300,13 @@ func (g *Governance) Register(ctx context.Context, req RegisterRequest) (Registr
 			out.Replayed, out.InstitutionID = true, res.AggregateID
 			return nil
 		}
+		// With institution nodes, the institution's own environment starts
+		// provisioning in the same unit that registers it (Phase 2B).
+		if g.nodes {
+			if err := provision.Register(ctx, u.Tx(), out.InstitutionID, out.TenantID, req.DisplayName); err != nil {
+				return fmt.Errorf("trust: start provisioning: %w", err)
+			}
+		}
 		out.Nonce, out.NonceExpiresAt, err = g.log.issueNonceIn(ctx, u, out.InstitutionID, NoncePurposeAdminPoP, req.CommandID+":nonce")
 		if err != nil {
 			return err
@@ -401,11 +411,41 @@ func (g *Governance) Approve(ctx context.Context, req DecisionRequest) error {
 	if err != nil {
 		return err
 	}
-	return g.transition(ctx, v, institution.TriggerApprove, req.Principal, req.CommandID, ReasonApproved, step{
+	s := step{
 		cols: map[string]any{"can_issue": req.CanIssue, "can_rely": req.CanRely, "activated_at": applier.Now},
 		extra: []pendingEntry{{t: EntryInstitutionCapabilityChanged, body: InstitutionCapabilityChangedBody{
 			InstitutionID: v.ID.String(), CanIssue: req.CanIssue, CanRely: req.CanRely, DecidedBy: req.Principal}}},
-	})
+	}
+	// ACTIVE needs governance's approval and a running environment: an
+	// institution whose node is not up cannot hold the data it would onboard.
+	// The node's runtime moves to ACTIVE in the same unit.
+	if g.nodes {
+		s.before = func(ctx context.Context, u *applier.Unit) error {
+			var state string
+			err := u.Tx().QueryRow(ctx, `SELECT state FROM institution_runtimes WHERE institution_id = $1 FOR UPDATE`,
+				v.ID).Scan(&state)
+			if err != nil || !provision.Ready(state) {
+				return fsm.PreconditionFailed(ReasonRuntimeNotReady, "institution %s's node is not SERVICES_READY", v.ID)
+			}
+			return nil
+		}
+		s.after = func(ctx context.Context, u *applier.Unit) ([]pendingEntry, error) {
+			_, err := u.Tx().Exec(ctx, `UPDATE institution_runtimes SET state = 'ACTIVE' WHERE institution_id = $1`, v.ID)
+			return nil, err
+		}
+	}
+	return g.transition(ctx, v, institution.TriggerApprove, req.Principal, req.CommandID, ReasonApproved, s)
+}
+
+// ReasonRuntimeNotReady refuses to activate an institution whose node is not
+// yet SERVICES_READY.
+const ReasonRuntimeNotReady = "INSTITUTION_NODE_NOT_READY"
+
+// WithInstitutionNodes returns governance that provisions each new
+// institution's own node and activates none before it is up (Phase 2B).
+func (g *Governance) WithInstitutionNodes() *Governance {
+	g.nodes = true
+	return g
 }
 
 // Reject refuses a registration. Keys the institution registered while being

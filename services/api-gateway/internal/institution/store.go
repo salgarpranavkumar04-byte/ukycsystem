@@ -44,7 +44,16 @@ const (
 	// KindAttestation is the institution's signed verification attestation,
 	// keyed by credential id.
 	KindAttestation Kind = "verification_attestation"
+	// KindCapture is a short video the institution recorded, kept in its own
+	// capture storage.
+	KindCapture Kind = "capture"
 )
+
+// Kinds are every kind an institution holds.
+func Kinds() []Kind {
+	return []Kind{KindSourceDocument, KindDocumentClaims, KindBlockClaims, KindCredential, KindCredentialOpenings,
+		KindAttestation, KindCapture}
+}
 
 // ErrNotFound means the institution holds no such object.
 var ErrNotFound = errors.New("institution: no such object")
@@ -61,7 +70,14 @@ type Store interface {
 	// uKYC's signed authorization: the signed credential, its receipt and only
 	// the authorized openings, sealed to the relier's one-time key.
 	Release(ctx context.Context, institutionID uuid.UUID, auth SignedAuthorization) (hpke.Package, error)
+	// FetchCapture reads one of the institution's own captures through a
+	// short-lived, single-use read grant the institution issues: uKYC reads the
+	// video once, for a presence check, and keeps none of it.
+	FetchCapture(ctx context.Context, institutionID uuid.UUID, captureRef string) ([]byte, error)
 }
+
+// ErrUnavailable means the institution's node could not be reached.
+var ErrUnavailable = errors.New("institution: the institution's node is unavailable")
 
 // Authorization is what uKYC asks an institution to release. It names the
 // relier's one-time key, never the relier.

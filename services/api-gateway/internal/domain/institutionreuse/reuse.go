@@ -32,6 +32,7 @@
 package institutionreuse
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -75,6 +76,10 @@ const (
 	ReasonNoAnchor          = "IDENTITY_NOT_RECOGNISED"
 	ReasonNoCredential      = "NO_ELIGIBLE_CREDENTIAL"
 	ReasonIssuerUnavailable = "ISSUER_STORE_UNAVAILABLE"
+	ReasonIssuerRefused     = "ISSUER_REFUSED_RELEASE"
+	ReasonRelierUnavailable = "RELIER_STORE_UNAVAILABLE"
+	ReasonCaptureNotFound   = "CAPTURE_NOT_FOUND"
+	ReasonCaptureDigest     = "CAPTURE_DIGEST_MISMATCH"
 )
 
 // authorizationLifetime bounds how long an issuer's store accepts a release
@@ -94,6 +99,8 @@ type PresenceInput struct {
 	InstitutionID uuid.UUID
 	CaptureRef    string
 	CaptureDigest []byte
+	// Media is the capture itself, read once from the relier's store.
+	Media []byte
 	// DocumentPhotoDigest is the photo digest inside the government-signed
 	// document, which the government's signature covers.
 	DocumentPhotoDigest string
@@ -280,9 +287,22 @@ func (s *Service) Reuse(ctx context.Context, req Request) (Result, error) {
 		return end(OutcomeRefused, ReasonNoSubject)
 	}
 
-	// 3. Presence, now — before anything of Apex's moves.
+	// 3. Presence, now — before anything of Apex's moves. The video is Nova's:
+	// read once through Nova's single-use grant, checked against the digest
+	// Nova declared, used, and not kept.
+	media, err := s.store.FetchCapture(ctx, req.InstitutionID, req.CaptureRef)
+	switch {
+	case errors.Is(err, institution.ErrUnavailable):
+		return end(OutcomeRefused, ReasonRelierUnavailable)
+	case err != nil:
+		return end(OutcomeRefused, ReasonCaptureNotFound)
+	}
+	if got := sha256.Sum256(media); !bytes.Equal(got[:], req.CaptureDigest) {
+		return end(OutcomeRefused, ReasonCaptureDigest)
+	}
 	p, err := s.presence.Check(ctx, PresenceInput{InstitutionID: req.InstitutionID, CaptureRef: req.CaptureRef,
-		CaptureDigest: req.CaptureDigest, DocumentPhotoDigest: v.Claims.PhotoDigest})
+		CaptureDigest: req.CaptureDigest, Media: media, DocumentPhotoDigest: v.Claims.PhotoDigest})
+	clear(media)
 	if err != nil {
 		return Result{}, fmt.Errorf("institutionreuse: the presence check: %w", err)
 	}
@@ -338,7 +358,10 @@ func (s *Service) Reuse(ctx context.Context, req Request) (Result, error) {
 	pkg, err := s.store.Release(ctx, c.issuer, institution.SignedAuthorization{Signed: sa.SignedBytes, Signature: sa.Bytes})
 	if err != nil {
 		// No fallback to a copy of ours: in this mode there is none.
-		return end(OutcomeRefused, ReasonIssuerUnavailable)
+		if errors.Is(err, institution.ErrUnavailable) {
+			return end(OutcomeRefused, ReasonIssuerUnavailable)
+		}
+		return end(OutcomeRefused, ReasonIssuerRefused)
 	}
 
 	// 8. uKYC's receipt.

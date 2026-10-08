@@ -60,7 +60,9 @@ func TestReuseAsSpecified(t *testing.T) {
 	newRequest := func(captureRef string) (institutionreuse.Request, []byte, []byte) {
 		nonce := make([]byte, 32)
 		_, _ = rand.Read(nonce)
-		capture := sha256.Sum256([]byte(captureRef))
+		media := []byte("short-video:" + captureRef)
+		capture := sha256.Sum256(media)
+		_ = s.Institutions.Put(ctx, nova.InstitutionID, institution.KindCapture, captureRef, media)
 		return institutionreuse.Request{TenantID: nova.ID, InstitutionID: nova.InstitutionID, Purpose: "ACCOUNT_OPENING",
 			Claims: []string{"subject_token"}, ControlDocument: control, CaptureRef: captureRef, CaptureDigest: capture[:],
 			Nonce: nonce, RecipientKey: oneTime, ConsentArtefact: consent}, nonce, capture[:]
