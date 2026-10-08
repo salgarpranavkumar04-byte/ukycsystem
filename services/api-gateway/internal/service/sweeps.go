@@ -12,6 +12,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/biometricref"
 	"ukyc/services/api-gateway/internal/domain/consent"
 	"ukyc/services/api-gateway/internal/domain/credential"
+	"ukyc/services/api-gateway/internal/domain/custody"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/kycchange"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
@@ -45,6 +46,7 @@ type sweeps struct {
 	registryCadence trust.CheckpointPolicy
 	// revocations notices an issuer revoking far more than it usually does.
 	revocations *credential.RevocationWatch
+	epochs      *custody.Epochs
 	// governance retires keys whose grace window has passed.
 	governance *trust.Governance
 	// propagations dispatches change notifications and closes their windows.
@@ -185,6 +187,11 @@ func jobs(unit time.Duration, s sweeps) []Job {
 		all = append(all, Job{Name: "revocation-watch", Every: 60 * unit, Run: func(ctx context.Context) (int, error) {
 			return s.revocations.Check(ctx, s.tenants)
 		}})
+	}
+	if s.epochs != nil {
+		// R-18. Turning an epoch is monthly; the job runs often enough that a
+		// rewrap backlog drains in hours, not days.
+		all = append(all, Job{Name: "kek-epochs", Every: 120 * unit, Run: s.epochs.Run})
 	}
 	if s.governance != nil {
 		// RETIRING keys become RETIRED once their grace window has passed

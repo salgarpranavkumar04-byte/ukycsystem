@@ -127,6 +127,13 @@ type Settings struct {
 	// JobInterval scales every timer job; zero means the defaults.
 	JobInterval time.Duration
 
+	// KEKEpoch is how long one KEK version is current, and BackupWindow how
+	// long the longest-kept backup or WAL archive lives (R-18). Zero means a
+	// 30-day epoch and a 35-day window. A KEK version is destroyed only once it
+	// is drained and BackupWindow has passed.
+	KEKEpoch     time.Duration
+	BackupWindow time.Duration
+
 	// ReviewerReadQuota and ReviewerReadWindow bound how many customers one
 	// reviewer may look at (TH-21). The defaults are a ceiling a working day
 	// does not reach and a bulk read does: 200 customers in 24 hours. An
@@ -249,6 +256,12 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		return nil, err
 	}
 	keys, err := s.keyProvider(sink, readQuota)
+	if err != nil {
+		return nil, err
+	}
+	// Epoch KEKs (R-18): both providers support them, so a gateway whose
+	// provider does not is a wiring fault and refuses to start.
+	epochs, err := custody.NewEpochs(pool, keys, s.KEKEpoch, s.BackupWindow)
 	if err != nil {
 		return nil, err
 	}
@@ -654,7 +667,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		webhooks:        webhookDeliveries,
 		registryCadence: s.RegistryCheckpoint, governance: gov, reconciler: reconciler, issuer: issuer, policies: policies,
 		statuses: statuses, publisher: publisher, transfers: transfers, validator: validator, deliveries: deliveries,
-		links: links, app: app, pushes: pushes, revocations: revocations,
+		links: links, app: app, pushes: pushes, revocations: revocations, epochs: epochs,
 		propagations: propagations,
 	})
 	return svc, nil
