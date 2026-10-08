@@ -32,6 +32,7 @@ import (
 	"ukyc/services/api-gateway/internal/crypto/digest"
 	"ukyc/services/api-gateway/internal/crypto/keyprovider"
 	"ukyc/services/api-gateway/internal/crypto/signing"
+	"ukyc/services/api-gateway/internal/db"
 	"ukyc/services/api-gateway/internal/domain/biometricref"
 	"ukyc/services/api-gateway/internal/domain/consent"
 	"ukyc/services/api-gateway/internal/domain/credential"
@@ -41,12 +42,14 @@ import (
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
 	"ukyc/services/api-gateway/internal/domain/scoring"
+	"ukyc/services/api-gateway/internal/domain/transfer"
 	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/idempotency"
 	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/checkpoint"
 	"ukyc/services/api-gateway/internal/kernel/outbox"
+	"ukyc/services/api-gateway/internal/ratelimit"
 	"ukyc/services/api-gateway/internal/server"
 )
 
@@ -73,17 +76,28 @@ type Stack struct {
 
 	// The trust registry (Phase 1B): its own registry id, bootstrapped with a
 	// root certification of Signer by Root, which the stack pins.
-	Root       *signing.LocalSigner
-	Roots      []trust.Root
-	Registry   *trust.Log
-	Governance *trust.Governance
-	Platform   uuid.UUID
+	Root     *signing.LocalSigner
+	Roots    []trust.Root
+	Registry *trust.Log
+	// PresentationBinding signs presentation receipts.
+	PresentationBinding *signing.LocalSigner
+	Governance          *trust.Governance
+	Platform            uuid.UUID
 
 	// Credentials (Phase 1B): Statuses always; Issuer and Publisher once
 	// Issuing has wired them.
 	Statuses  *credential.Statuses
 	Issuer    *credential.Issuer
 	Publisher *credential.Publisher
+
+	// The credential transfer (Sprint 1.6): the service, the validator that
+	// checks a selected credential, and an in-process limiter for the holder
+	// channel's code redemptions.
+	Transfers *transfer.Service
+	Validator *transfer.Validator
+	// Deliveries hands a relier what it was authorized to receive.
+	Deliveries *transfer.Deliveries
+	Limiter    *ratelimit.Memory
 }
 
 // New builds a stack, or skips the test when no database is configured.
@@ -160,6 +174,24 @@ func New(t testing.TB) *Stack {
 	registryID := "testenv-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
 	s.Registry, err = trust.NewLog(s.App, pool, s.Signer, s.Roots, registryID, s.Platform, "svc_trust")
 	must(t, err)
+	s.Transfers, err = transfer.NewService(s.App, pool, s.Digests, s.Platform, "svc_transfer", transfer.Options{
+		Env: "dev", Presence: Presence{}, References: s.References, Evidence: s.Checks})
+	must(t, err)
+	s.Limiter = ratelimit.NewMemory()
+	// The verifier's own pool, as the gateway builds it: it may read the
+	// registry and the published lists, and nothing of any institution's.
+	verifierPool, err := db.VerifierPool(context.Background(), pool)
+	must(t, err)
+	t.Cleanup(verifierPool.Close)
+	// The platform's presentation_binding key, root-certified like the trust
+	// log's: what signs a presentation receipt, and nothing else.
+	s.PresentationBinding = LocalKey(t, "platform/presentation_binding/v1", signing.PurposePresentationBinding)
+	s.Validator, err = transfer.NewValidator(s.Transfers, verifierPool, registryID, s.Roots, s.Checks, s.Policies,
+		transfer.ValidatorOptions{Env: "dev", Name: "testenv-transfer", RetryAfter: 10 * time.Millisecond,
+			Receipts: s.PresentationBinding})
+	must(t, err)
+	s.Deliveries, err = transfer.NewDeliveries(s.Transfers, s.Keys, s.Validator)
+	must(t, err)
 	cert, err := trust.SignCertification(s.Root, trust.Certification{
 		RegistryID: registryID, CertifiedKeyID: s.Signer.KeyID(), Purpose: string(signing.PurposeRegistryOps), Alg: "Ed25519",
 		PublicKey: base64.RawURLEncoding.EncodeToString(s.Signer.PublicKey()), NotBeforeSeq: 1,
@@ -167,6 +199,15 @@ func New(t testing.TB) *Stack {
 	})
 	must(t, err)
 	_, err = s.Registry.Append(context.Background(), trust.EntryRootCertification, cert)
+	must(t, err)
+	presentationCert, err := trust.SignCertification(s.Root, trust.Certification{
+		RegistryID: registryID, CertifiedKeyID: s.PresentationBinding.KeyID(),
+		Purpose: string(signing.PurposePresentationBinding), Alg: "Ed25519",
+		PublicKey: base64.RawURLEncoding.EncodeToString(s.PresentationBinding.PublicKey()), NotBeforeSeq: 1,
+		NotAfter: time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339),
+	})
+	must(t, err)
+	_, err = s.Registry.Append(context.Background(), trust.EntryRootCertification, presentationCert)
 	must(t, err)
 	s.Governance, err = trust.NewGovernance(s.Registry)
 	must(t, err)
@@ -201,6 +242,7 @@ func New(t testing.TB) *Stack {
 	s.Orchestrator, err = onboarding.New(onboarding.Deps{
 		App: s.App, DB: pool, Checks: s.Checks, Records: s.Records, Materials: s.Materials,
 		Scorer: scorer, Decisions: s.Decisions, Blocks: s.Blocks, Policies: s.Policies,
+		References: s.References, Templates: Templates{},
 	}, onboarding.Config{Env: "dev", ActorID: "svc_orchestrator", Routes: routes})
 	must(t, err)
 	return s
@@ -226,6 +268,20 @@ onboarding:
     scoring: { model_version: score-stub-v0, use_score: false }
     manual_review: { sla_hours: 72, four_eyes: true }
   cdd_refresh: *context
+%s`
+
+// relyingDefault is what a test relier accepts: any registered issuer, for any
+// catalogued purpose, on evidence a stand-in produced — which is what a
+// development deployment has.
+const relyingDefault = `relying:
+  accepted_issuers:
+    ACCOUNT_OPENING: ["*"]
+    LOAN_ORIGINATION: ["*"]
+    INSURANCE_ONBOARDING: ["*"]
+    LINK_EXISTING_RELATIONSHIP: ["*"]
+  allowed_provider_classes: [STAND_IN, UNVALIDATED_MODEL, VALIDATED]
+  accept_reliance_basis: false
+  max_status_age_minutes: 15
 `
 
 // Tenant creates an institution tenant: rows, key-encryption keys and policy.
@@ -242,10 +298,22 @@ func (s *Stack) Tenant(t testing.TB) Tenant {
 		_, err := s.Keys.GenerateKEK(tn.InstitutionID.String(), p)
 		must(t, err)
 	}
-	pol, err := policy.Parse([]byte(fmt.Sprintf(policyTemplate, tn.InstitutionID)), "dev")
+	pol, err := policy.Parse([]byte(fmt.Sprintf(policyTemplate, tn.InstitutionID, relyingDefault)), "dev")
 	must(t, err)
 	must(t, s.Policies.Add(pol))
 	return tn
+}
+
+// Relying replaces a tenant's policy with one whose relying section is the
+// YAML given, so a test can say what its relier accepts. The version moves
+// with it: a policy file's version names its rules.
+func (s *Stack) Relying(t testing.TB, tn Tenant, version, relying string) {
+	t.Helper()
+	raw := fmt.Sprintf(policyTemplate, tn.InstitutionID, relying)
+	raw = strings.Replace(raw, "policy_version: policy-v1.0.0", "policy_version: "+version, 1)
+	pol, err := policy.Parse([]byte(raw), "dev")
+	must(t, err)
+	must(t, s.Policies.Add(pol))
 }
 
 // Key creates an API principal for a tenant and returns its plaintext key.
@@ -281,18 +349,54 @@ func (s *Stack) Server(t testing.TB) *httptest.Server {
 	handlers := api.New(api.Deps{
 		DB: s.Pool, Orchestrator: s.Orchestrator, Consents: s.Consents, Records: s.Records,
 		Blocks: s.Blocks, Checkpoints: s.Checkpoints, Source: s.Source,
-		Governance: s.Governance, Registry: s.Registry, Issuer: s.Issuer, Statuses: s.Statuses,
+		Governance: s.Governance, Registry: s.Registry, Issuer: s.Issuer, Statuses: s.Statuses, Transfers: s.Transfers,
+		Deliveries: s.Deliveries,
 	})
-	srv := server.NewServer(&config.Config{Port: "0"}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil,
-		server.Options{API: handlers, Authenticator: store, Idempotency: idem})
+	// Env "dev": the stack's server serves the development holder page, as a
+	// developer's own does.
+	srv := server.NewServer(&config.Config{Port: "0", Env: "dev"}, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, nil,
+		server.Options{API: handlers, Authenticator: store, Idempotency: idem, Holders: s.Transfers, Limiter: s.Limiter})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	return ts
 }
 
+// Validate carries a selected transfer through validation, as the service's
+// sweep would: the issuer's status lists are published and the registry
+// checkpointed first, so the verifier has everything it needs.
+func (s *Stack) Validate(t testing.TB, transferID uuid.UUID, issuerTenants ...uuid.UUID) {
+	t.Helper()
+	ctx := context.Background()
+	_, err := s.Publisher.PublishDue(ctx, issuerTenants, 10)
+	must(t, err)
+	_, _, err = s.Registry.IssueCheckpoint(ctx)
+	must(t, err)
+	must(t, s.Validator.Validate(ctx, transferID))
+}
+
+// Deliver carries a verified transfer through the steps the platform's own
+// timers would take: the relier's policy decides, the transfer is authorized
+// and its delivery is made available.
+func (s *Stack) Deliver(t testing.TB, transferID uuid.UUID) {
+	t.Helper()
+	ctx := context.Background()
+	must(t, s.Validator.PreDisclose(ctx, transferID))
+	must(t, s.Validator.Authorize(ctx, transferID))
+	must(t, s.Deliveries.MakeAvailable(ctx, transferID))
+}
+
 // Drive runs a session's outstanding checks and advances it until it waits
 // for something other than checks.
 func (s *Stack) Drive(t testing.TB, tn Tenant, sessionID uuid.UUID) onboarding.Step {
+	t.Helper()
+	step, err := s.DriveErr(t, tn, sessionID)
+	must(t, err)
+	return step
+}
+
+// DriveErr is Drive, returning the error an advance met instead of failing on
+// it: for tests of what stops a session.
+func (s *Stack) DriveErr(t testing.TB, tn Tenant, sessionID uuid.UUID) (onboarding.Step, error) {
 	t.Helper()
 	ctx := context.Background()
 	for range 50 {
@@ -302,13 +406,15 @@ func (s *Stack) Drive(t testing.TB, tn Tenant, sessionID uuid.UUID) onboarding.S
 			must(t, s.Worker.Run(ctx, ref))
 		}
 		step, err := s.Orchestrator.Advance(ctx, tn.ID, sessionID)
-		must(t, err)
+		if err != nil {
+			return step, err
+		}
 		if !step.Moved() && step.Waiting != onboarding.WaitingForChecks && step.Waiting != onboarding.WaitingRaced {
-			return step
+			return step, nil
 		}
 	}
 	t.Fatal("the session did not settle")
-	return onboarding.Step{}
+	return onboarding.Step{}, nil
 }
 
 // Answer is what a scripted provider returns.

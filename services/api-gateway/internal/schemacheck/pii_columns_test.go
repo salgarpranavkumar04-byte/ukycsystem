@@ -18,6 +18,8 @@ var piiShaped = regexp.MustCompile(`name|dob|birth|phone|mobile|email|address|pa
 // clear, each with the reason. A new entry is a design decision, and belongs in
 // review with the migration that needs it.
 var reviewedColumns = map[string]string{
+	"authorizations.disclosed_claims":                  "names of the claims consented to, never values (§24.5)",
+	"credential_transfer_sessions.requested_claims":    "names of the claims a relier asked for, never values (§15.12)",
 	"holder_biometric_references.template_ct":          "AES-256-GCM envelope under the biometric key (C4); emptied on destruction",
 	"holder_biometric_references.template_dek_id":      "id of the wrapped key for that envelope",
 	"holder_biometric_references.template_format":      "the template encoding's name, not the template",
@@ -27,6 +29,8 @@ var reviewedColumns = map[string]string{
 	"identity_block_versions.claim_fingerprints":       "institution-keyed HMACs of claim values (§7.2)",
 	"identity_block_versions.claim_schema_version":     "the layout version of the claims envelope",
 	"identity_block_versions.claims_ct":                "AES-256-GCM envelope under the owner's pii key (C3)",
+	"delivered_claims.claims_ct":                       "AES-256-GCM envelope under the RELIER's pii key (C6, §22.11): the claims in its own custody",
+	"delivered_claims.claims_dek_id":                   "names the wrapped key, never a value",
 	"identity_block_versions.claims_dek_id":            "id of the wrapped key for that envelope",
 	"ovd_records.claims_dek_id":                        "id of the wrapped key for the claims envelope",
 	"ovd_records.normalised_claims_ct":                 "AES-256-GCM envelope under the owner's pii key (C2)",

@@ -622,8 +622,248 @@ paths:
               schema: { $ref: '#/components/schemas/StatusListView' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/credentials/{credential_id}/share-codes:
+    post:
+      summary: >
+        Issue a one-time holder share code for one of the caller's ACTIVE credentials, after the issuer has
+        authenticated its customer in its own channel. The code names the credential and nothing else.
+      operationId: IssueShareCode
+      parameters: [{ $ref: '#/components/parameters/CredentialId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      responses:
+        '201':
+          description: The share code, shown once; it expires in 10 minutes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ShareCodeView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/credential-transfer-sessions:
+    post:
+      summary: >
+        A relier asks for claims: a catalogued purpose, portable claim names, a minimum assurance and a 128-bit
+        nonce of its own, used once. No holder identifier is accepted.
+      operationId: CreateTransfer
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransferRequest' }
+      responses:
+        '201':
+          description: The transfer and its request code, shown once
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TransferCreated' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/credential-transfer-sessions/{presentation_id}:
+    get:
+      summary: The relier's projection of its transfer — no credential status, issuer or reason before the holder is verified
+      operationId: GetTransfer
+      parameters: [{ $ref: '#/components/parameters/PresentationId' }]
+      responses:
+        '200': { $ref: '#/components/responses/RelierTransfer' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/credential-transfer-sessions/{presentation_id}/cancel:
+    post:
+      summary: The relier cancels its transfer before authorization
+      operationId: CancelTransfer
+      parameters: [{ $ref: '#/components/parameters/PresentationId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      responses:
+        '200': { $ref: '#/components/responses/RelierTransfer' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions:
+    post:
+      summary: >
+        The holder redeems a request code and opens a holder session with its transfer, carried in an
+        HttpOnly, Secure, SameSite=Strict cookie. Every failure to redeem is the same NOT_FOUND.
+      operationId: OpenHolderSession
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RequestCodeRedemption' }
+      responses:
+        '201':
+          description: The session is open
+          headers:
+            Set-Cookie:
+              description: The holder session cookie
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HolderTransferView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current:
+    get:
+      summary: The holder's transfer — the recipient by its registry name, the purpose, the claims asked, and the exact state and reason
+      operationId: GetHolderSession
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }]
+      responses:
+        '200': { $ref: '#/components/responses/HolderTransfer' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/credential-selection:
+    post:
+      summary: The holder redeems the issuer's share code, selecting its credential (scope ENGAGED)
+      operationId: SelectCredential
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ShareCodeRedemption' }
+      responses:
+        '200': { $ref: '#/components/responses/HolderTransfer' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/cancel:
+    post:
+      summary: The holder cancels the transfer before authorization
+      operationId: CancelHolderSession
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
+      responses:
+        '200': { $ref: '#/components/responses/HolderTransfer' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/consent:
+    get:
+      summary: The consent text the platform renders for this transfer, and the digest that confirms it (scope SELECTED)
+      operationId: GetConsent
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }]
+      responses:
+        '200': { $ref: '#/components/responses/HolderConsent' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      summary: The holder confirms or declines the consent they were shown (scope SELECTED)
+      operationId: DecideConsent
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConsentDecision' }
+      responses:
+        '200': { $ref: '#/components/responses/HolderTransfer' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/consents/{consent_id}:
+    get:
+      summary: >
+        The consent as the calling institution may see it (§34.2 F): an institution reads the consents of
+        its own verification sessions; a relying institution reads the transfer consent given to it, once
+        the holder has been verified — before that a transfer says nothing at all (§15.6).
+      operationId: GetConsentRecord
+      parameters: [{ $ref: '#/components/parameters/ConsentId' }]
+      responses:
+        '200':
+          description: The consent
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ConsentRecordView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/credential-transfer-sessions/{presentation_id}/delivery:retrieve:
+    post:
+      summary: >
+        The relying institution retrieves what it was authorized to receive: the issuer's signed credential
+        and receipt, the platform's presentation receipt, the disclosed claims with the salts that open the
+        issuer's commitments, and a summary of the holder check. The first call materialises into the
+        relier's own custody; later calls read that copy.
+      operationId: RetrieveDelivery
+      parameters: [{ $ref: '#/components/parameters/PresentationId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      responses:
+        '200':
+          description: The delivery
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeliveryView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/consent:withdraw:
+    post:
+      summary: >
+        The holder withdraws a consent that has already been used (scope VERIFIED_HOLDER). Claims already
+        materialised stay in the recipient's custody under its own retention obligations; an open delivery
+        is revoked and its authorization invalidated.
+      operationId: WithdrawConsent
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
+      responses:
+        '200': { $ref: '#/components/responses/HolderTransfer' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/challenges:
+    post:
+      summary: >
+        The holder asks for a capture challenge (scope SELECTED). The code and the nonce are shown once;
+        only their digests are kept. One challenge is live per transfer, and asking again ends the last.
+      operationId: IssueChallenge
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
+      responses:
+        '201':
+          description: The challenge to answer
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CaptureChallengeView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/captures:
+    post:
+      summary: >
+        The holder answers the challenge with one capture (scope SELECTED). It is evaluated for liveness
+        and, only if a live person was there, matched 1:1 against the issuer's reference. The answer is a
+        state, never a score or a distance.
+      operationId: SubmitHolderCapture
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HolderCaptureSubmission' }
+      responses:
+        '200': { $ref: '#/components/responses/HolderTransfer' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/consent:revoke:
+    post:
+      summary: The holder takes back a granted consent before it is used (scope VERIFIED_HOLDER)
+      operationId: RevokeConsent
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
+      responses:
+        '200': { $ref: '#/components/responses/HolderTransfer' }
+        default: { $ref: '#/components/responses/Error' }
+
 components:
   parameters:
+    PresentationId:
+      name: presentation_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    HolderSession:
+      name: ukyc_holder
+      in: cookie
+      required: false
+      description: The holder session cookie; the gateway authenticates it before the handler runs
+      schema: { type: string }
+    ConsentId:
+      name: consent_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    HolderCSRF:
+      name: X-UKYC-Holder-CSRF
+      in: header
+      required: true
+      description: >
+        The csrf_token of the holder's own view, sent back on every change. The gateway checks it before
+        the handler runs, so a cross-site request carrying only the cookie is refused (§23.4, B5).
+      schema: { type: string }
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -705,8 +945,193 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/CredentialView' }
+    RelierTransfer:
+      description: The relier's projection of the transfer
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/RelierTransferView' }
+    HolderTransfer:
+      description: The holder's view of the transfer
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/HolderTransferView' }
+    HolderConsent:
+      description: The consent as the holder is shown it
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/HolderConsentView' }
 
   schemas:
+    Code:
+      description: A single-use code, shown once
+      type: object
+      required: [qr, human]
+      properties:
+        qr: { description: 128 random bits, base64url, for a QR code, type: string }
+        human: { description: 'The typed form, LLLL-SSSSSS (Crockford base32)', type: string }
+    ShareCodeView:
+      type: object
+      required: [share_code, expires_at]
+      properties:
+        share_code: { $ref: '#/components/schemas/Code' }
+        expires_at: { type: string, format: date-time }
+    TransferRequest:
+      type: object
+      additionalProperties: false
+      required: [purpose_code, min_assurance, rp_nonce]
+      properties:
+        purpose_code: { type: string, enum: [ACCOUNT_OPENING, LOAN_ORIGINATION, INSURANCE_ONBOARDING, LINK_EXISTING_RELATIONSHIP] }
+        requested_claims:
+          type: array
+          items: { type: string, enum: [legal_name, date_of_birth, address, nationality, subject_token] }
+        min_assurance: { type: string, enum: [AL1, AL2, AL3] }
+        rp_nonce: { description: 128 bits the relier chose, base64url; never used twice, type: string }
+        link_only: { type: boolean }
+    TransferCreated:
+      type: object
+      required: [presentation_id, request_code, expires_at]
+      properties:
+        presentation_id: { type: string, format: uuid }
+        request_code: { $ref: '#/components/schemas/Code' }
+        expires_at: { type: string, format: date-time }
+    RelierTransferView:
+      description: >
+        The relier's projection (docs/phase-1/04-credential-and-presentation.md §15.6). Before the holder is
+        verified it is IN_PROGRESS or NOT_COMPLETED, with a coarse reason that says nothing of the credential.
+      type: object
+      required: [presentation_id, status, purpose_code, requested_claims, min_assurance, link_only, expires_at]
+      properties:
+        presentation_id: { type: string, format: uuid }
+        status:
+          type: string
+          enum: [IN_PROGRESS, NOT_COMPLETED, HOLDER_VERIFIED, POLICY_REJECTED, AUTHORIZED, DELIVERED, CONSENT_REVOKED,
+                 AUTHORIZATION_REVOKED, DELIVERY_EXPIRED, CANCELLED, EXPIRED]
+        coarse_reason: { type: string, enum: [HOLDER_DID_NOT_COMPLETE, HOLDER_VERIFICATION_NOT_PASSED] }
+        purpose_code: { type: string }
+        requested_claims: { type: array, items: { type: string } }
+        min_assurance: { type: string }
+        link_only: { type: boolean }
+        expires_at: { type: string, format: date-time }
+        issuer_institution_id: { description: Shown once the holder is verified, type: string, format: uuid }
+    HolderConsentView:
+      description: >
+        The consent text the platform renders from its own catalogue, and the digest of it. A confirmation
+        presents that digest, so what is recorded is what was shown.
+      type: object
+      required: [consent_id, state, text, rendered_text_digest, recipient_name, provider_name, purpose_code, claims, valid_until]
+      properties:
+        consent_id: { type: string, format: uuid }
+        state: { type: string, enum: [REQUESTED, CAPTURED, GRANTED, CONSUMED, WITHDRAWN, DENIED, REVOKED, EXPIRED] }
+        text: { type: string }
+        rendered_text_digest: { description: base64url SHA-256 of the text, type: string }
+        recipient_name: { type: string }
+        provider_name: { description: The institution that verified the claims, as the registry names it, type: string }
+        purpose_code: { type: string }
+        claims: { description: Exactly what would be disclosed, type: array, items: { type: string } }
+        valid_until: { type: string, format: date-time }
+    ConsentDecision:
+      type: object
+      additionalProperties: false
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [CAPTURE, DENY] }
+        rendered_text_digest: { description: Required to confirm; the digest of the text shown, type: string }
+    DeliveryView:
+      description: >
+        What a relying institution receives (04 §15.10). The claims carry the salts that open the issuer's
+        signed commitments, so the recipient verifies the values against the issuer's signature rather than
+        against the platform's word. No score, no distance, and nothing of the capture.
+      type: object
+      required: [delivery_id, presentation_id, issuer_institution_id, purpose_code, link_only, credential, issuance_receipt, presentation_receipt, claims, holder_verification]
+      properties:
+        delivery_id: { type: string, format: uuid }
+        presentation_id: { type: string, format: uuid }
+        issuer_institution_id: { type: string, format: uuid }
+        purpose_code: { type: string }
+        link_only: { type: boolean }
+        credential: { $ref: '#/components/schemas/SignedObject' }
+        issuance_receipt: { $ref: '#/components/schemas/SignedObject' }
+        presentation_receipt: { $ref: '#/components/schemas/SignedObject' }
+        claims:
+          type: array
+          items:
+            type: object
+            required: [name, value, salt]
+            properties:
+              name: { type: string }
+              value: { type: string }
+              salt: { description: base64url, opens the issuer's commitment to this claim, type: string }
+        holder_verification:
+          type: object
+          required: [liveness, holder_match]
+          properties:
+            liveness: { type: string, enum: [PASS, FAIL, UNKNOWN] }
+            holder_match: { type: string, enum: [PASS, FAIL, UNKNOWN] }
+            provider_class: { type: string, enum: [STAND_IN, UNVALIDATED_MODEL, VALIDATED] }
+            model_versions: { type: array, items: { type: string } }
+            verified_at: { type: string }
+    SignedObject:
+      description: A signing object exactly as it was signed, and its detached signature.
+      type: object
+      required: [signed, sig]
+      properties:
+        signed: { description: The JCS signing object, type: object }
+        sig: { description: base64url, type: string }
+    CaptureChallengeView:
+      description: >
+        A challenge, shown once. The page displays the visual code during the capture and asks for the
+        active sequence; the capture that answers it carries both back.
+      type: object
+      required: [challenge_id, server_nonce, visual_code, active_sequence, respond_by, min_capture_ms, max_capture_ms]
+      properties:
+        challenge_id: { type: string, format: uuid }
+        server_nonce: { description: 128 random bits, base64url, type: string }
+        visual_code: { description: Shown on screen during the capture, type: string }
+        active_sequence: { type: array, items: { type: string } }
+        respond_by: { type: string, format: date-time }
+        min_capture_ms: { type: integer }
+        max_capture_ms: { type: integer }
+    HolderCaptureSubmission:
+      type: object
+      additionalProperties: false
+      required: [challenge_id, server_nonce, visual_code, capture_ref, capture_digest, duration_ms]
+      properties:
+        challenge_id: { type: string, format: uuid }
+        server_nonce: { type: string }
+        visual_code: { description: The code the page showed during the capture, type: string }
+        capture_ref:
+          description: The channel's reference for the capture. Phase 1 carries no media; in development this names a stand-in person's capture.
+          type: string
+          minLength: 1
+          maxLength: 256
+        capture_digest: { description: base64url SHA-256 of the capture, which no other capture may repeat, type: string }
+        duration_ms: { type: integer }
+    RequestCodeRedemption:
+      type: object
+      additionalProperties: false
+      required: [request_code]
+      properties:
+        request_code: { description: Either form of the request code, type: string }
+    ShareCodeRedemption:
+      type: object
+      additionalProperties: false
+      required: [share_code]
+      properties:
+        share_code: { description: Either form of the share code, type: string }
+    HolderTransferView:
+      type: object
+      required: [presentation_id, state, scope, recipient_name, purpose_code, requested_claims, link_only, expires_at, csrf_token]
+      properties:
+        presentation_id: { type: string, format: uuid }
+        state: { description: The transfer's exact state, type: string }
+        reason_code: { type: string }
+        scope: { type: string, enum: [ENGAGED, SELECTED, VERIFIED_HOLDER] }
+        recipient_name: { description: The relier, as the trust registry names it, type: string }
+        purpose_code: { type: string }
+        requested_claims: { type: array, items: { type: string } }
+        link_only: { type: boolean }
+        expires_at: { type: string, format: date-time }
+        csrf_token: { description: Sent back in X-UKYC-Holder-CSRF on every change the holder's page makes, type: string }
     RegisterInstitutionRequest:
       type: object
       additionalProperties: false
@@ -1018,6 +1443,30 @@ components:
         consent_type: { type: string, enum: [BIOMETRIC_REUSE_ENROLLMENT, SOURCE_DOCUMENT_FETCH, BIOMETRIC_AUTH] }
         text_version: { type: string, minLength: 1, maxLength: 128 }
         valid_until: { type: string, format: date-time }
+
+    ConsentRecordView:
+      description: >
+        What an institution is shown of a consent. A transfer consent carries the artefact's own fields —
+        purpose, the exact claims, validity — and the rendered text's digest, never the values of anything.
+      type: object
+      required: [consent_id, consent_type, state, valid_until]
+      properties:
+        consent_id: { type: string, format: uuid }
+        consent_type: { type: string }
+        state: { type: string }
+        valid_until: { type: string, format: date-time }
+        session_id: { description: For an onboarding consent, the session it was given in, type: string, format: uuid }
+        presentation_id: { description: For a transfer consent, the transfer it was given for, type: string, format: uuid }
+        purpose_code: { type: string }
+        claims: { description: Exactly what it permits to be disclosed, type: array, items: { type: string } }
+        rendered_text_digest: { description: base64url SHA-256 of the text the holder was shown, type: string }
+        consent_text_version: { type: string }
+        captured_at: { type: string, format: date-time }
+        granted_at: { type: string, format: date-time }
+        consumed_at: { type: string, format: date-time }
+        withdrawn_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time }
+        revocation_reason: { type: string }
 
     ConsentView:
       type: object

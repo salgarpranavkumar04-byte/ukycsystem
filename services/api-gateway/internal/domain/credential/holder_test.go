@@ -211,3 +211,24 @@ func TestARevokedBlockEndsItsReferenceAndCredentials(t *testing.T) {
 		t.Fatalf("after the block's revocation: reference %s, credential %+v", s, c)
 	}
 }
+
+// Enrolled at onboarding, the holder's credential is bound to the reference
+// enrolled from their capture: the whole path, with nothing written by hand.
+func TestAnEnrolledHolderGetsABoundCredential(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, true)
+	session, block := f.s.Enrolled(t, f.tn.Tenant, "bound-"+uuid.NewString()[:8])
+	id := f.request(t, session)
+	must(t, f.issuer.Advance(ctx, id))
+	j := f.job(t, id)
+	if j.state != "COMPLETED" {
+		t.Fatalf("job %+v", j)
+	}
+	var reference, boundTo uuid.UUID
+	must(t, f.s.Pool.QueryRow(ctx, `SELECT reference_id FROM holder_biometric_references WHERE block_id = $1 AND state = 'ACTIVE'`,
+		block).Scan(&reference))
+	must(t, f.s.Pool.QueryRow(ctx, `SELECT holder_reference_id FROM credentials WHERE credential_id = $1`, *j.credentialID).Scan(&boundTo))
+	if boundTo != reference {
+		t.Fatalf("the credential is bound to %s, not the enrolled reference %s", boundTo, reference)
+	}
+}

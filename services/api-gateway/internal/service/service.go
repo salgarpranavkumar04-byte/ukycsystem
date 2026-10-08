@@ -24,6 +24,7 @@ import (
 	"ukyc/services/api-gateway/internal/blob"
 	"ukyc/services/api-gateway/internal/crypto/keyprovider"
 	"ukyc/services/api-gateway/internal/crypto/signing"
+	"ukyc/services/api-gateway/internal/db"
 	"ukyc/services/api-gateway/internal/domain/biometricref"
 	"ukyc/services/api-gateway/internal/domain/consent"
 	"ukyc/services/api-gateway/internal/domain/credential"
@@ -33,12 +34,14 @@ import (
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/policy"
 	"ukyc/services/api-gateway/internal/domain/scoring"
+	"ukyc/services/api-gateway/internal/domain/transfer"
 	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/domain/verification"
 	"ukyc/services/api-gateway/internal/idempotency"
 	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/checkpoint"
 	"ukyc/services/api-gateway/internal/kernel/outbox"
+	"ukyc/services/api-gateway/internal/ratelimit"
 	"ukyc/services/api-gateway/internal/reconcile"
 )
 
@@ -62,6 +65,18 @@ type Settings struct {
 	Routes    map[verification.EvidenceType]string
 	// Source is the signed-document source behind the ovd-sources route.
 	Source api.DocumentSource
+	// Limiter counts code redemptions per source. Nil fails closed: no code
+	// is redeemed while nothing can count them.
+	Limiter ratelimit.Limiter
+	// Templates extracts enrollment templates from initial-KYC captures. Nil
+	// means no holder reference is enrolled: until the liveness engine's
+	// adapter (P1.12), only the development stand-in provides one.
+	Templates biometricref.TemplateExtractor
+	// Presence evaluates transfer-time captures: liveness, and the 1:1 match
+	// against the issuer's reference. Nil means the holder channel cannot
+	// verify a holder and says so; the liveness engine's adapter is P1.12, and
+	// until then only the development stand-in answers.
+	Presence transfer.PresentationProvider
 
 	// Tenants restricts every piece of background work — the outbox relay and
 	// the sweeps — to these tenants. Empty means all of them, which is what a
@@ -106,6 +121,8 @@ type TrustAgent struct {
 
 // Service is an assembled system.
 type Service struct {
+	// verifierPool is closed with the service.
+	verifierPool  *pgxpool.Pool
 	API           *api.Handlers
 	Authenticator *auth.Store
 	Idempotency   *idempotency.Store
@@ -118,6 +135,10 @@ type Service struct {
 	Receipts *trust.Receipts
 	// Issuer runs issuance jobs; nil unless institutions issue.
 	Issuer *credential.Issuer
+	// Transfers runs credential transfers and the holder channel; nil without
+	// a trust registry. Limiter counts code redemptions.
+	Transfers *transfer.Service
+	Limiter   ratelimit.Limiter
 	// Statuses changes credentials' status.
 	Statuses *credential.Statuses
 	// Publisher signs and anchors status lists; nil unless institutions issue.
@@ -270,6 +291,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	orch, err := onboarding.New(onboarding.Deps{
 		App: app, DB: pool, Checks: checks, Records: records, Materials: materials,
 		Scorer: scorer, Decisions: decisions, Blocks: blocks, Policies: policies,
+		References: references, Templates: s.Templates,
 	}, onboarding.Config{Env: s.Env, ActorID: actor, Routes: routes})
 	if err != nil {
 		return nil, err
@@ -283,9 +305,13 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		return nil, err
 	}
 	var (
-		trustLog   *trust.Log
-		gov        *trust.Governance
-		reconciler *reconcile.Runner
+		trustLog     *trust.Log
+		gov          *trust.Governance
+		reconciler   *reconcile.Runner
+		transfers    *transfer.Service
+		validator    *transfer.Validator
+		deliveries   *transfer.Deliveries
+		verifierPool *pgxpool.Pool
 	)
 	if s.RegistryID != "" {
 		if s.TrustAgent.URL == "" {
@@ -299,6 +325,36 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			return nil, err
 		}
 		if gov, err = trust.NewGovernance(trustLog); err != nil {
+			return nil, err
+		}
+		if transfers, err = transfer.NewService(app, pool, digests, platform, "svc_transfer", transfer.Options{
+			Env: s.Env, Presence: s.Presence, References: references, Evidence: checks}); err != nil {
+			return nil, err
+		}
+		if verifierPool, err = db.VerifierPool(ctx, pool); err != nil {
+			return nil, err
+		}
+		// Presentation receipts are signed by the trust agent's
+		// presentation_binding key. Without it a transfer is validated,
+		// verified and decided, and authorizes nothing.
+		var presentation transfer.ReceiptSigner
+		if trustAgent != nil {
+			signer, err := trustAgent.Signer(ctx, signing.PurposePresentationBinding)
+			if err != nil && !errors.Is(err, agentclient.ErrNoSuchKey) {
+				return nil, fmt.Errorf("%w (presentation receipts are signed by the trust agent's presentation_binding "+
+					"key: trustctl keyring platform --purpose presentation_binding, then trustctl root certify "+
+					"--purpose presentation_binding)", err)
+			}
+			if err == nil {
+				presentation = signer
+			}
+		}
+		if validator, err = transfer.NewValidator(transfers, verifierPool, s.RegistryID, s.Roots, checks, policies,
+			transfer.ValidatorOptions{Env: s.Env, Name: "svc_transfer-" + uuid.NewString()[:8],
+				Receipts: presentation}); err != nil {
+			return nil, err
+		}
+		if deliveries, err = transfer.NewDeliveries(transfers, keys, validator); err != nil {
 			return nil, err
 		}
 		if reconciler, err = reconcile.NewRunner(pool, s.RegistryID, trustAgent, app, platform, s.Logger); err != nil {
@@ -373,27 +429,36 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		return nil, err
 	}
 
+	limiter := s.Limiter
+	if limiter == nil {
+		limiter = ratelimit.NewValkey(nil) // counts nothing, so redeems nothing
+	}
 	svc := &Service{
 		API: api.New(api.Deps{
 			DB: pool, Orchestrator: orch, Consents: consents, Records: records,
 			Blocks: blocks, Checkpoints: checkpoints, Source: s.Source,
-			Governance: gov, Registry: trustLog, Issuer: issuer, Statuses: statuses,
+			Governance: gov, Registry: trustLog, Issuer: issuer, Statuses: statuses, Transfers: transfers,
+			Deliveries: deliveries,
 		}),
 		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
 		Agents: agents, Receipts: receipts, Issuer: issuer, Statuses: statuses, Publisher: publisher,
+		Transfers: transfers, Limiter: limiter, verifierPool: verifierPool,
 		pool: pool, worker: worker, logger: s.Logger,
 	}
 	svc.jobs = jobs(s.JobInterval, sweeps{
 		pool: pool, tenants: s.Tenants, orch: orch, consents: consents, references: references, blocks: blocks,
 		materials: materials, checkpoints: checkpoints, idempotency: idem, leases: sweeper, registry: trustLog,
 		registryCadence: s.RegistryCheckpoint, governance: gov, reconciler: reconciler, issuer: issuer, policies: policies,
-		statuses: statuses, publisher: publisher,
+		statuses: statuses, publisher: publisher, transfers: transfers, validator: validator, deliveries: deliveries,
 	})
 	return svc, nil
 }
 
 // Run consumes the outbox and runs the timer jobs until ctx ends.
 func (s *Service) Run(ctx context.Context) {
+	if s.verifierPool != nil {
+		defer s.verifierPool.Close()
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

@@ -108,6 +108,11 @@ create arbitrary check types or skip gates.
   its own. Under a policy with the section but not the flag, `POST …/issuance-jobs` is how the institution
   issues.
 
+**Phase 1B implementation notes (share codes, Sprint 1.6 batch 3).** `POST …/share-codes` needs `issuer_admin`
+with `can_issue`, for the issuer's own ACTIVE credential. The code is shown once, in both forms (QR and a
+10-character human form), and expires in 10 minutes. Its redemption is recorded in the issuer's chain with
+nothing of the transfer or the relier.
+
 #### D. Credential Transfer — Relying Party (Phase 1B)
 
 | Method | Path | Actor | Purpose / guard | Idem. |
@@ -116,6 +121,18 @@ create arbitrary check types or skip gates.
 | GET | `/api/v1/credential-transfer-sessions/{presentation_id}` | RP | Projection per [04 §15.6](04-credential-and-presentation.md#156-relying-party-projection-no-status-oracle) | — |
 | POST | `/api/v1/credential-transfer-sessions/{presentation_id}/cancel` | RP | Cancel before authorization | IK |
 | POST | `/api/v1/credential-transfer-sessions/{presentation_id}/delivery:retrieve` | RP | Materialise (first call) or re-read (later calls) the delivery: credential envelope, disclosed `{name, value, salt}`, presentation receipt, holder verification summary | IK |
+
+**Phase 1B implementation notes (group D, Sprint 1.6 batch 3).**
+
+- **Built:** create, read, cancel and `delivery:retrieve`.
+- **`delivery:retrieve`** needs `relier` and `can_rely`: an institution that may no longer rely may no
+  longer collect. The first call materialises into the relier's own custody; every later call reads that
+  copy, so a relier that asks twice gets the same claims and the issuer is not asked again. Another
+  institution's delivery is not found.
+- **The relier's projection** is §15.6, found by its own institution only. The transfer itself is the
+  platform's record, so the relier's audit export never carries it.
+- **Access.** `transfer.create` needs `relier` and `can_rely`; read and cancel need only `relier`.
+- **`rp_nonce`** is 128 bits, base64url, and is never accepted twice from one relier (`RP_NONCE_REUSED`).
 
 #### E. Holder Channel (Phase 1B)
 
@@ -135,6 +152,36 @@ Served on the platform origin. Cookie-bound holder session; CSP `frame-ancestors
 | GET | `/api/v1/holder/sessions/current/consents` | `VERIFIED_HOLDER` | Holder's consent history for this lineage and resulting links | — |
 | POST | `/api/v1/holder/consents/{consent_id}/withdraw` | `VERIFIED_HOLDER` (new verified session) | Withdraw a consumed consent | IK |
 | POST | `/api/v1/holder/reliance-challenges` | `VERIFIED_HOLDER` | Challenge a link resulting from a listed consent ("this was not me") | IK |
+
+**Phase 1B implementation notes (group E, Sprint 1.6 batches 3, 5 and 6).**
+
+- **Built:** open (redeem the request code), read, select (redeem the share code), cancel, the consent
+  (read it, confirm or decline it, revoke it), and holder verification: ask for a challenge, answer it
+  with one capture. Withdrawal and the consent list arrive with batch 8.
+- **The challenge** is shown once — nonce, visual code and active sequence — and kept only as digests.
+  One is live per transfer; asking again revokes the last. The capture carries the challenge id, the
+  nonce, the code the page displayed, a reference to the media, its SHA-256 and its duration. Nothing
+  of either evaluation reaches the relier: it sees a state, never a score, a distance or a capture.
+- **Authentication.** The cookie `ukyc_holder`: 256 bits, kept as SHA-256, `HttpOnly; Secure;
+  SameSite=Strict; Path=/api/v1/holder`. A tenant key opens nothing here. Each route has a minimum scope.
+- **Every response** carries `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'`,
+  `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and `Cache-Control: no-store`.
+- **Code redemption** is limited to 20 per source per minute in Valkey, and refused when Valkey cannot
+  count. Every failure to redeem is one `NOT_FOUND`.
+- **Idempotency.** The idempotency store is keyed by API principal, and a holder is not one. On these
+  routes the `Idempotency-Key` derives the domain command instead, so a retry replays the command; the
+  codes themselves are single-use.
+- **`X-UKYC-Holder-CSRF`** is required on every holder route that changes something (B5). The value is
+  the `csrf_token` of the session's own view — an HMAC of the holder session id, derived rather than
+  stored — and it is checked before the handler runs. The cookie is `SameSite=Strict` already; this is
+  the second lock on the same door.
+- **The holder's page** is served by the platform at `/holder/` in development only, from the platform's
+  own origin, under these same headers. A deployment brings its own front end.
+- **Withdrawal is on the session, not on a consent id.** The contract's
+  `POST /api/v1/holder/consents/{consent_id}/withdraw` is served as
+  `POST /api/v1/holder/sessions/current/consent:withdraw`: a holder session is bound to one transfer, so
+  the consent is the session's, and naming it in the path would let a holder ask about one that is not.
+  The consent history route (`.../consents`), which lists more than one, arrives with P1.11.
 
 #### F. Consents — Institution Read (Phase 1A/1B)
 

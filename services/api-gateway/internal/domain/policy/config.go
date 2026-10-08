@@ -76,6 +76,51 @@ type file struct {
 		CDDRefresh *contextFile `yaml:"cdd_refresh"`
 	} `yaml:"onboarding"`
 	Issuance *issuanceFile `yaml:"issuance"`
+	Relying  *relyingFile  `yaml:"relying"`
+}
+
+type relyingFile struct {
+	AcceptedIssuers        map[string][]string `yaml:"accepted_issuers"`
+	AllowedProviderClasses []string            `yaml:"allowed_provider_classes"`
+	AcceptRelianceBasis    bool                `yaml:"accept_reliance_basis"`
+	MaxStatusAgeMinutes    int                 `yaml:"max_status_age_minutes"`
+}
+
+// Relying is what an institution accepts when it relies on another's
+// credential (04 §15.9). It reads metadata only: which issuer, how the
+// evidence behind it was produced, how fresh the status is — never a claim
+// value, and never a score, because there is no such thing as a global score.
+type Relying struct {
+	// AcceptedIssuers maps a purpose to the issuers accepted for it. AnyIssuer
+	// accepts every registered issuer; a purpose that is not listed accepts
+	// none, so adding a purpose is a deliberate act.
+	AcceptedIssuers map[string][]string
+	// AllowedProviderClasses are the classes of provider this institution
+	// accepts behind the credential's evidence.
+	AllowedProviderClasses []verification.ProviderClass
+	// AcceptRelianceBasis: whether a credential that itself rests on reliance
+	// is accepted. Default no (HG-RELIANCE-BASIS).
+	AcceptRelianceBasis bool
+	// MaxStatusAge bounds how old the status list behind an acceptance may be.
+	MaxStatusAge time.Duration
+}
+
+// AnyIssuer accepts every registered issuer for a purpose.
+const AnyIssuer = "*"
+
+// Accepts reports whether an issuer is accepted for a purpose.
+func (r Relying) Accepts(purpose string, issuer uuid.UUID) bool {
+	for _, id := range r.AcceptedIssuers[purpose] {
+		if id == AnyIssuer || id == issuer.String() {
+			return true
+		}
+	}
+	return false
+}
+
+// AllowsClass reports whether a provider class is acceptable here.
+func (r Relying) AllowsClass(class verification.ProviderClass) bool {
+	return slices.Contains(r.AllowedProviderClasses, class)
 }
 
 type issuanceFile struct {
@@ -128,6 +173,22 @@ type Policy struct {
 	environment   string
 	contexts      map[contextKey]*Context
 	issuance      *Issuance
+	relying       *Relying
+}
+
+// Relying is the policy's relying section; false when it has none, which means
+// the institution relies on no one else's credentials.
+func (p *Policy) Relying() (Relying, bool) {
+	if p.relying == nil {
+		return Relying{}, false
+	}
+	out := *p.relying
+	out.AcceptedIssuers = map[string][]string{}
+	for purpose, issuers := range p.relying.AcceptedIssuers {
+		out.AcceptedIssuers[purpose] = slices.Clone(issuers)
+	}
+	out.AllowedProviderClasses = slices.Clone(p.relying.AllowedProviderClasses)
+	return out, true
 }
 
 // Issuance is the policy's issuance section; false when it has none, which
@@ -249,6 +310,31 @@ func Parse(raw []byte, deploymentEnv string) (*Policy, error) {
 		}
 	}
 
+	var relying *Relying
+	if f.Relying != nil {
+		classes := make([]verification.ProviderClass, 0, len(f.Relying.AllowedProviderClasses))
+		for _, c := range f.Relying.AllowedProviderClasses {
+			class := verification.ProviderClass(c)
+			if class == verification.ClassStandIn && f.Environment != "dev" {
+				// A stand-in's finding is about a fixture, not a person. No
+				// deployment outside dev may accept one, whatever it writes.
+				return nil, fmt.Errorf("%w: relying: %s evidence is acceptable in dev only", ErrInvalid, class)
+			}
+			classes = append(classes, class)
+		}
+		accepted := map[string][]string{}
+		for purpose, issuers := range f.Relying.AcceptedIssuers {
+			list := slices.Clone(issuers)
+			sort.Strings(list)
+			accepted[purpose] = list
+		}
+		relying = &Relying{
+			AcceptedIssuers: accepted, AllowedProviderClasses: classes,
+			AcceptRelianceBasis: f.Relying.AcceptRelianceBasis,
+			MaxStatusAge:        time.Duration(f.Relying.MaxStatusAgeMinutes) * time.Minute,
+		}
+	}
+
 	sum := sha256.Sum256(raw)
 	return &Policy{
 		version:       f.PolicyVersion,
@@ -257,6 +343,7 @@ func Parse(raw []byte, deploymentEnv string) (*Policy, error) {
 		environment:   f.Environment,
 		contexts:      contexts,
 		issuance:      issuance,
+		relying:       relying,
 	}, nil
 }
 

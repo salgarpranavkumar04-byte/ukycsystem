@@ -175,6 +175,10 @@ func (f Finding) validate(t EvidenceType) error {
 	return nil
 }
 
+// ContextCredentialPresentation is the context of a credential transfer's own
+// evidence: authenticity, validity, and the presenter's liveness and match.
+const ContextCredentialPresentation = "CREDENTIAL_PRESENTATION"
+
 // ContextFor maps a session to the evidence context its findings carry.
 func ContextFor(sessionType, subtype string) (string, error) {
 	switch {

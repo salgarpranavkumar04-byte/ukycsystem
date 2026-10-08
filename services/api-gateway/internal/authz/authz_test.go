@@ -53,7 +53,7 @@ func TestEveryActionAndRoleCombinationIsDecided(t *testing.T) {
 func TestAnActionWithNoRuleIsDenied(t *testing.T) {
 	// The property the whole package rests on: adding a handler without adding
 	// its rule must fail closed, not open.
-	decision := authz.Decide(principal(auth.Roles()...), authz.Action("transfer.create"))
+	decision := authz.Decide(principal(auth.Roles()...), authz.Action("no.such.action"))
 	if decision.Allowed {
 		t.Fatal("an action with no rule was allowed")
 	}
@@ -165,12 +165,46 @@ func TestCredentialActionsNeedTheIssueCapability(t *testing.T) {
 	}
 }
 
+// A share code is the issuer's to give, for its own credential; asking for a
+// transfer needs the relier role and can_rely, while reading or cancelling
+// one's own transfer needs only the role.
+func TestTransferActionsNeedTheirRoleAndCapability(t *testing.T) {
+	share := principal(auth.RoleIssuerAdmin)
+	if d := authz.Decide(share, authz.ActionShareCodeIssue); d.Allowed || d.Reason != authz.ReasonCapabilityDenied {
+		t.Errorf("a share code without can_issue: %+v", d)
+	}
+	share.CanIssue = true
+	if d := authz.Decide(share, authz.ActionShareCodeIssue); !d.Allowed {
+		t.Errorf("a share code with can_issue: %+v", d)
+	}
+	relier := principal(auth.RoleRelier)
+	if d := authz.Decide(relier, authz.ActionTransferCreate); d.Allowed || d.Reason != authz.ReasonCapabilityDenied {
+		t.Errorf("a transfer without can_rely: %+v", d)
+	}
+	for _, a := range []authz.Action{authz.ActionTransferRead, authz.ActionTransferCancel} {
+		if d := authz.Decide(relier, a); !d.Allowed {
+			t.Errorf("%s without can_rely: %+v", a, d)
+		}
+	}
+	relier.CanRely = true
+	if d := authz.Decide(relier, authz.ActionTransferCreate); !d.Allowed {
+		t.Errorf("a transfer with can_rely: %+v", d)
+	}
+	for _, a := range []authz.Action{authz.ActionTransferCreate, authz.ActionTransferRead, authz.ActionTransferCancel} {
+		issuer := principal(auth.RoleIssuerAdmin, auth.RoleOnboarding)
+		issuer.CanIssue, issuer.CanRely = true, true
+		if d := authz.Decide(issuer, a); d.Allowed {
+			t.Errorf("%s by a non-relier role: %+v", a, d)
+		}
+	}
+}
+
 func TestLaterPhase1BActionsAreAbsentRatherThanDeclaredAndDenied(t *testing.T) {
-	// Transfer, share codes and reliance come with Sprints 1.6 and 1.7.
-	// Declaring them now and denying them would make it look as though the
-	// rule had been considered; leaving them out makes any use fail as unknown.
+	// Reliance comes with Sprint 1.7. Declaring it now and denying it would
+	// make it look as though the rule had been considered; leaving it out
+	// makes any use fail as unknown.
 	for _, action := range []authz.Action{
-		"transfer.create", "link.create", "sharecode.issue",
+		"link.create",
 	} {
 		d := authz.Decide(principal(auth.Roles()...), action)
 		if d.Reason != authz.ReasonUnknownAction {

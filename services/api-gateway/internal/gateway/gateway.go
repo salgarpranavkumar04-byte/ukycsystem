@@ -24,6 +24,7 @@ import (
 	"ukyc/services/api-gateway/internal/db"
 	"ukyc/services/api-gateway/internal/domain/trust"
 	"ukyc/services/api-gateway/internal/logging"
+	"ukyc/services/api-gateway/internal/ratelimit"
 	"ukyc/services/api-gateway/internal/server"
 	"ukyc/services/api-gateway/internal/service"
 )
@@ -63,7 +64,10 @@ func Main(extend Extend) int {
 		logger.Info("postgres client initialized")
 	}
 
-	var valkeyClient server.HealthPinger
+	var (
+		valkeyClient server.HealthPinger
+		limiter      = ratelimit.NewValkey(nil) // fails closed until Valkey answers
+	)
 	if v, err := db.NewValkeyClient(ctx, cfg.ValkeyAddr); err != nil {
 		logger.Error("failed to initialize valkey client", "error", err)
 	} else {
@@ -73,10 +77,11 @@ func Main(extend Extend) int {
 			}
 		}()
 		valkeyClient = v
+		limiter = ratelimit.NewValkey(v.Client)
 		logger.Info("valkey client initialized")
 	}
 
-	svc, err := build(ctx, cfg, pool, logger, extend)
+	svc, err := build(ctx, cfg, pool, logger, extend, limiter)
 	switch {
 	case errors.Is(err, service.ErrNotConfigured):
 		logger.Warn("onboarding API disabled: SECRETS_PATH is not set; serving the health check only")
@@ -89,7 +94,11 @@ func Main(extend Extend) int {
 
 	var opts []server.Options
 	if svc != nil {
-		opts = append(opts, server.Options{API: svc.API, Authenticator: svc.Authenticator, Idempotency: svc.Idempotency})
+		o := server.Options{API: svc.API, Authenticator: svc.Authenticator, Idempotency: svc.Idempotency, Limiter: svc.Limiter}
+		if svc.Transfers != nil {
+			o.Holders = svc.Transfers
+		}
+		opts = append(opts, o)
 	}
 	srv := server.NewServer(cfg, logger, pgClient, valkeyClient, opts...)
 
@@ -144,7 +153,8 @@ func Main(extend Extend) int {
 	return code
 }
 
-func build(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, logger *slog.Logger, extend Extend) (*service.Service, error) {
+func build(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, logger *slog.Logger, extend Extend,
+	limiter ratelimit.Limiter) (*service.Service, error) {
 	if cfg.SecretsPath == "" {
 		return nil, service.ErrNotConfigured
 	}
@@ -154,7 +164,7 @@ func build(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, logger *
 	settings := service.Settings{
 		Env: cfg.Env, SecretsPath: cfg.SecretsPath, BlobPath: cfg.BlobPath, PolicyPath: cfg.PolicyPath,
 		TrustAgent: service.TrustAgent{URL: cfg.TrustAgentURL, CAFile: cfg.AgentCAFile, CertFile: cfg.CoreTLSCert, KeyFile: cfg.CoreTLSKey},
-		Logger:     logger,
+		Logger:     logger, Limiter: limiter,
 	}
 	if cfg.TrustRegistryID != "" {
 		roots, err := trust.ParseRoots(cfg.TrustRootPubkeys)

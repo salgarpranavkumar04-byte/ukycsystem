@@ -562,6 +562,14 @@ stateDiagram-v2
 - **A lapsed consent** expires the reference and leaves its credentials to run to their validity, which
   §14.4 already bounds by the reference's expiry.
 
+**Phase 1B implementation note (§30.10, Sprint 1.6 batch 2).** The ENROLLED row now has its orchestrator.
+Just before an initial session's block activates, the onboarding orchestrator enrolls the reference if
+the holder consented, from the capture whose LIVENESS and IDENTITY_MATCH both passed. It uses a
+`TemplateExtractor`: in development the stand-in, whose template names the fixture; outside dev none,
+until P1.12. The product owner brought this minimum of P1.12 forward on 2026-09-19. Enrollment is
+optional for the holder: no consent, no template, or a quality below the minimum leaves the block
+unbound. An unreachable extractor is retried.
+
 ### 30.11 Reliance Link
 
 | State | Kind | Meaning |
@@ -763,7 +771,7 @@ Diagram: [04 §15.3](04-credential-and-presentation.md#153-lifecycle-summary). R
 | HOLDER_VERIFICATION_PENDING | INCONCLUSIVE | UNKNOWN after max attempts, or reference unavailable | SYS:transfer | Attempts = 3, or reference not `ACTIVE` | `STD` + consent REVOKED(`SESSION_FAILED`) | TransferInconclusive | TRANSFER_INCONCLUSIVE | NONE | CMD | — |
 | HOLDER_VERIFIED | PRE_DISCLOSURE_ACCEPTED | RP policy ACCEPT | SYS:transfer | `HG-ISSUER-TRUST`, `HG-RELIANCE-BASIS`, provenance rules pass | `STD` + Decision FINAL(`PRE_DISCLOSURE`, ACCEPT) | TransferPreDisclosureAccepted | TRANSFER_PRE_DISCLOSURE_ACCEPTED | NONE | CMD | — |
 | HOLDER_VERIFIED | POLICY_REJECTED | RP policy REJECT | SYS:transfer | — | `STD` + Decision FINAL(REJECT) + consent REVOKED(`SESSION_FAILED`) | TransferRejected | TRANSFER_POLICY_REJECTED | NONE | CMD | — |
-| HOLDER_VERIFIED, PRE_DISCLOSURE_ACCEPTED | CONSENT_REVOKED | Holder revokes before authorization | HOLDER | Consent GRANTED | `STD` + consent REVOKED(`HOLDER_REVOKED`) | ConsentRevoked, TransferRejected | CONSENT_REVOKED | CLIENT | IK | — |
+| HOLDER_VERIFIED, PRE_DISCLOSURE_ACCEPTED | CONSENT_REVOKED | Holder revokes before authorization, or the §15.7 re-check finds the consent no longer GRANTED | HOLDER / SYS:transfer | Consent GRANTED (holder) / consent not GRANTED (re-check) | `STD` + consent REVOKED(`HOLDER_REVOKED`) | ConsentRevoked, TransferRejected | CONSENT_REVOKED | CLIENT | IK | — |
 | PRE_DISCLOSURE_ACCEPTED | AUTHORIZED | Authorize | SYS:transfer | Re-checks ([04 §15.7](04-credential-and-presentation.md#157-re-checks-at-authorization-and-release)) pass; presentation receipt signed by TRUST | `STD` + authorization ISSUED + consent CONSUMED + holder and credential evidence CONSUMED + store presentation receipt | TransferAuthorized | TRANSFER_AUTHORIZED | WORKER(5) while trust signer unavailable | CMD | Re-check failure → specific terminal below |
 | PRE_DISCLOSURE_ACCEPTED | CREDENTIAL_REVOKED | Re-check: REVOKED | SYS:transfer | — | `STD` + consent REVOKED(`SESSION_FAILED`) | TransferRejected | TRANSFER_REJECTED | NONE | CMD | — |
 | PRE_DISCLOSURE_ACCEPTED | CREDENTIAL_INVALID | Re-check: SUSPENDED, SUPERSEDED, or key compromise window | SYS:transfer | — | `STD` + consent REVOKED(`SESSION_FAILED`) | TransferRejected | TRANSFER_REJECTED | NONE | CMD | — |

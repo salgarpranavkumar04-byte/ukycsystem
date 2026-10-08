@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ukyc.local/schemas/policy-v1.schema.json",
-  "title": "uKYC institution policy v1 (onboarding; Phase 1B issuance)",
-  "description": "docs/phase-1/09-scoring-and-policy-boundaries.md §28.3. The issuance section is Phase 1B (Sprint 1.5); the relying-party and reuse sections are not yet accepted, and are refused as unknown properties.",
+  "title": "uKYC institution policy v1 (onboarding; Phase 1B issuance and relying)",
+  "description": "docs/phase-1/09-scoring-and-policy-boundaries.md §28.3. The issuance section is Phase 1B (Sprint 1.5) and the relying section Sprint 1.6; the reuse_onboarding section is not yet accepted, and is refused as an unknown property.",
   "type": "object",
   "additionalProperties": false,
   "required": ["policy_version", "institution_id", "environment", "onboarding"],
@@ -20,6 +20,41 @@
       "properties": {
         "initial": { "$ref": "#/$defs/context" },
         "cdd_refresh": { "$ref": "#/$defs/context" }
+      }
+    },
+    "relying": {
+      "description": "04 §15.9 and 09 §28.4: what this institution accepts when it relies on another's credential. Pre-disclosure acceptance reads only metadata — never a claim value and never a score.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accepted_issuers", "allowed_provider_classes", "accept_reliance_basis", "max_status_age_minutes"],
+      "properties": {
+        "accepted_issuers": {
+          "description": "Issuers accepted per purpose. \"*\" accepts any registered issuer for that purpose; an empty list accepts none.",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "patternProperties": {
+            "^[A-Z][A-Z_]{2,63}$": {
+              "type": "array", "uniqueItems": true,
+              "items": {
+                "oneOf": [
+                  { "const": "*" },
+                  { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$" }
+                ]
+              }
+            }
+          }
+        },
+        "allowed_provider_classes": {
+          "description": "Provider classes this institution accepts behind a credential's evidence. STAND_IN is only ever acceptable in dev.",
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": { "enum": ["STAND_IN", "UNVALIDATED_MODEL", "VALIDATED"] }
+        },
+        "accept_reliance_basis": {
+          "description": "Whether a credential whose own evidence basis is RELIANCE is accepted. Default no: relying on reliance is not reliance on a verification.",
+          "type": "boolean"
+        },
+        "max_status_age_minutes": { "type": "integer", "minimum": 1, "maximum": 1440 }
       }
     },
     "issuance": {

@@ -162,7 +162,9 @@ func TestABankIssuesThroughItsOwnAgent(t *testing.T) {
 		s.RegistryID, s.Roots = registryID, roots
 		s.InstitutionAgents = []agentclient.Route{{InstitutionID: reg.InstitutionID, Name: "bank", URL: bankSrv.URL}}
 	})
-	done := g.onboard(t, g.key(t, auth.RoleOnboarding), "fx-pass-001")
+	// The customer consents to reuse enrollment: the stand-in enrolls their
+	// reference from the capture, and the credential is bound to it.
+	done := g.onboard(t, g.key(t, auth.RoleOnboarding), "fx-pass-001", "BIOMETRIC_REUSE_ENROLLMENT")
 	if done.str("state") != "VERIFIED" {
 		t.Fatalf("onboarding ended %s", done.raw)
 	}
@@ -206,6 +208,18 @@ func TestABankIssuesThroughItsOwnAgent(t *testing.T) {
 	digestB64 := base64.RawURLEncoding.EncodeToString(sum[:])
 	if receipt.CredentialDigest != digestB64 || receipt.IssuerInstitutionID != reg.InstitutionID.String() || receipt.RegistryID != registryID {
 		t.Fatalf("receipt %+v", receipt)
+	}
+	var obj signing.Object
+	must(t, json.Unmarshal(signed, &obj))
+	payload, err := portable.ParsePayload(obj.Payload)
+	must(t, err)
+	var bound bool
+	must(t, pool.QueryRow(ctx, `
+		SELECT c.holder_reference_id IS NOT NULL AND h.state = 'ACTIVE' AND h.template_format = 'standin-template-v1'
+		  FROM credentials c JOIN holder_biometric_references h ON h.reference_id = c.holder_reference_id
+		 WHERE c.issuance_job_id = $1`, jobID).Scan(&bound))
+	if payload.HolderBinding == nil || payload.HolderBinding.Method != credential.HolderBindingFace || !bound {
+		t.Fatalf("the credential is not bound to the stand-in enrollment: %+v", payload.HolderBinding)
 	}
 
 	// The bank's agent logged the signature, for the issuance job, requested by

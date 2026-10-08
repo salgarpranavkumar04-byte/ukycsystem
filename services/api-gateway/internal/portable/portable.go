@@ -148,6 +148,40 @@ type ReceiptPayload struct {
 // ReceiptHeaderType is the receipt's signing header type.
 const ReceiptHeaderType = "IssuanceReceipt"
 
+// PresentationReceiptHeaderType is the presentation receipt's header type.
+const PresentationReceiptHeaderType = "PresentationReceipt"
+
+// PresentationReceiptPayload is what the platform signs when a transfer is
+// authorized (ctx ukyc/presentation-receipt/v1, 04 §15.5): that this
+// credential was presented to this audience, for this purpose, with this
+// holder verification behind it.
+//
+// It is not an issuer signature and says nothing about whether the claims are
+// true — Bank A's signature says that. It says that a relier may accept this
+// presentation: a credential replayed to another institution carries no
+// receipt for that institution. In Phase 1 the platform signs it; Phase 2
+// replaces it with the holder's own device key over the same payload.
+type PresentationReceiptPayload struct {
+	PresentationID        string                `json:"presentation_id"`
+	AudienceInstitutionID string                `json:"audience_institution_id"`
+	RPNonceDigest         string                `json:"rp_nonce_digest"`
+	PurposeCode           string                `json:"purpose_code"`
+	CredentialDigest      string                `json:"credential_digest"`
+	HolderVerification    HolderVerificationRef `json:"holder_verification"`
+	ConsentID             string                `json:"consent_id"`
+	DisclosedClaims       []string              `json:"disclosed_claims"`
+	AuthorizedAt          string                `json:"authorized_at"`
+}
+
+// HolderVerificationRef is what the receipt says about the holder check: which
+// capture, which evidence, and the result class. Never a score or a distance.
+type HolderVerificationRef struct {
+	CaptureID              string `json:"capture_id"`
+	LivenessEvidenceDigest string `json:"liveness_evidence_digest"`
+	MatchEvidenceDigest    string `json:"match_evidence_digest"`
+	Result                 string `json:"result"`
+}
+
 // Status list encoding (08 §25.2).
 const (
 	StatusListHeaderType = "StatusList"

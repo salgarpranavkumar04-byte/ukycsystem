@@ -47,12 +47,23 @@ func receiptPayload() portable.ReceiptPayload {
 		IssuerInstitutionID: uuid.NewString(), KeyID: "bank-a.credential_signing.v1", LoggedAt: "2026-09-19T10:00:01Z"}
 }
 
+func presentationReceiptPayload() portable.PresentationReceiptPayload {
+	return portable.PresentationReceiptPayload{
+		PresentationID: uuid.NewString(), AudienceInstitutionID: uuid.NewString(), RPNonceDigest: digest(),
+		PurposeCode: "ACCOUNT_OPENING", CredentialDigest: digest(),
+		HolderVerification: portable.HolderVerificationRef{
+			CaptureID: uuid.NewString(), LivenessEvidenceDigest: digest(), MatchEvidenceDigest: digest(), Result: "PASS",
+		},
+		ConsentID: uuid.NewString(), DisclosedClaims: []string{"legal_name"}, AuthorizedAt: "2026-09-19T10:00:01Z",
+	}
+}
+
 // An institution agent signs a well-formed credential and status list with the
 // key of each one's purpose, and a trust agent signs a receipt with its
 // trust_log key; each signature verifies.
 func TestAgentsSignIssuanceArtefacts(t *testing.T) {
 	inst := newAgent(t, agent.ModeInstitution, 100, signing.PurposeCredentialSigning, signing.PurposeStatusSigning)
-	trust := newAgent(t, agent.ModeTrust, 100, signing.PurposeTrustLog)
+	trust := newAgent(t, agent.ModeTrust, 100, signing.PurposeTrustLog, signing.PurposePresentationBinding)
 	for _, tc := range []struct {
 		name    string
 		f       *fixture
@@ -65,6 +76,8 @@ func TestAgentsSignIssuanceArtefacts(t *testing.T) {
 		{"a credential", inst, signing.CtxCredential, portable.HeaderType, institution, inst.keys[signing.PurposeCredentialSigning], credentialPayload()},
 		{"a status list", inst, signing.CtxStatusList, portable.StatusListHeaderType, institution, inst.keys[signing.PurposeStatusSigning], statusListPayload(t)},
 		{"a receipt", trust, signing.CtxIssuanceReceipt, portable.ReceiptHeaderType, "", trust.keys[signing.PurposeTrustLog], receiptPayload()},
+		{"a presentation receipt", trust, signing.CtxPresentationReceipt, portable.PresentationReceiptHeaderType, "",
+			trust.keys[signing.PurposePresentationBinding], presentationReceiptPayload()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := request(t, tc.ctx, signing.Header{Typ: tc.typ, IssuerInstitutionID: tc.issuer, KeyID: tc.key.KeyID(), Alg: signing.Ed25519}, tc.payload)
@@ -83,8 +96,9 @@ func TestAgentsSignIssuanceArtefacts(t *testing.T) {
 // each malformed variant is refused as outside the schema, and none is logged.
 func TestAgentsRefuseMalformedIssuanceArtefacts(t *testing.T) {
 	inst := newAgent(t, agent.ModeInstitution, 100, signing.PurposeCredentialSigning, signing.PurposeStatusSigning)
-	trust := newAgent(t, agent.ModeTrust, 100, signing.PurposeTrustLog)
+	trust := newAgent(t, agent.ModeTrust, 100, signing.PurposeTrustLog, signing.PurposePresentationBinding)
 	credKey, statusKey, logKey := inst.keys[signing.PurposeCredentialSigning], inst.keys[signing.PurposeStatusSigning], trust.keys[signing.PurposeTrustLog]
+	presentationKey := trust.keys[signing.PurposePresentationBinding]
 
 	credential := func(edit func(p *portable.Payload)) agent.SignRequest {
 		p := credentialPayload()
@@ -100,6 +114,12 @@ func TestAgentsRefuseMalformedIssuanceArtefacts(t *testing.T) {
 		p := receiptPayload()
 		edit(&p)
 		return request(t, signing.CtxIssuanceReceipt, signing.Header{Typ: portable.ReceiptHeaderType, KeyID: logKey.KeyID(), Alg: signing.Ed25519}, p)
+	}
+	presentation := func(edit func(p *portable.PresentationReceiptPayload)) agent.SignRequest {
+		p := presentationReceiptPayload()
+		edit(&p)
+		return request(t, signing.CtxPresentationReceipt, signing.Header{Typ: portable.PresentationReceiptHeaderType,
+			KeyID: presentationKey.KeyID(), Alg: signing.Ed25519}, p)
 	}
 	// A well-formed credential with one field more: a score.
 	var scored map[string]any
@@ -149,6 +169,27 @@ func TestAgentsRefuseMalformedIssuanceArtefacts(t *testing.T) {
 		"a receipt naming no institution": {trust, receipt(func(p *portable.ReceiptPayload) { p.IssuerInstitutionID = "bank-a" })},
 		"a receipt naming no key":         {trust, receipt(func(p *portable.ReceiptPayload) { p.KeyID = "" })},
 		"a receipt logged at no time":     {trust, receipt(func(p *portable.ReceiptPayload) { p.LoggedAt = "soon" })},
+		"a presentation receipt for no audience": {trust, presentation(func(p *portable.PresentationReceiptPayload) {
+			p.AudienceInstitutionID = "bank-b"
+		})},
+		"a presentation receipt of a failed check": {trust, presentation(func(p *portable.PresentationReceiptPayload) {
+			p.HolderVerification.Result = "FAIL"
+		})},
+		"a presentation receipt naming no capture": {trust, presentation(func(p *portable.PresentationReceiptPayload) {
+			p.HolderVerification.CaptureID = ""
+		})},
+		"a presentation receipt with a short digest": {trust, presentation(func(p *portable.PresentationReceiptPayload) {
+			p.CredentialDigest = "c2hvcnQ"
+		})},
+		"a presentation receipt for no purpose": {trust, presentation(func(p *portable.PresentationReceiptPayload) {
+			p.PurposeCode = "account opening"
+		})},
+		"a presentation receipt disclosing a value": {trust, presentation(func(p *portable.PresentationReceiptPayload) {
+			p.DisclosedClaims = []string{"legal_name=Ada Lovelace"}
+		})},
+		"a presentation receipt authorized at no time": {trust, presentation(func(p *portable.PresentationReceiptPayload) {
+			p.AuthorizedAt = "later"
+		})},
 	} {
 		t.Run(name, func(t *testing.T) { refused(t, tc.f, tc.req, agent.ReasonSchemaInvalid) })
 	}

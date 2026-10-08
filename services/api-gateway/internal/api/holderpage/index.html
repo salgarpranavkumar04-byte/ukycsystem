@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>uKYC — your permission</title>
+<link rel="stylesheet" href="page.css">
+</head>
+<body>
+<main>
+  <h1>Your permission</h1>
+  <p id="banner">This page is run by the uKYC platform. The words below are the platform's own.</p>
+
+  <section id="open">
+    <h2>Open</h2>
+    <label for="request-code">The code the bank gave you</label>
+    <input id="request-code" autocomplete="off" spellcheck="false">
+    <button id="open-button">Continue</button>
+  </section>
+
+  <section id="transfer" hidden>
+    <h2>The request</h2>
+    <dl id="transfer-fields"></dl>
+  </section>
+
+  <section id="select" hidden>
+    <h2>Your credential</h2>
+    <label for="share-code">The code from the bank that checked you</label>
+    <input id="share-code" autocomplete="off" spellcheck="false">
+    <button id="select-button">Use this credential</button>
+  </section>
+
+  <section id="consent" hidden>
+    <h2>What you are agreeing to</h2>
+    <pre id="consent-text"></pre>
+    <button id="capture-button">Yes, share this</button>
+    <button id="deny-button">No</button>
+  </section>
+
+  <section id="verify" hidden>
+    <h2>Proving it is you</h2>
+    <p>The platform will check that a live person is here, and that it is you.</p>
+    <button id="challenge-button">Start</button>
+    <div id="challenge" hidden>
+      <p>Show this code to the camera: <strong id="visual-code"></strong></p>
+      <p>Do this, in order: <span id="active-sequence"></span></p>
+      <label for="capture-ref">Development capture (the person being captured)</label>
+      <input id="capture-ref" autocomplete="off" spellcheck="false">
+      <button id="capture-button">Send the capture</button>
+    </div>
+  </section>
+
+  <section id="granted" hidden>
+    <h2>You have agreed</h2>
+    <p>You can take this back until it is used.</p>
+    <button id="revoke-button">Take it back</button>
+  </section>
+
+  <section id="used" hidden>
+    <h2>This has been used</h2>
+    <p>You can withdraw it. Anything already sent stays with the bank that received it, under their own
+      rules; nothing more will be sent.</p>
+    <button id="withdraw-button">Withdraw</button>
+  </section>
+
+  <section id="always">
+    <button id="cancel-button" hidden>Stop this request</button>
+  </section>
+
+  <p id="message" role="status"></p>
+</main>
+<script src="page.js"></script>
+</body>
+</html>

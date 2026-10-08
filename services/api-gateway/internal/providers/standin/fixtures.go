@@ -25,6 +25,11 @@ type Fixture struct {
 	Liveness      Signal
 	Match         Signal
 	Screening     Outcome
+	// Capture is what the capture itself is like at transfer time: whether the
+	// challenge was in it, whether one face was in it throughout, and whether
+	// the match was computed over the frames liveness was (§17.2, HG-CAPTURE).
+	// Empty means a well-formed capture.
+	Capture CaptureIntegrity
 
 	Purpose string
 }
@@ -46,6 +51,21 @@ type Signal struct {
 	PPM     int
 	Quality int
 }
+
+// CaptureIntegrity is how a transfer-time capture is malformed, if it is.
+type CaptureIntegrity string
+
+const (
+	CaptureWellFormed CaptureIntegrity = ""
+	// CaptureUnobserved: the challenge was never in the capture — a recording
+	// made before the challenge was issued.
+	CaptureUnobserved CaptureIntegrity = "CHALLENGE_NOT_OBSERVED"
+	// CaptureMultiFace: more than one face, for some of the capture.
+	CaptureMultiFace CaptureIntegrity = "MULTIPLE_FACES"
+	// CaptureSplit: the match was computed over other frames than liveness —
+	// the split capture of 00 C1.
+	CaptureSplit CaptureIntegrity = "FRAMES_DIFFER"
+)
 
 // DocumentOutcome describes what the document source returns.
 type DocumentOutcome string
@@ -143,6 +163,25 @@ var Catalogue = []Fixture{
 		Token: "fx-screening-unknown-014", Document: DocumentValid,
 		BiometricAuth: OutcomePass, Liveness: livePass, Match: matchPass, Screening: OutcomeUnknown,
 		Purpose: "Screening list unavailable, UNKNOWN",
+	},
+
+	// Fixtures 015-017 are transfer-time capture integrity (HG-CAPTURE): a
+	// capture can be of a live person and still prove nothing about who is
+	// presenting the credential.
+	{
+		Token: "fx-unobserved-015", Document: DocumentValid,
+		BiometricAuth: OutcomePass, Liveness: livePass, Match: matchPass, Capture: CaptureUnobserved,
+		Purpose: "The challenge was not in the capture: a recording",
+	},
+	{
+		Token: "fx-multiface-016", Document: DocumentValid,
+		BiometricAuth: OutcomePass, Liveness: livePass, Match: matchPass, Capture: CaptureMultiFace,
+		Purpose: "More than one face in the capture",
+	},
+	{
+		Token: "fx-split-017", Document: DocumentValid,
+		BiometricAuth: OutcomePass, Liveness: livePass, Match: matchPass, Capture: CaptureSplit,
+		Purpose: "Split capture: a live person answers, another face is matched",
 	},
 }
 

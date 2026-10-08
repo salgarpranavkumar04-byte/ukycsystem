@@ -506,13 +506,15 @@ type evidenceRecord struct {
 	tenantID      uuid.UUID
 	institutionID uuid.UUID
 	sessionID     uuid.UUID
-	checkID       *uuid.UUID
-	evidenceType  EvidenceType
-	context       string
-	finding       Finding
-	keyedDigest   []byte
-	keyVersion    int
-	commandID     string
+	// transferID is set, and sessionID zero, for a credential transfer's evidence.
+	transferID   *uuid.UUID
+	checkID      *uuid.UUID
+	evidenceType EvidenceType
+	context      string
+	finding      Finding
+	keyedDigest  []byte
+	keyVersion   int
+	commandID    string
 }
 
 func (c *Checks) recordEvidence(ctx context.Context, u *applier.Unit, e evidenceRecord) error {
@@ -530,6 +532,15 @@ func (c *Checks) recordEvidence(ctx context.Context, u *applier.Unit, e evidence
 	}
 	validUntil := e.finding.ObservedAt.Add(e.finding.ValidFor)
 	p := e.finding.Provenance
+	var session any
+	owner := map[string]any{}
+	if e.transferID == nil {
+		session = e.sessionID
+		owner["session_id"] = e.sessionID.String()
+	} else {
+		owner["transfer_session_id"] = e.transferID.String()
+	}
+	owner["evidence_type"], owner["result"], owner["provider_class"] = string(e.evidenceType), string(e.finding.Result), string(p.ProviderClass)
 
 	_, err = applier.CreateIn(ctx, u, applier.Creation[EvidenceState]{
 		Machine:       EvidenceMachine,
@@ -538,12 +549,7 @@ func (c *Checks) recordEvidence(ctx context.Context, u *applier.Unit, e evidence
 		ID:            e.evidenceID,
 		TenantID:      e.tenantID,
 		InstitutionID: &e.institutionID,
-		Command: c.commandWith(TriggerRecordEvidence, e.commandID, map[string]any{
-			"session_id":     e.sessionID.String(),
-			"evidence_type":  string(e.evidenceType),
-			"result":         string(e.finding.Result),
-			"provider_class": string(p.ProviderClass),
-		}),
+		Command:       c.commandWith(TriggerRecordEvidence, e.commandID, owner),
 		Insert: func(ctx context.Context, tx pgx.Tx, state EvidenceState) error {
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO evidence (
@@ -552,15 +558,15 @@ func (c *Checks) recordEvidence(ctx context.Context, u *applier.Unit, e evidence
 					provider_id, provider_version, provider_class, model_id, model_version,
 					weights_digest, thresholds_version, input_digest, input_digest_key_version,
 					capture_id, challenge_id, response_signature_status,
-					observed_at, valid_until, state
-				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
-				e.evidenceID, e.tenantID, e.institutionID, e.sessionID, e.checkID,
+					observed_at, valid_until, state, transfer_session_id
+				) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27)`,
+				e.evidenceID, e.tenantID, e.institutionID, session, e.checkID,
 				string(e.evidenceType), e.context, string(e.finding.Result), reasons, signalsJSON, e.finding.Quality,
 				p.ProviderID, p.ProviderVersion, string(p.ProviderClass),
 				nullable(p.ModelID), nullable(p.ModelVersion), nullable(p.WeightsDigest),
 				p.ThresholdsVersion, e.keyedDigest, e.keyVersion,
 				e.finding.CaptureID, e.finding.ChallengeID, nullable(e.finding.ResponseSignatureStatus),
-				e.finding.ObservedAt, validUntil, string(state),
+				e.finding.ObservedAt, validUntil, string(state), e.transferID,
 			); err != nil {
 				return err
 			}

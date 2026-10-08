@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"ukyc/services/api-gateway/internal/domain/biometricref"
 	"ukyc/services/api-gateway/internal/domain/gates"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/ovd"
@@ -78,6 +79,9 @@ func (o *Orchestrator) verify(ctx context.Context, s session, standing policy.St
 	if s.subtype == "CDD_REFRESH" {
 		_, _, err = o.Blocks.AppendVersion(ctx, req)
 	} else {
+		if err := o.enroll(ctx, s); err != nil {
+			return Step{}, err
+		}
 		err = o.Blocks.Activate(ctx, req)
 	}
 	if err != nil {
@@ -523,4 +527,70 @@ func verifiedDocuments(ctx context.Context, db DB, records *ovd.Records, princip
 		}
 	}
 	return docs, nil
+}
+
+// enroll enrolls the holder's biometric reference from the session's live
+// capture when the holder consented to it (04 §16; 10 §30.10): the capture
+// whose liveness and identity match both passed at initial KYC. It runs before
+// the block activates, and the activation activates the reference with it.
+//
+// Enrollment is the holder's option, not a condition of onboarding. Without
+// consent, an extractor, or a template the capture yields (ErrNoTemplate, or a
+// quality below the minimum), the block activates with no reference, and its
+// credentials cannot be presented. An extractor that cannot be reached is an
+// error, so the step is retried rather than the option silently lost.
+func (o *Orchestrator) enroll(ctx context.Context, s session) error {
+	// Called only for an initial session; a reference is admitted at no other.
+	if o.References == nil || o.Templates == nil {
+		return nil
+	}
+	var consentID uuid.UUID
+	err := o.DB.QueryRow(ctx, `
+		SELECT consent_id FROM consents
+		 WHERE tenant_id = $1 AND session_id = $2 AND consent_type = 'BIOMETRIC_REUSE_ENROLLMENT'
+		   AND state = 'GRANTED' AND valid_until > now()`, s.tenantID, s.id).Scan(&consentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("onboarding: read the enrollment consent: %w", err)
+	}
+	var (
+		captureID, livenessID, matchID uuid.UUID
+		subject                        string
+	)
+	err = o.DB.QueryRow(ctx, `
+		SELECT l.capture_id, l.evidence_id, m.evidence_id, c.subject_ref
+		  FROM evidence l
+		  JOIN evidence m ON m.session_id = l.session_id AND m.capture_id = l.capture_id AND m.evidence_type = 'IDENTITY_MATCH'
+		                 AND m.result = 'PASS' AND m.state = 'ACTIVE' AND m.context = 'INITIAL_KYC'
+		  JOIN verification_checks c ON c.check_id = l.check_id
+		 WHERE l.tenant_id = $1 AND l.session_id = $2 AND l.evidence_type = 'LIVENESS' AND l.result = 'PASS'
+		   AND l.state = 'ACTIVE' AND l.context = 'INITIAL_KYC' AND l.capture_id IS NOT NULL
+		 ORDER BY l.observed_at DESC LIMIT 1`, s.tenantID, s.id).Scan(&captureID, &livenessID, &matchID, &subject)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("onboarding: read the verified capture: %w", err)
+	}
+	tmpl, err := o.Templates.Extract(ctx, subject)
+	if errors.Is(err, biometricref.ErrNoTemplate) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("onboarding: extract the enrollment template: %w", err)
+	}
+	_, err = o.References.Enroll(ctx, biometricref.EnrollRequest{
+		TenantID: s.tenantID, InstitutionID: s.institutionID, SessionID: s.id, ConsentID: consentID,
+		CaptureID: captureID, LivenessEvidenceID: livenessID, MatchEvidenceID: matchID,
+		Source: biometricref.SourceLiveCapture, Template: tmpl.Bytes, TemplateFormat: tmpl.Format, QualityPPM: tmpl.QualityPPM,
+		ExtractorModelID: tmpl.ModelID, ExtractorModelVersion: tmpl.ModelVersion, ProviderClass: tmpl.ProviderClass,
+		CommandID: once(s, "enroll-reference"),
+	})
+	if fsm.IsCode(err, fsm.CodePreconditionFailed) {
+		// Below the quality minimum, or no longer admissible: no reference.
+		return nil
+	}
+	return err
 }

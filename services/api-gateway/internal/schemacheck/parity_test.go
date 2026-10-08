@@ -24,6 +24,7 @@ import (
 	_ "ukyc/services/api-gateway/internal/domain/policy"
 	_ "ukyc/services/api-gateway/internal/domain/scoring"
 	_ "ukyc/services/api-gateway/internal/domain/signingkey"
+	_ "ukyc/services/api-gateway/internal/domain/transfer"
 	_ "ukyc/services/api-gateway/internal/domain/trust"
 	_ "ukyc/services/api-gateway/internal/domain/verification"
 )

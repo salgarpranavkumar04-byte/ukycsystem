@@ -72,6 +72,21 @@ const (
 	ActionCredentialIssue  Action = "credential.issue"
 	ActionCredentialRead   Action = "credential.read"
 	ActionCredentialStatus Action = "credential.status"
+	ActionShareCodeIssue   Action = "sharecode.issue"
+
+	// The credential transfer, for the relier (Sprint 1.6). The holder's
+	// routes are authenticated by the holder session, not by this table.
+	ActionTransferCreate Action = "transfer.create"
+	ActionTransferRead   Action = "transfer.read"
+	ActionTransferCancel Action = "transfer.cancel"
+	// ActionDeliveryRetrieve is the relier taking what it was authorized to
+	// receive. It needs can_rely as well as the role: an institution that may
+	// no longer rely may no longer collect.
+	ActionDeliveryRetrieve Action = "delivery.retrieve"
+	// ActionConsentRead is an institution reading a consent it is party to:
+	// its own session's, or the transfer consent given to it. Which consents
+	// those are is the read's to decide, not the role's.
+	ActionConsentRead Action = "consent.read"
 )
 
 // Capability is a requirement drawn from the institution row rather than the key.
@@ -145,6 +160,14 @@ var rules = map[Action]rule{
 	ActionCredentialIssue:  {anyRole: []auth.Role{auth.RoleIssuerAdmin}, capability: CapIssue, doc: "§24.3 request issuance of own credential"},
 	ActionCredentialRead:   {anyRole: []auth.Role{auth.RoleIssuerAdmin}, capability: CapIssue, doc: "§24.3 read own credentials"},
 	ActionCredentialStatus: {anyRole: []auth.Role{auth.RoleIssuerAdmin}, capability: CapIssue, doc: "§24.3 suspend / reinstate / revoke own credential"},
+	ActionShareCodeIssue:   {anyRole: []auth.Role{auth.RoleIssuerAdmin}, capability: CapIssue, doc: "§24.3 issue a holder share code for own credential"},
+
+	ActionTransferCreate:   {anyRole: []auth.Role{auth.RoleRelier}, capability: CapRely, doc: "§24.3 create a transfer request"},
+	ActionTransferRead:     {anyRole: []auth.Role{auth.RoleRelier}, doc: "§24.3 read the projection of own transfer"},
+	ActionTransferCancel:   {anyRole: []auth.Role{auth.RoleRelier}, doc: "§24.3 cancel own transfer before authorization"},
+	ActionDeliveryRetrieve: {anyRole: []auth.Role{auth.RoleRelier}, capability: CapRely, doc: "§24.3 retrieve own authorized delivery"},
+	ActionConsentRead: {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleAuditReader, auth.RoleRelier},
+		doc: "§34.2 F read a consent this institution is party to"},
 }
 
 // Reason is why a decision went the way it did. It names a rule, never data,

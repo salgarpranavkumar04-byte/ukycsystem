@@ -63,6 +63,12 @@ SELECT 'CREATE ROLE ukyc_audit_reader NOLOGIN'
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ukyc_audit_reader')
 \gexec
 
+-- The gateway's own verifier reads the registry through a pool of its own that
+-- takes on ukyc_verifier (SET ROLE) on every connection, so no query there can
+-- read an institution's tables, even by mistake (docs/phase-1/11 §33.2). That
+-- needs the app role to be able to take it on.
+GRANT ukyc_verifier TO ukyc_app;
+
 -- The migrator owns the database so it can create and alter objects freely.
 SELECT format('ALTER DATABASE %I OWNER TO ukyc_migrator', :'db')
 \gexec

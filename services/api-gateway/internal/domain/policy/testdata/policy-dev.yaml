@@ -34,3 +34,14 @@ issuance:
   portable_claims: [legal_name, date_of_birth, address, nationality, subject_token]
   max_credential_age_days: 365
   require_holder_binding: false
+
+# What this institution accepts when it relies on another's credential
+# (04 §15.9). Metadata only: which issuer, what produced the evidence behind
+# it, and on what basis — never a claim value and never a score.
+relying:
+  accepted_issuers:
+    ACCOUNT_OPENING: ["*"]
+    LOAN_ORIGINATION: [0192f000-0000-7000-8000-00000000b001]
+  allowed_provider_classes: [STAND_IN, UNVALIDATED_MODEL, VALIDATED]
+  accept_reliance_basis: false
+  max_status_age_minutes: 15
