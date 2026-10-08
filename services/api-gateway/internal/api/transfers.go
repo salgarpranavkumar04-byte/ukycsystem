@@ -49,6 +49,9 @@ func relierView(v transfer.RelierView) generated.RelierTransferJSONResponse {
 
 // CreateTransfer implements the generated interface.
 func (h *Handlers) CreateTransfer(ctx context.Context, req generated.CreateTransferRequestObject) (generated.CreateTransferResponseObject, error) {
+	if err := h.holderFrozen(); err != nil {
+		return nil, err
+	}
 	c, err := h.transferring(ctx)
 	if err != nil {
 		return nil, err
@@ -109,6 +112,9 @@ func (h *Handlers) CancelTransfer(ctx context.Context, req generated.CancelTrans
 
 // IssueShareCode implements the generated interface.
 func (h *Handlers) IssueShareCode(ctx context.Context, req generated.IssueShareCodeRequestObject) (generated.IssueShareCodeResponseObject, error) {
+	if err := h.holderFrozen(); err != nil {
+		return nil, err
+	}
 	c, err := h.transferring(ctx)
 	if err != nil {
 		return nil, err
@@ -237,4 +243,20 @@ func utc(t *time.Time) *time.Time {
 	}
 	v := t.UTC()
 	return &v
+}
+
+// ReasonHolderChannelFrozen refuses a new holder-mediated flow where
+// institutions hold their own data (Phase 2B, ADR-030).
+const ReasonHolderChannelFrozen = "HOLDER_CHANNEL_FROZEN"
+
+// holderFrozen refuses to start a holder-mediated transfer on a deployment
+// whose institutions hold their own data: there, reuse is institution-driven
+// through /api/v1/reuse-requests. Existing transfers, consents and links stay
+// readable, withdrawable and challengeable.
+func (h *Handlers) holderFrozen() error {
+	if h.deps.Reuse == nil {
+		return nil
+	}
+	return fsm.PreconditionFailed(ReasonHolderChannelFrozen,
+		"the holder channel takes no new transfers here; reuse is institution-driven through /api/v1/reuse-requests")
 }

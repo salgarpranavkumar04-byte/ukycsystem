@@ -79,6 +79,9 @@ func (h *Handlers) holderView(ctx context.Context, holder transfer.Holder) (gene
 
 // OpenHolderSession implements the generated interface.
 func (h *Handlers) OpenHolderSession(ctx context.Context, req generated.OpenHolderSessionRequestObject) (generated.OpenHolderSessionResponseObject, error) {
+	if err := h.holderFrozen(); err != nil {
+		return nil, err
+	}
 	if h.deps.Transfers == nil || h.deps.DB == nil {
 		return nil, httpapi.Errorf(httpapi.CodeDependencyUnavailable, "the holder channel is not configured")
 	}
