@@ -7,7 +7,7 @@
 //	institution-provisioner          sweep every PROVISIONER_INTERVAL (default 5s)
 //	institution-provisioner -once    one sweep, then exit
 //	institution-provisioner -migrate-legacy <institution_id> [-grace 720h]
-//	                                  move its PLATFORM_LEGACY credentials into its node
+//	                                  ask uKYC's core to move its PLATFORM_LEGACY records into its node
 //
 // Environment:
 //
@@ -34,8 +34,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"ukyc/services/api-gateway/internal/domain/credential"
-	"ukyc/services/api-gateway/internal/institutionclient"
 	"ukyc/services/api-gateway/internal/provision"
 )
 
@@ -99,7 +97,9 @@ func run(once bool) error {
 	}
 }
 
-// migrateLegacy moves one institution's legacy credentials into its node.
+// migrateLegacy asks for one institution's legacy records to be moved into
+// its node. uKYC's core does the move on its sweep: it is the only process
+// holding the keys that open them, and this command holds none.
 func migrateLegacy(id string, grace time.Duration) error {
 	inst, err := uuid.Parse(id)
 	if err != nil {
@@ -111,16 +111,17 @@ func migrateLegacy(id string, grace time.Duration) error {
 		return err
 	}
 	defer pool.Close()
-	store, err := institutionclient.New(pool, os.Getenv("INSTITUTION_NODES_PKI"))
+	tag, err := pool.Exec(ctx, `UPDATE institution_runtimes SET legacy_migration_requested_at = now(),
+		legacy_migration_grace = $2::interval WHERE institution_id = $1`, inst,
+		fmt.Sprintf("%d seconds", int64(grace.Seconds())))
 	if err != nil {
 		return err
 	}
-	r, err := credential.MigrateLegacy(ctx, pool, store, inst, grace)
-	if err != nil {
-		return err
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("%s has no institution runtime", inst)
 	}
-	fmt.Printf("imported %d, already moved %d, failed %d, shred-eligible %d\n", r.Imported, r.AlreadyMoved, r.Failed,
-		r.ShredEligible)
+	fmt.Printf("requested: %s's legacy records move into its node on uKYC's next custody-migration sweep (grace %s)\n",
+		inst, grace)
 	return nil
 }
 

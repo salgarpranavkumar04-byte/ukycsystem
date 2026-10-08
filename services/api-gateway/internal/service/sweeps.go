@@ -13,6 +13,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/consent"
 	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/custody"
+	"ukyc/services/api-gateway/internal/domain/custodymigration"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/institutionreuse"
 	"ukyc/services/api-gateway/internal/domain/kycchange"
@@ -55,6 +56,9 @@ type sweeps struct {
 	// reuse tells reliers in institution custody that what they relied on
 	// changed (Phase 2B step 10).
 	reuse *institutionreuse.Service
+	// custody moves legacy records into institutions' nodes on request
+	// (Phase 2B step 12).
+	custody *custodymigration.Migrator
 	// webhooks offers the notifications an institution asked to be told about.
 	// Nil where none are configured, and the job is then not scheduled.
 	webhooks *webhook.Deliveries
@@ -150,6 +154,9 @@ func jobs(unit time.Duration, s sweeps) []Job {
 			Job{Name: "link-closure", Every: 60 * unit, Run: func(ctx context.Context) (int, error) {
 				return s.links.CloseDue(ctx, s.app, s.tenants, batch)
 			}})
+	}
+	if s.custody != nil {
+		all = append(all, Job{Name: "custody-migration", Every: 60 * unit, Run: s.custody.Sweep})
 	}
 	if s.reuse != nil {
 		all = append(all, Job{Name: "institution-change-propagation", Every: 2 * unit, Run: s.reuse.Propagate})

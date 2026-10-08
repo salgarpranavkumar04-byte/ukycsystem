@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"ukyc/services/api-gateway/internal/domain/custodymigration"
 	"ukyc/services/api-gateway/internal/domain/institutionreuse"
 	"ukyc/services/api-gateway/internal/institution"
 
@@ -391,6 +392,15 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	}
 	policySet = policies
 	var reuseService *institutionreuse.Service
+	// Legacy records move into institutions' nodes on request (Phase 2B step
+	// 12); only the core holds the keys that open them.
+	var custodyMigrator *custodymigration.Migrator
+	if s.InstitutionNodes && s.Institutions != nil {
+		if custodyMigrator, err = custodymigration.New(pool, s.Institutions, records, materials, blocks,
+			"svc_custody_migration"); err != nil {
+			return nil, err
+		}
+	}
 
 	verifier, err := ovd.NewSourceDocumentVerifier(ovd.NewPGTrustList(pool), s.Env)
 	if err != nil {
@@ -716,6 +726,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		links: links, app: app, pushes: pushes, revocations: revocations, epochs: epochs,
 		propagations: propagations,
 		reuse:        reuseService,
+		custody:      custodyMigrator,
 	})
 	return svc, nil
 }

@@ -26,6 +26,7 @@ import (
 	"ukyc/services/api-gateway/internal/crypto/envelope"
 	"ukyc/services/api-gateway/internal/crypto/hpke"
 	"ukyc/services/api-gateway/internal/domain/credential"
+	"ukyc/services/api-gateway/internal/domain/custodymigration"
 	"ukyc/services/api-gateway/internal/domain/institutionreuse"
 	"ukyc/services/api-gateway/internal/domain/ovd"
 	"ukyc/services/api-gateway/internal/domain/trust"
@@ -322,16 +323,39 @@ func TestInstitutionNodes(t *testing.T) {
 		la.Add(t, lt.InstitutionID, "dev", lt.CredentialKey, lt.StatusKey)
 		legacyCred, _ := legacy.Issued(t, lt, "legacy-"+uuid.NewString()[:8])
 		node := start(lt.InstitutionID, lt.ID, "Legacy Credit Union")
-		rep, err := credential.MigrateLegacy(ctx, s.Pool, s.Institutions, lt.InstitutionID, 0)
-		if err != nil || rep.Imported != 1 || rep.Failed != 0 {
-			t.Fatalf("first run: %+v %v", rep, err)
+		// The operator asks; uKYC's core, holding the legacy keys, moves.
+		_, err := s.Pool.Exec(ctx, `UPDATE institution_runtimes SET legacy_migration_requested_at = now(),
+			legacy_migration_grace = '0 seconds' WHERE institution_id = $1`, lt.InstitutionID)
+		must(t, err)
+		migrator, err := custodymigration.New(s.Pool, s.Institutions, legacy.Records, legacy.Materials, legacy.Blocks,
+			"svc_custody_migration")
+		must(t, err)
+		moved, err := migrator.Sweep(ctx)
+		must(t, err)
+		rep, err := migrator.Run(ctx, lt.ID, lt.InstitutionID, 0)
+		must(t, err)
+		if moved < 4 || rep.Failed != 0 || rep.Credentials.AlreadyMoved != 1 || rep.AlreadyMoved < 3 {
+			t.Fatalf("moved %d, then %+v", moved, rep)
 		}
-		if countRows(t, node.dsn, "inst_credentials") != 1 {
-			t.Fatal("the node does not hold the migrated credential")
+		for _, table := range []string{"inst_credentials", "inst_documents", "inst_document_claims", "inst_block_claims"} {
+			if countRows(t, node.dsn, table) == 0 {
+				t.Errorf("the node's %s is empty after the move", table)
+			}
 		}
-		rep, err = credential.MigrateLegacy(ctx, s.Pool, s.Institutions, lt.InstitutionID, 0)
-		if err != nil || rep.Imported != 0 || rep.AlreadyMoved != 1 || rep.ShredEligible != 1 {
-			t.Fatalf("second run: %+v %v", rep, err)
+		var failed, graced int
+		must(t, s.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE state = 'FAILED'),
+			count(*) FILTER (WHERE state IN ('GRACE', 'SHRED_ELIGIBLE')) FROM custody_migrations WHERE institution_id = $1`,
+			lt.InstitutionID).Scan(&failed, &graced))
+		if failed != 0 || graced < 4 {
+			t.Fatalf("custody_migrations: %d failed, %d moved", failed, graced)
+		}
+		// The legacy claims are still readable by the platform during and after
+		// grace: nothing was rewritten.
+		var legacyCT int
+		must(t, s.Pool.QueryRow(ctx, `SELECT count(*) FROM identity_block_versions WHERE institution_id = $1
+			AND custody_mode = 'PLATFORM_LEGACY' AND claims_ct IS NOT NULL`, lt.InstitutionID).Scan(&legacyCT))
+		if legacyCT == 0 {
+			t.Fatal("the legacy block claims were removed")
 		}
 		var mode string
 		var held bool

@@ -18,6 +18,7 @@ const (
 	UseMaterialization        PurposeOfUse = "MATERIALIZATION"
 	UseRelierAccess           PurposeOfUse = "RELIER_ACCESS"
 	UseRetentionExport        PurposeOfUse = "RETENTION_EXPORT"
+	UseCustodyMigration       PurposeOfUse = "CUSTODY_MIGRATION"
 )
 
 // PrincipalKind is the class of caller. The purpose table gates on it because
@@ -109,6 +110,12 @@ var rules = map[PurposeOfUse]rule{
 		principals:  []PrincipalKind{KindInstitutionAdmin},
 		ownKeysOnly: true,
 		doc:         "§22.7 institution admin export under legal hold or regulatory request",
+	},
+	UseCustodyMigration: {
+		keys:        []KEKPurpose{PurposePII, PurposeDocument},
+		principals:  []PrincipalKind{KindService},
+		ownKeysOnly: true,
+		doc:         "Phase 2B step 12: moving an institution's own legacy records into its own node",
 	},
 }
 
