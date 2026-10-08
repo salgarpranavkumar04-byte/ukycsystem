@@ -58,6 +58,7 @@ const (
 	ActionEvidenceInvalidate Action = "evidence.invalidate"
 	ActionReviewTaskRead     Action = "review_task.read"
 	ActionReviewTaskResolve  Action = "review_task.resolve"
+	ActionReuseRequest       Action = "reuse_request.create"
 	ActionLinkRead           Action = "reliance_link.read"
 	ActionLinkLifecycle      Action = "reliance_link.lifecycle"
 	// Webhook endpoints are an institution's own configuration (P2.3).
@@ -164,6 +165,7 @@ var rules = map[Action]rule{
 	ActionEvidenceInvalidate: {anyRole: []auth.Role{auth.RoleReviewer}, doc: "R-24 withdraw own finding"},
 	ActionReviewTaskRead:     {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleRelier}, doc: "R-24 read own review tasks"},
 	ActionReviewTaskResolve:  {anyRole: []auth.Role{auth.RoleReviewer, auth.RoleRelier}, doc: "R-24 answer own review task"},
+	ActionReuseRequest:       {anyRole: []auth.Role{auth.RoleRelier, auth.RoleOnboarding}, doc: "ADR-030 reuse another institution's verification"},
 	// A relier's own graph: its links for its own blocks, and their lifecycle.
 	ActionLinkRead:      {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleRelier}, doc: "§8.6 G1/G2 read own reliance links"},
 	ActionLinkLifecycle: {anyRole: []auth.Role{auth.RoleRelier, auth.RoleIssuerAdmin}, doc: "§30.11 suspend, reinstate or revoke own link"},

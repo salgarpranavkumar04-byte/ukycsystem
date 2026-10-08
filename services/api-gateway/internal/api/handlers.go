@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"ukyc/services/api-gateway/internal/domain/institutionreuse"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -96,6 +97,9 @@ type Deps struct {
 	// the questions a withdrawal asks (P2.9, R-24).
 	Evidence    *verification.Checks
 	ReviewTasks *reliance.ReviewTasks
+	// Reuse brokers institution-driven reuse (Phase 2B, ADR-030). Nil where
+	// institutions do not hold their own data.
+	Reuse *institutionreuse.Service
 }
 
 // Handlers implements the generated server interface, except the health check.

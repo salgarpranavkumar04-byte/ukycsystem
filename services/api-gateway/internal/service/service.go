@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"ukyc/services/api-gateway/internal/domain/institutionreuse"
 	"ukyc/services/api-gateway/internal/institution"
 
 	"github.com/google/uuid"
@@ -381,6 +382,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		return nil, err
 	}
 	policySet = policies
+	var reuseService *institutionreuse.Service
 
 	verifier, err := ovd.NewSourceDocumentVerifier(ovd.NewPGTrustList(pool), s.Env)
 	if err != nil {
@@ -459,6 +461,13 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			}
 			if err == nil {
 				presentation = signer
+			}
+		}
+		// Institution-driven reuse (Phase 2B, ADR-030): its release
+		// authorizations and receipts are signed by the same key.
+		if s.Institutions != nil && presentation != nil {
+			if reuseService, err = institutionreuse.New(pool, digests, verifier, s.Institutions, presentation); err != nil {
+				return nil, err
 			}
 		}
 		if validator, err = transfer.NewValidator(transfers, verifierPool, s.RegistryID, s.Roots, checks, policies,
@@ -671,7 +680,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			Governance: gov, Registry: trustLog, Issuer: issuer, Statuses: statuses, Transfers: transfers,
 			Deliveries: deliveries, Notices: notices, Links: links, App: app, Changes: changes,
 			Propagations: propagations, Devices: devices, Webhooks: webhookEndpoints,
-			Evidence: checks, ReviewTasks: reviewTasks,
+			Evidence: checks, ReviewTasks: reviewTasks, Reuse: reuseService,
 		}),
 		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
 		Agents: agents, Receipts: receipts, Issuer: issuer, Statuses: statuses, Publisher: publisher,

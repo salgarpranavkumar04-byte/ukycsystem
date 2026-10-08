@@ -898,6 +898,46 @@ paths:
           description: The finding is withdrawn
         default: { $ref: '#/components/responses/Error' }
 
+  # ------------------------------------------------------------ Phase 2B: institution-driven reuse (ADR-030)
+  /api/v1/reuse-requests:
+    post:
+      summary: Reuse another institution's verification of a customer in your own app
+      description: >-
+        The relier brings the government-signed document it pulled with the customer's consent, a one-time
+        HPKE key and the consent it captured. uKYC verifies the government signature, resolves the person,
+        and asks the issuing institution to release its credential, sealed to the one-time key. The relier
+        then verifies the government signature, the issuer's signature and receipt, the document binding,
+        the claims and uKYC's reuse receipt itself.
+      operationId: CreateReuseRequest
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [purpose_code, requested_claims, source_document, recipient_key, consent_artefact]
+              properties:
+                purpose_code: { type: string }
+                requested_claims: { type: array, items: { type: string }, minItems: 1 }
+                source_document:
+                  type: object
+                  required: [signed_bytes, signature, key_id]
+                  properties:
+                    signed_bytes: { description: base64url of exactly what the government signed, type: string }
+                    signature: { description: base64url, type: string }
+                    key_id: { type: string }
+                recipient_key: { description: The relier's one-time HPKE public key, type: string }
+                consent_artefact: { description: base64url of the consent captured in the relier's app, type: string }
+      responses:
+        '201':
+          description: The outcome; with RELEASED, the sealed package and uKYC's signed receipt
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReuseResultView' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/review-tasks:
     get:
       summary: Review tasks this institution has been asked to answer, newest first
@@ -2303,6 +2343,17 @@ components:
         reason_class: { type: string }
         created_at: { type: string, format: date-time }
         acknowledged_at: { type: string, format: date-time }
+
+    ReuseResultView:
+      type: object
+      required: [request_id, outcome]
+      properties:
+        request_id: { type: string, format: uuid }
+        outcome: { type: string, enum: [RELEASED, NO_ELIGIBLE_VERIFICATION, REFUSED] }
+        reason_code: { type: string }
+        package: { description: The issuer's release, HPKE-sealed to the one-time key, type: object, additionalProperties: true }
+        binding: { description: What the package is bound to, type: object, additionalProperties: true }
+        reuse_receipt: { $ref: '#/components/schemas/SignedObject' }
 
     ReviewTaskView:
       description: >-

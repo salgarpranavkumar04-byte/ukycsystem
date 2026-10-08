@@ -184,8 +184,10 @@ var Routes = map[string]RouteSpec{
 
 	// P2.9 (R-24): withdrawing a finding, and answering what it asked.
 	"POST /api/v1/evidence/{evidence_id}/invalidate": {Action: authz.ActionEvidenceInvalidate, Idempotent: true, Object: true},
-	"GET /api/v1/review-tasks":                       {Action: authz.ActionReviewTaskRead},
-	"POST /api/v1/review-tasks/{task_id}/resolve":    {Action: authz.ActionReviewTaskResolve, Idempotent: true, Object: true},
+	// Phase 2B (ADR-030): a relier reusing another institution's verification.
+	"POST /api/v1/reuse-requests":                 {Action: authz.ActionReuseRequest, Idempotent: true},
+	"GET /api/v1/review-tasks":                    {Action: authz.ActionReviewTaskRead},
+	"POST /api/v1/review-tasks/{task_id}/resolve": {Action: authz.ActionReviewTaskResolve, Idempotent: true, Object: true},
 
 	"GET /api/v1/audit/checkpoints/latest":                        {Action: authz.ActionCheckpointRead},
 	"POST /api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge": {Action: authz.ActionCheckpointAck, Idempotent: true, Object: true},
