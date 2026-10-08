@@ -3,7 +3,10 @@
 _Last updated: 2026-10-08 — **Gate 2 PASSED 2026-10-08** by the product owner's explicit acceptance; item
 4's open parts (gateway digest keyring on disk, OpenBao policies between core and agent tokens) moved to
 Phase 6. **Phase 2B (Institution Custody & Institution-Driven Reuse) inserted before Phase 3 and IN
-PROGRESS** — scope, decisions and ADR-027–030 in `docs/phase-2b/`. Previously: **Phase 2 BUILD COMPLETE.** All nine
+PROGRESS** — scope, decisions and ADR-027–030 in `docs/phase-2b/`. **Built 2026-10-08: steps 1–9 and 11**
+(government-signature verifiability, institution custody of documents/claims/credentials, block as anchor,
+identity resolution, institution-driven reuse checking both signatures, holder channel frozen); steps 10,
+12, 13 and the items listed in `docs/phase-2b/README.md` remain. Previously: **Phase 2 BUILD COMPLETE.** All nine
 epics are built (P2.1 finished today: signing agents sign in OpenBao), `verify.sh` is green and all five
 drills pass; the Gate 2 assessment is under "Phase 2 — Gate 2 readiness" below, with the items that are
 open named. **A target architecture — institution-held custody, identity anchor, institution-driven reuse,

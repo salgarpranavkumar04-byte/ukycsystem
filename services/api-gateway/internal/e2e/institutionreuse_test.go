@@ -73,7 +73,7 @@ func TestARelierReusesAVerificationCheckingBothSignaturesItself(t *testing.T) {
 	v, err := verifier.New(verifier.Config{Environment: "dev"})
 	must(t, err)
 	in := verifier.ReuseInput{AudienceInstitutionID: nova.InstitutionID.String(),
-		Document: verifier.SourceDocument{SignedBytes: doc.SignedBytes, Signature: doc.Signature, KeyID: doc.KeyID},
+		Document:        verifier.SourceDocument{SignedBytes: doc.SignedBytes, Signature: doc.Signature, KeyID: doc.KeyID},
 		ConsentArtefact: consent, OneTimeKey: priv, Package: res.Package, Binding: res.Binding,
 		ReceiptSigned: res.Receipt.SignedBytes, ReceiptSig: res.Receipt.Bytes}
 	got := v.VerifyReuse(in, s.Snapshot(t))

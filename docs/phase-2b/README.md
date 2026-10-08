@@ -38,19 +38,38 @@ The plan's §23, in order. Each step leaves the system working and legacy record
 
 | # | Step | Status |
 |---|---|---|
-| 1 | Government-signature verifiability: `source_document_digest`, government keys through the registry's existing entry type, snapshot projection, credential v2, verifier v2 | in progress |
-| 2 | `internal/institution` interfaces, mocks, `cmd/institution-node`, storage endpoints | — |
-| 3 | Additive custody schema (`custody_mode`, object refs, anchor publications, custody migrations) | — |
-| 4 | OVD intake core; `/ovd-sources` in institution mode | — |
-| 5 | Capture store, in-memory processing grant, no new templates | — |
-| 6 | Block versions as anchors | — |
-| 7 | Issuance in institution custody | — |
-| 8 | Identity anchors and resolution | — |
-| 9 | Reuse v2 | — |
+| 1 | Government-signature verifiability: `source_document_digest`, government keys through the registry's existing entry type, snapshot projection, credential v2, verifier v2 | done `ad9a54e` |
+| 2 | `internal/institution` interfaces, mocks, `cmd/institution-node`, storage endpoints | done `b80c0c4` — in-memory mock; `cmd/institution-node` (HTTP) not built |
+| 3 | Additive custody schema (`custody_mode`, object refs, anchor publications, custody migrations) | done `b80c0c4` — `custody_mode` + CHECKs on ovd_records, block versions, credentials |
+| 4 | OVD intake core; `/ovd-sources` in institution mode | done `b80c0c4` |
+| 5 | Capture store, in-memory processing grant, no new templates | not built — captures were already reference-only; real video liveness is P1.12 |
+| 6 | Block versions as anchors | done `b80c0c4` |
+| 7 | Issuance in institution custody | done `b80c0c4` |
+| 8 | Identity anchors and resolution | done `3e9a8b9` |
+| 9 | Reuse v2 | done `3e9a8b9`, `f9a587e` — relier block + reliance link on acceptance not built |
 | 10 | KYC change propagation via brokered release | — |
-| 11 | Holder flows frozen | — |
+| 11 | Holder flows frozen | done `3204153` |
 | 12 | Historical export | — |
 | 13 | Crypto-shred migrated copies; retire legacy writers | — |
+
+## Built on 2026-10-08, and what is not
+
+Built under the minimal-testing direction (build, vet, the changed packages' tests, two end-to-end tests
+in institution custody — `TestInstitutionCustodyLeavesUKYCHoldingNoKYCData` and
+`TestARelierReusesAVerificationCheckingBothSignaturesItself` — then `verify.sh` once).
+
+**Not built yet:**
+- Step 10 — KYC change propagation still uses the legacy path; under institution custody it needs the
+  brokered release.
+- Steps 12–13 — historical export of platform-held records and retiring the legacy writers. These touch
+  append-only tables (`identity_block_versions`, `ovd_records`' immutable core) and need their own design.
+- `cmd/institution-node`: the mock is in-process; a separate HTTP node per institution is not built.
+- Reuse acceptance: the relier's own uKYC relationship block and reliance link after a v2 reuse.
+- An admin route for government keys (`SetDocumentIssuerKey` exists; only tests and code call it), and
+  dev wiring that turns institution custody on in `api-gateway-dev`.
+- Real document data: the stand-in government document carries one disclosable claim (R-23), and the
+  resolution index uses the source's subject identifier only.
+- `issuance_jobs.signing_object` still keeps the signed bytes (commitments only, no claim values).
 
 ## Gate 2B (draft)
 
