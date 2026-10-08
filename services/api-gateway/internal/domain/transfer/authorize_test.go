@@ -208,8 +208,9 @@ func TestTheReChecksStopAnAuthorizationThatIsNoLongerTrue(t *testing.T) {
 		w := newWorld(t)
 		_, transferID := w.accepted(t, "withdrawn-"+uuid.NewString()[:8])
 		var consentID uuid.UUID
-		must(t, w.s.Pool.QueryRow(ctx, `SELECT consent_id FROM consents WHERE transfer_session_id = $1`,
-			transferID).Scan(&consentID))
+		must(t, w.s.Pool.QueryRow(ctx, `SELECT consent_id FROM consents
+			 WHERE transfer_session_id = $1 AND consent_type = $2`,
+			transferID, disclosure).Scan(&consentID))
 		must(t, w.s.Consents.Revoke(ctx, consent.RevokeRequest{TenantID: w.s.Platform, ConsentID: consentID,
 			Reason: consent.ReasonHolderRevoked, Actor: applier.Actor{Kind: fsm.ActorHolder, ID: "holder:elsewhere"},
 			CommandID: uuid.NewString()}))

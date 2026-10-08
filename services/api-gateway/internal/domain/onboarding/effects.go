@@ -37,6 +37,8 @@ func (o *Orchestrator) applyDecision(ctx context.Context, s session) (Step, erro
 		return o.reject(ctx, s, verification.TriggerApplyRejected, o.service())
 	case policy.OutcomeManualReview:
 		return o.openReview(ctx, s)
+	case policy.OutcomeStepUp:
+		return o.openStepUp(ctx, s)
 	}
 	return Step{}, fmt.Errorf("onboarding: decision %s has unknown outcome %q", standing.DecisionID, standing.Decision.Outcome)
 }
@@ -214,6 +216,62 @@ func (o *Orchestrator) discardBlock(ctx context.Context, s session) error {
 }
 
 // openReview routes the session to a reviewer, with the policy's SLA.
+// openStepUp parks the session until the customer supplies what was asked for.
+//
+// Unlike a review it sets no due date of its own: a reviewer is staff with an
+// SLA, a customer is not, and the only deadline that applies to them is the
+// session's own expiry — which already exists and already sweeps.
+func (o *Orchestrator) openStepUp(ctx context.Context, s session) (Step, error) {
+	// A step-up asks the customer to try again, so there has to be a try left
+	// somewhere. An UNKNOWN the orchestrator retries can use a whole attempt cap
+	// before the decision is made, and parking a session to wait for an attempt
+	// nobody can make is a trap that ends in expiry; where nothing at all can be
+	// attempted again, it goes to a human instead, which is what it would have
+	// done before step-up existed.
+	//
+	// This is deliberately the weak form of the check: it proves some check can
+	// be attempted again, not that the one the policy was unhappy about can.
+	// Narrowing it to the evidence named in the decision's reasons is worth
+	// doing and is not done here.
+	room, err := o.attemptsRemain(ctx, s)
+	if err != nil {
+		return Step{}, err
+	}
+	if !room {
+		return o.openReview(ctx, s)
+	}
+	err = o.App.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
+		if err := u.Lock(ctx, sessionLock(s)); err != nil {
+			return err
+		}
+		_, err := o.move(ctx, u, s, verification.TriggerOpenStepUp, o.service(),
+			step(s, string(verification.TriggerOpenStepUp)), nil, nil)
+		return err
+	})
+	if err != nil {
+		return Step{}, err
+	}
+	return Step{From: s.state, To: verification.StateStepUpRequired}, nil
+}
+
+// attemptsRemain reports whether the latest attempt of any check in the session
+// still has room under its cap.
+func (o *Orchestrator) attemptsRemain(ctx context.Context, s session) (bool, error) {
+	var room bool
+	if err := o.DB.QueryRow(ctx, `
+		SELECT EXISTS (
+		  SELECT 1 FROM verification_checks k
+		   WHERE k.session_id = $1 AND k.attempt_no < k.attempt_cap
+		     AND NOT EXISTS (SELECT 1 FROM verification_checks later
+		                      WHERE later.session_id = k.session_id
+		                        AND later.check_type = k.check_type
+		                        AND later.subject_ref = k.subject_ref
+		                        AND later.attempt_no > k.attempt_no))`, s.id).Scan(&room); err != nil {
+		return false, fmt.Errorf("onboarding: look for a remaining attempt: %w", err)
+	}
+	return room, nil
+}
+
 func (o *Orchestrator) openReview(ctx context.Context, s session) (Step, error) {
 	_, pctx, err := o.policyContext(s)
 	if err != nil {
@@ -373,14 +431,89 @@ func (o *Orchestrator) RequestCheck(ctx context.Context, tenantID, sessionID uui
 	if err != nil {
 		return err
 	}
-	if s.state != verification.StateManualReview {
-		return fsm.Conflict("session %s is %s; checks are requested again only under review", s.id, s.state)
+	// The two states that are waiting for somebody to supply something: a
+	// reviewer attaching evidence, or a customer answering a step-up. Anywhere
+	// else, a new check would be running a stage the session has already left.
+	if s.state != verification.StateManualReview && s.state != verification.StateStepUpRequired {
+		return fsm.Conflict("session %s is %s; checks are requested again only while it waits for more evidence",
+			s.id, s.state)
 	}
 	_, err = o.Checks.Rerun(ctx, verification.RerunRequest{
 		TenantID: s.tenantID, InstitutionID: s.institutionID, SessionID: s.id,
 		CheckType: t, SubjectRef: subject, CommandID: commandID,
 	})
 	return err
+}
+
+// somethingNewSince is the guard both ways back into scoring share (P2.5).
+//
+// Scoring again needs new evidence, so that neither a reviewer nor an
+// institution can re-roll the same evidence until the engine returns a number
+// they prefer.
+//
+// A result that ERRORED because the *engine* failed is the exception: §27.5's
+// recovery for F6 is to fix the engine and score again. Requiring new evidence
+// there would mean a broken engine permanently denied a session its automated
+// decision, for something the customer did not do. An ERRORED result whose
+// reason is the input's own fault — a missing feature — is not exempt: that one
+// does need new evidence.
+func somethingNewSince(sessionID uuid.UUID) func(context.Context, pgx.Tx, applier.Snapshot[verification.State]) error {
+	return func(ctx context.Context, tx pgx.Tx, _ applier.Snapshot[verification.State]) error {
+		var fresh bool
+		if err := tx.QueryRow(ctx, `
+			SELECT coalesce((SELECT state = 'ERRORED' AND reason_codes && $2
+			                   FROM score_results
+			                  WHERE session_id = $1 AND state <> 'SUPERSEDED'), false)
+			    OR EXISTS (
+			  SELECT 1 FROM evidence e
+			   WHERE e.session_id = $1 AND e.state = 'ACTIVE'
+			     AND e.recorded_at > (SELECT generated_at FROM score_results
+			                           WHERE session_id = $1 AND state <> 'SUPERSEDED'))`,
+			sessionID, scoring.EngineFaultReasons()).Scan(&fresh); err != nil {
+			return fmt.Errorf("onboarding: look for new evidence: %w", err)
+		}
+		if !fresh {
+			return fsm.PreconditionFailed(ReasonNoNewEvidence, "nothing has been recorded since the current score")
+		}
+		return nil
+	}
+}
+
+// submitStepUp sends a session back to scoring once the customer has supplied
+// what the policy asked for.
+//
+// It is driven by the platform rather than called by the institution. The
+// institution asks for the check it wants run again and is done; the evidence
+// arrives when the provider answers, which may be minutes later, and making the
+// institution poll for a moment the platform can see for itself would be asking
+// it to do the platform's waiting.
+//
+// It takes the same guard as a re-score, which is also what decides whether
+// there is anything to do yet: nothing new means the customer has not answered,
+// and the session goes on waiting for them.
+func (o *Orchestrator) submitStepUp(ctx context.Context, s session, commandID string) (Step, error) {
+	var to verification.State
+	err := o.App.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
+		if err := u.Lock(ctx, sessionLock(s)); err != nil {
+			return err
+		}
+		res, err := applier.ApplyIn(ctx, u, applier.Change[verification.State]{
+			Machine: verification.Machine, Table: "verification_sessions", IDColumn: "session_id",
+			ID: s.id, TenantID: s.tenantID, InstitutionID: &s.institutionID,
+			Guard: somethingNewSince(s.id),
+			Command: applier.Command{
+				Trigger:   verification.TriggerStepUpSubmitted,
+				Actor:     o.service(),
+				CommandID: commandID, PolicyVersion: s.planVersion,
+			},
+		})
+		to = res.To
+		return err
+	})
+	if err != nil {
+		return Step{}, err
+	}
+	return Step{From: s.state, To: to}, nil
 }
 
 // RequestRescore sends a reviewed session back to scoring.
@@ -412,25 +545,7 @@ func (o *Orchestrator) RequestRescore(ctx context.Context, tenantID, sessionID u
 			// Back in scoring the review deadline no longer applies; a new one is
 			// set if the re-score routes to review again.
 			Columns: map[string]any{"review_due_at": nil},
-			Guard: func(ctx context.Context, tx pgx.Tx, _ applier.Snapshot[verification.State]) error {
-				var fresh bool
-				if err := tx.QueryRow(ctx, `
-					SELECT coalesce((SELECT state = 'ERRORED' AND reason_codes && $2
-					                   FROM score_results
-					                  WHERE session_id = $1 AND state <> 'SUPERSEDED'), false)
-					    OR EXISTS (
-					  SELECT 1 FROM evidence e
-					   WHERE e.session_id = $1 AND e.state = 'ACTIVE'
-					     AND e.recorded_at > (SELECT generated_at FROM score_results
-					                           WHERE session_id = $1 AND state <> 'SUPERSEDED'))`,
-					s.id, scoring.EngineFaultReasons()).Scan(&fresh); err != nil {
-					return fmt.Errorf("onboarding: look for new evidence: %w", err)
-				}
-				if !fresh {
-					return fsm.PreconditionFailed(ReasonNoNewEvidence, "nothing has been recorded since the current score")
-				}
-				return nil
-			},
+			Guard:   somethingNewSince(s.id),
 			Command: applier.Command{
 				Trigger: verification.TriggerRescore, Actor: applier.Actor{Kind: fsm.ActorReviewer, ID: reviewerID},
 				CommandID: commandID, PolicyVersion: s.planVersion,

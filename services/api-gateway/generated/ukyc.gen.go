@@ -1314,6 +1314,48 @@ func (e VerificationSessionViewSubtype) Valid() bool {
 	}
 }
 
+// Defines values for InvalidateEvidenceJSONBodyReasonCode.
+const (
+	MODELRECALLED       InvalidateEvidenceJSONBodyReasonCode = "MODEL_RECALLED"
+	PROVIDERCOMPROMISED InvalidateEvidenceJSONBodyReasonCode = "PROVIDER_COMPROMISED"
+	REVIEWERFINDING     InvalidateEvidenceJSONBodyReasonCode = "REVIEWER_FINDING"
+	STANDINACCEPTED     InvalidateEvidenceJSONBodyReasonCode = "STAND_IN_ACCEPTED"
+)
+
+// Valid indicates whether the value is a known member of the InvalidateEvidenceJSONBodyReasonCode enum.
+func (e InvalidateEvidenceJSONBodyReasonCode) Valid() bool {
+	switch e {
+	case MODELRECALLED:
+		return true
+	case PROVIDERCOMPROMISED:
+		return true
+	case REVIEWERFINDING:
+		return true
+	case STANDINACCEPTED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ResolveReviewTaskJSONBodyResolution.
+const (
+	RELIANCEUPHELD    ResolveReviewTaskJSONBodyResolution = "RELIANCE_UPHELD"
+	RELIANCEWITHDRAWN ResolveReviewTaskJSONBodyResolution = "RELIANCE_WITHDRAWN"
+)
+
+// Valid indicates whether the value is a known member of the ResolveReviewTaskJSONBodyResolution enum.
+func (e ResolveReviewTaskJSONBodyResolution) Valid() bool {
+	switch e {
+	case RELIANCEUPHELD:
+		return true
+	case RELIANCEWITHDRAWN:
+		return true
+	default:
+		return false
+	}
+}
+
 // AcknowledgeCheckpointRequest defines model for AcknowledgeCheckpointRequest.
 type AcknowledgeCheckpointRequest struct {
 	// HeadHash base64url head hash as downloaded
@@ -1749,6 +1791,27 @@ type DeliveryViewHolderVerificationLiveness string
 
 // DeliveryViewHolderVerificationProviderClass defines model for DeliveryView.HolderVerification.ProviderClass.
 type DeliveryViewHolderVerificationProviderClass string
+
+// DeviceKeyOptions defines model for DeviceKeyOptions.
+type DeviceKeyOptions struct {
+	// Options The WebAuthn options, exactly as the browser's navigator.credentials call expects. The server-side half of the challenge is kept by the platform and is not in here.
+	Options map[string]interface{} `json:"options"`
+}
+
+// DeviceKeyResponse defines model for DeviceKeyResponse.
+type DeviceKeyResponse struct {
+	// Response The authenticator's own response, passed through unchanged.
+	Response map[string]interface{} `json:"response"`
+}
+
+// DeviceKeyView defines model for DeviceKeyView.
+type DeviceKeyView struct {
+	DeviceKeyId  openapi_types.UUID `json:"device_key_id"`
+	RegisteredAt time.Time          `json:"registered_at"`
+
+	// UserVerified Whether the authenticator checked the person rather than merely being present. Always true for a stored key; a device that proves only possession is refused.
+	UserVerified bool `json:"user_verified"`
+}
 
 // ErrorResponse Shared error model for every non-2xx response (roadmap §76).
 // `details` never carries personal data; it carries reason codes and
@@ -2340,6 +2403,18 @@ type RequestCodeRedemption struct {
 	RequestCode string `json:"request_code"`
 }
 
+// ReviewTaskView A question this institution has to answer about its own subject: its link, or its session. Never another institution's identifiers or the finding itself.
+type ReviewTaskView struct {
+	CreatedAt   time.Time          `json:"created_at"`
+	ReasonClass *string            `json:"reason_class,omitempty"`
+	Resolution  *string            `json:"resolution,omitempty"`
+	ResolvedAt  *time.Time         `json:"resolved_at,omitempty"`
+	SubjectId   openapi_types.UUID `json:"subject_id"`
+	SubjectType string             `json:"subject_type"`
+	TaskId      openapi_types.UUID `json:"task_id"`
+	TaskType    string             `json:"task_type"`
+}
+
 // ScoreResult Versioned, immutable scoring output. In Phase 1 the engine is
 // score-stub-v0: deterministic and bounded, but not a risk measure
 // (ADR-014). Phase 0's base_score/adjustment live on in score_components.
@@ -2462,6 +2537,12 @@ type StatusListView struct {
 	SignedBytes string `json:"signed_bytes"`
 }
 
+// StepUpSubmissionRequest defines model for StepUpSubmissionRequest.
+type StepUpSubmissionRequest struct {
+	// CheckId The check to run again as its next attempt, inside its attempt cap.
+	CheckId openapi_types.UUID `json:"check_id"`
+}
+
 // SubmitCaptureRequest defines model for SubmitCaptureRequest.
 type SubmitCaptureRequest struct {
 	// CaptureRef The institution channel's reference for the capture. Capture challenges bind it from Phase 1B.
@@ -2572,6 +2653,24 @@ type VerificationSessionViewSessionType string
 
 // VerificationSessionViewSubtype defines model for VerificationSessionView.Subtype.
 type VerificationSessionViewSubtype string
+
+// WebhookEndpointRegistration defines model for WebhookEndpointRegistration.
+type WebhookEndpointRegistration struct {
+	// EventTypes The events this endpoint wants. None means none: treating an empty list as "everything" is how a misconfiguration becomes a firehose.
+	EventTypes []interface{} `json:"event_types"`
+
+	// Url An https URL. A webhook is an authenticated statement from the platform; over plain HTTP it is a statement anyone on the path can read and replay.
+	Url string `json:"url"`
+}
+
+// WebhookEndpointView defines model for WebhookEndpointView.
+type WebhookEndpointView struct {
+	DisabledReason *string            `json:"disabled_reason,omitempty"`
+	EndpointId     openapi_types.UUID `json:"endpoint_id"`
+	EventTypes     []string           `json:"event_types"`
+	State          interface{}        `json:"state"`
+	Url            string             `json:"url"`
+}
 
 // BlockId defines model for BlockId.
 type BlockId = openapi_types.UUID
@@ -2759,6 +2858,19 @@ type SuspendCredentialParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// InvalidateEvidenceJSONBody defines parameters for InvalidateEvidence.
+type InvalidateEvidenceJSONBody struct {
+	ReasonCode InvalidateEvidenceJSONBodyReasonCode `json:"reason_code"`
+}
+
+// InvalidateEvidenceParams defines parameters for InvalidateEvidence.
+type InvalidateEvidenceParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// InvalidateEvidenceJSONBodyReasonCode defines parameters for InvalidateEvidence.
+type InvalidateEvidenceJSONBodyReasonCode string
+
 // ChallengeRelianceLinkJSONBody defines parameters for ChallengeRelianceLink.
 type ChallengeRelianceLinkJSONBody struct {
 	LinkId openapi_types.UUID `json:"link_id"`
@@ -2863,6 +2975,50 @@ type SelectCredentialParams struct {
 	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
 }
 
+// FinishDeviceAssertionParams defines parameters for FinishDeviceAssertion.
+type FinishDeviceAssertionParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XUKYCHolderCSRF The csrf_token of the holder's own view, sent back on every change. The gateway checks it before the handler runs, so a cross-site request carrying only the cookie is refused (§23.4, B5).
+	XUKYCHolderCSRF HolderCSRF `json:"X-UKYC-Holder-CSRF"`
+
+	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
+	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
+}
+
+// BeginDeviceAssertionParams defines parameters for BeginDeviceAssertion.
+type BeginDeviceAssertionParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XUKYCHolderCSRF The csrf_token of the holder's own view, sent back on every change. The gateway checks it before the handler runs, so a cross-site request carrying only the cookie is refused (§23.4, B5).
+	XUKYCHolderCSRF HolderCSRF `json:"X-UKYC-Holder-CSRF"`
+
+	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
+	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
+}
+
+// FinishDeviceRegistrationParams defines parameters for FinishDeviceRegistration.
+type FinishDeviceRegistrationParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XUKYCHolderCSRF The csrf_token of the holder's own view, sent back on every change. The gateway checks it before the handler runs, so a cross-site request carrying only the cookie is refused (§23.4, B5).
+	XUKYCHolderCSRF HolderCSRF `json:"X-UKYC-Holder-CSRF"`
+
+	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
+	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
+}
+
+// BeginDeviceRegistrationParams defines parameters for BeginDeviceRegistration.
+type BeginDeviceRegistrationParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+
+	// XUKYCHolderCSRF The csrf_token of the holder's own view, sent back on every change. The gateway checks it before the handler runs, so a cross-site request carrying only the cookie is refused (§23.4, B5).
+	XUKYCHolderCSRF HolderCSRF `json:"X-UKYC-Holder-CSRF"`
+
+	// UkycHolder The holder session cookie; the gateway authenticates it before the handler runs
+	UkycHolder *HolderSession `form:"ukyc_holder,omitempty" json:"ukyc_holder,omitempty"`
+}
+
 // CreateKycChangeParams defines parameters for CreateKycChange.
 type CreateKycChangeParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
@@ -2931,6 +3087,26 @@ type SuspendRelianceLinkParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// ListReviewTasksParams defines parameters for ListReviewTasks.
+type ListReviewTasksParams struct {
+	// Open Only tasks not yet answered.
+	Open  *bool `form:"open,omitempty" json:"open,omitempty"`
+	Limit *int  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ResolveReviewTaskJSONBody defines parameters for ResolveReviewTask.
+type ResolveReviewTaskJSONBody struct {
+	Resolution ResolveReviewTaskJSONBodyResolution `json:"resolution"`
+}
+
+// ResolveReviewTaskParams defines parameters for ResolveReviewTask.
+type ResolveReviewTaskParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// ResolveReviewTaskJSONBodyResolution defines parameters for ResolveReviewTask.
+type ResolveReviewTaskJSONBodyResolution string
+
 // RegisterSigningKeyParams defines parameters for RegisterSigningKey.
 type RegisterSigningKeyParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
@@ -2992,6 +3168,26 @@ type PullSourceDocumentParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// SubmitStepUpEvidenceParams defines parameters for SubmitStepUpEvidence.
+type SubmitStepUpEvidenceParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// RegisterWebhookEndpointParams defines parameters for RegisterWebhookEndpoint.
+type RegisterWebhookEndpointParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// DisableWebhookEndpointJSONBody defines parameters for DisableWebhookEndpoint.
+type DisableWebhookEndpointJSONBody struct {
+	ReasonCode string `json:"reason_code"`
+}
+
+// DisableWebhookEndpointParams defines parameters for DisableWebhookEndpoint.
+type DisableWebhookEndpointParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
 // RegisterInstitutionJSONRequestBody defines body for RegisterInstitution for application/json ContentType.
 type RegisterInstitutionJSONRequestBody = RegisterInstitutionRequest
 
@@ -3040,6 +3236,9 @@ type RevokeCredentialJSONRequestBody = LifecycleRequest
 // SuspendCredentialJSONRequestBody defines body for SuspendCredential for application/json ContentType.
 type SuspendCredentialJSONRequestBody = LifecycleRequest
 
+// InvalidateEvidenceJSONRequestBody defines body for InvalidateEvidence for application/json ContentType.
+type InvalidateEvidenceJSONRequestBody InvalidateEvidenceJSONBody
+
 // ChallengeRelianceLinkJSONRequestBody defines body for ChallengeRelianceLink for application/json ContentType.
 type ChallengeRelianceLinkJSONRequestBody ChallengeRelianceLinkJSONBody
 
@@ -3054,6 +3253,12 @@ type DecideConsentJSONRequestBody = ConsentDecision
 
 // SelectCredentialJSONRequestBody defines body for SelectCredential for application/json ContentType.
 type SelectCredentialJSONRequestBody = ShareCodeRedemption
+
+// FinishDeviceAssertionJSONRequestBody defines body for FinishDeviceAssertion for application/json ContentType.
+type FinishDeviceAssertionJSONRequestBody = DeviceKeyResponse
+
+// FinishDeviceRegistrationJSONRequestBody defines body for FinishDeviceRegistration for application/json ContentType.
+type FinishDeviceRegistrationJSONRequestBody = DeviceKeyResponse
 
 // CreateKycChangeJSONRequestBody defines body for CreateKycChange for application/json ContentType.
 type CreateKycChangeJSONRequestBody = KycChangeRequest
@@ -3085,6 +3290,9 @@ type RevokeRelianceLinkJSONRequestBody = RelianceLinkReasonRequest
 // SuspendRelianceLinkJSONRequestBody defines body for SuspendRelianceLink for application/json ContentType.
 type SuspendRelianceLinkJSONRequestBody = RelianceLinkReasonRequest
 
+// ResolveReviewTaskJSONRequestBody defines body for ResolveReviewTask for application/json ContentType.
+type ResolveReviewTaskJSONRequestBody ResolveReviewTaskJSONBody
+
 // RegisterSigningKeyJSONRequestBody defines body for RegisterSigningKey for application/json ContentType.
 type RegisterSigningKeyJSONRequestBody = KeyRegistrationRequest
 
@@ -3108,6 +3316,15 @@ type ResolveManualReviewJSONRequestBody = ManualReviewResolutionRequest
 
 // PullSourceDocumentJSONRequestBody defines body for PullSourceDocument for application/json ContentType.
 type PullSourceDocumentJSONRequestBody = PullSourceDocumentRequest
+
+// SubmitStepUpEvidenceJSONRequestBody defines body for SubmitStepUpEvidence for application/json ContentType.
+type SubmitStepUpEvidenceJSONRequestBody = StepUpSubmissionRequest
+
+// RegisterWebhookEndpointJSONRequestBody defines body for RegisterWebhookEndpoint for application/json ContentType.
+type RegisterWebhookEndpointJSONRequestBody = WebhookEndpointRegistration
+
+// DisableWebhookEndpointJSONRequestBody defines body for DisableWebhookEndpoint for application/json ContentType.
+type DisableWebhookEndpointJSONRequestBody DisableWebhookEndpointJSONBody
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -3192,6 +3409,9 @@ type ServerInterface interface {
 	// SuspendCredential Suspend one of the caller's credentials (INVESTIGATION, HOLDER_REQUEST)
 	// (POST /api/v1/credentials/{credential_id}/suspend)
 	SuspendCredential(w http.ResponseWriter, r *http.Request, credentialId CredentialId, params SuspendCredentialParams)
+	// InvalidateEvidence Withdraw one of this institution's own findings
+	// (POST /api/v1/evidence/{evidence_id}/invalidate)
+	InvalidateEvidence(w http.ResponseWriter, r *http.Request, evidenceId openapi_types.UUID, params InvalidateEvidenceParams)
 	// ChallengeRelianceLink Challenge a link ("this was not me")
 	// (POST /api/v1/holder/reliance-challenges)
 	ChallengeRelianceLink(w http.ResponseWriter, r *http.Request, params ChallengeRelianceLinkParams)
@@ -3228,6 +3448,18 @@ type ServerInterface interface {
 	// SelectCredential The holder redeems the issuer's share code, selecting its credential (scope ENGAGED)
 	// (POST /api/v1/holder/sessions/current/credential-selection)
 	SelectCredential(w http.ResponseWriter, r *http.Request, params SelectCredentialParams)
+	// FinishDeviceAssertion The holder's device approves this presentation (scope SELECTED)
+	// (POST /api/v1/holder/sessions/current/device-assertions)
+	FinishDeviceAssertion(w http.ResponseWriter, r *http.Request, params FinishDeviceAssertionParams)
+	// BeginDeviceAssertion The holder asks what to sign to approve this presentation (scope SELECTED).
+	// (POST /api/v1/holder/sessions/current/device-assertions:challenge)
+	BeginDeviceAssertion(w http.ResponseWriter, r *http.Request, params BeginDeviceAssertionParams)
+	// FinishDeviceRegistration The holder's authenticator answers the enrolment (scope VERIFIED_HOLDER)
+	// (POST /api/v1/holder/sessions/current/device-keys)
+	FinishDeviceRegistration(w http.ResponseWriter, r *http.Request, params FinishDeviceRegistrationParams)
+	// BeginDeviceRegistration The holder enrols a passkey for the credential they are presenting (scope VERIFIED_HOLDER). Returns the WebAuthn creation options; the server-side half is kept and never sent.
+	// (POST /api/v1/holder/sessions/current/device-keys:register)
+	BeginDeviceRegistration(w http.ResponseWriter, r *http.Request, params BeginDeviceRegistrationParams)
 	// GetIdentityBlock Block state, current version and claim names; never claim values
 	// (GET /api/v1/identity-blocks/{block_id})
 	GetIdentityBlock(w http.ResponseWriter, r *http.Request, blockId BlockId)
@@ -3282,6 +3514,12 @@ type ServerInterface interface {
 	// SuspendRelianceLink Stop relying on a link, with a reason
 	// (POST /api/v1/reliance-links/{link_id}/suspend)
 	SuspendRelianceLink(w http.ResponseWriter, r *http.Request, linkId LinkId, params SuspendRelianceLinkParams)
+	// ListReviewTasks Review tasks this institution has been asked to answer, newest first
+	// (GET /api/v1/review-tasks)
+	ListReviewTasks(w http.ResponseWriter, r *http.Request, params ListReviewTasksParams)
+	// ResolveReviewTask Answer a review task
+	// (POST /api/v1/review-tasks/{task_id}/resolve)
+	ResolveReviewTask(w http.ResponseWriter, r *http.Request, taskId openapi_types.UUID, params ResolveReviewTaskParams)
 	// RegisterSigningKey Register one of the caller's own signing keys, with its proof of possession, admin co-signature and continuity signature
 	// (POST /api/v1/trust/key-registrations)
 	RegisterSigningKey(w http.ResponseWriter, r *http.Request, params RegisterSigningKeyParams)
@@ -3333,6 +3571,18 @@ type ServerInterface interface {
 	// PullSourceDocument Pull a signed document from a source; uses the session's SOURCE_DOCUMENT_FETCH consent
 	// (POST /api/v1/verification-sessions/{session_id}/ovd-sources)
 	PullSourceDocument(w http.ResponseWriter, r *http.Request, sessionId SessionId, params PullSourceDocumentParams)
+	// SubmitStepUpEvidence Run a check again for a session the policy asked the customer to add to
+	// (POST /api/v1/verification-sessions/{session_id}/step-up-submissions)
+	SubmitStepUpEvidence(w http.ResponseWriter, r *http.Request, sessionId SessionId, params SubmitStepUpEvidenceParams)
+	// ListWebhookEndpoints An institution's own webhook endpoints
+	// (GET /api/v1/webhook-endpoints)
+	ListWebhookEndpoints(w http.ResponseWriter, r *http.Request)
+	// RegisterWebhookEndpoint An institution registers a webhook endpoint (P2.3)
+	// (POST /api/v1/webhook-endpoints)
+	RegisterWebhookEndpoint(w http.ResponseWriter, r *http.Request, params RegisterWebhookEndpointParams)
+	// DisableWebhookEndpoint An institution stops one of its own endpoints
+	// (POST /api/v1/webhook-endpoints/{endpoint_id}/disable)
+	DisableWebhookEndpoint(w http.ResponseWriter, r *http.Request, endpointId openapi_types.UUID, params DisableWebhookEndpointParams)
 	// GetHealthz Health check endpoint
 	// (GET /healthz)
 	GetHealthz(w http.ResponseWriter, r *http.Request)
@@ -4606,6 +4856,60 @@ func (siw *ServerInterfaceWrapper) SuspendCredential(w http.ResponseWriter, r *h
 	handler.ServeHTTP(w, r)
 }
 
+// InvalidateEvidence operation middleware
+func (siw *ServerInterfaceWrapper) InvalidateEvidence(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "evidence_id" -------------
+	var evidenceId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "evidence_id", r.PathValue("evidence_id"), &evidenceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "evidence_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params InvalidateEvidenceParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InvalidateEvidence(w, r, evidenceId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ChallengeRelianceLink operation middleware
 func (siw *ServerInterfaceWrapper) ChallengeRelianceLink(w http.ResponseWriter, r *http.Request) {
 
@@ -5352,6 +5656,338 @@ func (siw *ServerInterfaceWrapper) SelectCredential(w http.ResponseWriter, r *ht
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SelectCredential(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FinishDeviceAssertion operation middleware
+func (siw *ServerInterfaceWrapper) FinishDeviceAssertion(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FinishDeviceAssertionParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-UKYC-Holder-CSRF" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-UKYC-Holder-CSRF")]; found {
+		var XUKYCHolderCSRF HolderCSRF
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-UKYC-Holder-CSRF", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-UKYC-Holder-CSRF", valueList[0], &XUKYCHolderCSRF, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+			return
+		}
+
+		params.XUKYCHolderCSRF = XUKYCHolderCSRF
+
+	} else {
+		err := fmt.Errorf("Header parameter X-UKYC-Holder-CSRF is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+		return
+	}
+
+	{
+		var cookie *http.Cookie
+
+		if cookie, err = r.Cookie("ukyc_holder"); err == nil {
+			var value HolderSession
+			err = runtime.BindStyledParameterWithOptions("simple", "ukyc_holder", cookie.Value, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ukyc_holder", Err: err})
+				return
+			}
+			params.UkycHolder = &value
+
+		}
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FinishDeviceAssertion(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BeginDeviceAssertion operation middleware
+func (siw *ServerInterfaceWrapper) BeginDeviceAssertion(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params BeginDeviceAssertionParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-UKYC-Holder-CSRF" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-UKYC-Holder-CSRF")]; found {
+		var XUKYCHolderCSRF HolderCSRF
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-UKYC-Holder-CSRF", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-UKYC-Holder-CSRF", valueList[0], &XUKYCHolderCSRF, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+			return
+		}
+
+		params.XUKYCHolderCSRF = XUKYCHolderCSRF
+
+	} else {
+		err := fmt.Errorf("Header parameter X-UKYC-Holder-CSRF is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+		return
+	}
+
+	{
+		var cookie *http.Cookie
+
+		if cookie, err = r.Cookie("ukyc_holder"); err == nil {
+			var value HolderSession
+			err = runtime.BindStyledParameterWithOptions("simple", "ukyc_holder", cookie.Value, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ukyc_holder", Err: err})
+				return
+			}
+			params.UkycHolder = &value
+
+		}
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BeginDeviceAssertion(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FinishDeviceRegistration operation middleware
+func (siw *ServerInterfaceWrapper) FinishDeviceRegistration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params FinishDeviceRegistrationParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-UKYC-Holder-CSRF" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-UKYC-Holder-CSRF")]; found {
+		var XUKYCHolderCSRF HolderCSRF
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-UKYC-Holder-CSRF", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-UKYC-Holder-CSRF", valueList[0], &XUKYCHolderCSRF, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+			return
+		}
+
+		params.XUKYCHolderCSRF = XUKYCHolderCSRF
+
+	} else {
+		err := fmt.Errorf("Header parameter X-UKYC-Holder-CSRF is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+		return
+	}
+
+	{
+		var cookie *http.Cookie
+
+		if cookie, err = r.Cookie("ukyc_holder"); err == nil {
+			var value HolderSession
+			err = runtime.BindStyledParameterWithOptions("simple", "ukyc_holder", cookie.Value, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ukyc_holder", Err: err})
+				return
+			}
+			params.UkycHolder = &value
+
+		}
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FinishDeviceRegistration(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BeginDeviceRegistration operation middleware
+func (siw *ServerInterfaceWrapper) BeginDeviceRegistration(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params BeginDeviceRegistrationParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "X-UKYC-Holder-CSRF" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-UKYC-Holder-CSRF")]; found {
+		var XUKYCHolderCSRF HolderCSRF
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-UKYC-Holder-CSRF", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-UKYC-Holder-CSRF", valueList[0], &XUKYCHolderCSRF, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+			return
+		}
+
+		params.XUKYCHolderCSRF = XUKYCHolderCSRF
+
+	} else {
+		err := fmt.Errorf("Header parameter X-UKYC-Holder-CSRF is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-UKYC-Holder-CSRF", Err: err})
+		return
+	}
+
+	{
+		var cookie *http.Cookie
+
+		if cookie, err = r.Cookie("ukyc_holder"); err == nil {
+			var value HolderSession
+			err = runtime.BindStyledParameterWithOptions("simple", "ukyc_holder", cookie.Value, &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationCookie, Explode: true, Required: false, Type: "string", Format: ""})
+			if err != nil {
+				siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ukyc_holder", Err: err})
+				return
+			}
+			params.UkycHolder = &value
+
+		}
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BeginDeviceRegistration(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6173,6 +6809,106 @@ func (siw *ServerInterfaceWrapper) SuspendRelianceLink(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// ListReviewTasks operation middleware
+func (siw *ServerInterfaceWrapper) ListReviewTasks(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListReviewTasksParams
+
+	// ------------- Optional query parameter "open" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "open", r.URL.Query(), &params.Open, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "open"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "open", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListReviewTasks(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResolveReviewTask operation middleware
+func (siw *ServerInterfaceWrapper) ResolveReviewTask(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "task_id" -------------
+	var taskId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "task_id", r.PathValue("task_id"), &taskId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ResolveReviewTaskParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResolveReviewTask(w, r, taskId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // RegisterSigningKey operation middleware
 func (siw *ServerInterfaceWrapper) RegisterSigningKey(w http.ResponseWriter, r *http.Request) {
 
@@ -6904,6 +7640,173 @@ func (siw *ServerInterfaceWrapper) PullSourceDocument(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// SubmitStepUpEvidence operation middleware
+func (siw *ServerInterfaceWrapper) SubmitStepUpEvidence(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "session_id" -------------
+	var sessionId SessionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "session_id", r.PathValue("session_id"), &sessionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "session_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SubmitStepUpEvidenceParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SubmitStepUpEvidence(w, r, sessionId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListWebhookEndpoints operation middleware
+func (siw *ServerInterfaceWrapper) ListWebhookEndpoints(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListWebhookEndpoints(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RegisterWebhookEndpoint operation middleware
+func (siw *ServerInterfaceWrapper) RegisterWebhookEndpoint(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RegisterWebhookEndpointParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RegisterWebhookEndpoint(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DisableWebhookEndpoint operation middleware
+func (siw *ServerInterfaceWrapper) DisableWebhookEndpoint(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "endpoint_id" -------------
+	var endpointId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "endpoint_id", r.PathValue("endpoint_id"), &endpointId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "endpoint_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DisableWebhookEndpointParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DisableWebhookEndpoint(w, r, endpointId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetHealthz operation middleware
 func (siw *ServerInterfaceWrapper) GetHealthz(w http.ResponseWriter, r *http.Request) {
 
@@ -7046,6 +7949,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/captures", wrapper.SubmitCapture)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/checks", wrapper.ListSessionChecks)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/manual-review-resolutions", wrapper.ResolveManualReview)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/step-up-submissions", wrapper.SubmitStepUpEvidence)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/cancel", wrapper.CancelVerificationSession)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/ovds/{ovd_id}", wrapper.GetOvd)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/ovds/{ovd_id}/claims:read", wrapper.ReadOvdClaims)
@@ -7089,6 +7993,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/reliance-challenges", wrapper.ChallengeRelianceLink)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/notices", wrapper.ListNotices)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/notices/{notice_id}/acknowledge", wrapper.AcknowledgeNotice)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/evidence/{evidence_id}/invalidate", wrapper.InvalidateEvidence)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/review-tasks", wrapper.ListReviewTasks)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/review-tasks/{task_id}/resolve", wrapper.ResolveReviewTask)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/trust/registry/checkpoints/latest", wrapper.GetLatestRegistryCheckpoint)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/issuance-jobs", wrapper.RequestIssuance)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/issuance-jobs/{job_id}", wrapper.GetIssuanceJob)
@@ -7112,6 +8019,13 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/consent:withdraw", wrapper.WithdrawConsent)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/challenges", wrapper.IssueChallenge)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/captures", wrapper.SubmitHolderCapture)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/webhook-endpoints", wrapper.ListWebhookEndpoints)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/webhook-endpoints", wrapper.RegisterWebhookEndpoint)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/webhook-endpoints/{endpoint_id}/disable", wrapper.DisableWebhookEndpoint)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/device-keys:register", wrapper.BeginDeviceRegistration)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/device-keys", wrapper.FinishDeviceRegistration)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/device-assertions:challenge", wrapper.BeginDeviceAssertion)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/device-assertions", wrapper.FinishDeviceAssertion)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/sessions/current/consent:revoke", wrapper.RevokeConsent)
 
 	return m
@@ -8223,6 +9137,41 @@ func (response SuspendCredentialdefaultJSONResponse) VisitSuspendCredentialRespo
 	return err
 }
 
+type InvalidateEvidenceRequestObject struct {
+	EvidenceId openapi_types.UUID `json:"evidence_id"`
+	Params     InvalidateEvidenceParams
+	Body       *InvalidateEvidenceJSONRequestBody
+}
+
+type InvalidateEvidenceResponseObject interface {
+	VisitInvalidateEvidenceResponse(w http.ResponseWriter) error
+}
+
+type InvalidateEvidence204Response struct {
+}
+
+func (response InvalidateEvidence204Response) VisitInvalidateEvidenceResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type InvalidateEvidencedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response InvalidateEvidencedefaultJSONResponse) VisitInvalidateEvidenceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ChallengeRelianceLinkRequestObject struct {
 	Params ChallengeRelianceLinkParams
 	Body   *ChallengeRelianceLinkJSONRequestBody
@@ -8690,6 +9639,164 @@ type SelectCredentialdefaultJSONResponse struct {
 }
 
 func (response SelectCredentialdefaultJSONResponse) VisitSelectCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishDeviceAssertionRequestObject struct {
+	Params FinishDeviceAssertionParams
+	Body   *FinishDeviceAssertionJSONRequestBody
+}
+
+type FinishDeviceAssertionResponseObject interface {
+	VisitFinishDeviceAssertionResponse(w http.ResponseWriter) error
+}
+
+type FinishDeviceAssertion200JSONResponse struct{ HolderTransferJSONResponse }
+
+func (response FinishDeviceAssertion200JSONResponse) VisitFinishDeviceAssertionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishDeviceAssertiondefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response FinishDeviceAssertiondefaultJSONResponse) VisitFinishDeviceAssertionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BeginDeviceAssertionRequestObject struct {
+	Params BeginDeviceAssertionParams
+}
+
+type BeginDeviceAssertionResponseObject interface {
+	VisitBeginDeviceAssertionResponse(w http.ResponseWriter) error
+}
+
+type BeginDeviceAssertion201JSONResponse DeviceKeyOptions
+
+func (response BeginDeviceAssertion201JSONResponse) VisitBeginDeviceAssertionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BeginDeviceAssertiondefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response BeginDeviceAssertiondefaultJSONResponse) VisitBeginDeviceAssertionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishDeviceRegistrationRequestObject struct {
+	Params FinishDeviceRegistrationParams
+	Body   *FinishDeviceRegistrationJSONRequestBody
+}
+
+type FinishDeviceRegistrationResponseObject interface {
+	VisitFinishDeviceRegistrationResponse(w http.ResponseWriter) error
+}
+
+type FinishDeviceRegistration201JSONResponse DeviceKeyView
+
+func (response FinishDeviceRegistration201JSONResponse) VisitFinishDeviceRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishDeviceRegistrationdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response FinishDeviceRegistrationdefaultJSONResponse) VisitFinishDeviceRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BeginDeviceRegistrationRequestObject struct {
+	Params BeginDeviceRegistrationParams
+}
+
+type BeginDeviceRegistrationResponseObject interface {
+	VisitBeginDeviceRegistrationResponse(w http.ResponseWriter) error
+}
+
+type BeginDeviceRegistration201JSONResponse DeviceKeyOptions
+
+func (response BeginDeviceRegistration201JSONResponse) VisitBeginDeviceRegistrationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BeginDeviceRegistrationdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response BeginDeviceRegistrationdefaultJSONResponse) VisitBeginDeviceRegistrationResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -9429,6 +10536,88 @@ func (response SuspendRelianceLinkdefaultJSONResponse) VisitSuspendRelianceLinkR
 	return err
 }
 
+type ListReviewTasksRequestObject struct {
+	Params ListReviewTasksParams
+}
+
+type ListReviewTasksResponseObject interface {
+	VisitListReviewTasksResponse(w http.ResponseWriter) error
+}
+
+type ListReviewTasks200JSONResponse struct {
+	Tasks []ReviewTaskView `json:"tasks"`
+}
+
+func (response ListReviewTasks200JSONResponse) VisitListReviewTasksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReviewTasksdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListReviewTasksdefaultJSONResponse) VisitListReviewTasksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResolveReviewTaskRequestObject struct {
+	TaskId openapi_types.UUID `json:"task_id"`
+	Params ResolveReviewTaskParams
+	Body   *ResolveReviewTaskJSONRequestBody
+}
+
+type ResolveReviewTaskResponseObject interface {
+	VisitResolveReviewTaskResponse(w http.ResponseWriter) error
+}
+
+type ResolveReviewTask200JSONResponse ReviewTaskView
+
+func (response ResolveReviewTask200JSONResponse) VisitResolveReviewTaskResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResolveReviewTaskdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ResolveReviewTaskdefaultJSONResponse) VisitResolveReviewTaskResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RegisterSigningKeyRequestObject struct {
 	Params RegisterSigningKeyParams
 	Body   *RegisterSigningKeyJSONRequestBody
@@ -10107,6 +11296,168 @@ func (response PullSourceDocumentdefaultJSONResponse) VisitPullSourceDocumentRes
 	return err
 }
 
+type SubmitStepUpEvidenceRequestObject struct {
+	SessionId SessionId `json:"session_id"`
+	Params    SubmitStepUpEvidenceParams
+	Body      *SubmitStepUpEvidenceJSONRequestBody
+}
+
+type SubmitStepUpEvidenceResponseObject interface {
+	VisitSubmitStepUpEvidenceResponse(w http.ResponseWriter) error
+}
+
+type SubmitStepUpEvidence202JSONResponse VerificationSessionView
+
+func (response SubmitStepUpEvidence202JSONResponse) VisitSubmitStepUpEvidenceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SubmitStepUpEvidencedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response SubmitStepUpEvidencedefaultJSONResponse) VisitSubmitStepUpEvidenceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListWebhookEndpointsRequestObject struct {
+}
+
+type ListWebhookEndpointsResponseObject interface {
+	VisitListWebhookEndpointsResponse(w http.ResponseWriter) error
+}
+
+type ListWebhookEndpoints200JSONResponse struct {
+	Endpoints []WebhookEndpointView `json:"endpoints"`
+}
+
+func (response ListWebhookEndpoints200JSONResponse) VisitListWebhookEndpointsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListWebhookEndpointsdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListWebhookEndpointsdefaultJSONResponse) VisitListWebhookEndpointsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterWebhookEndpointRequestObject struct {
+	Params RegisterWebhookEndpointParams
+	Body   *RegisterWebhookEndpointJSONRequestBody
+}
+
+type RegisterWebhookEndpointResponseObject interface {
+	VisitRegisterWebhookEndpointResponse(w http.ResponseWriter) error
+}
+
+type RegisterWebhookEndpoint201JSONResponse WebhookEndpointView
+
+func (response RegisterWebhookEndpoint201JSONResponse) VisitRegisterWebhookEndpointResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterWebhookEndpointdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response RegisterWebhookEndpointdefaultJSONResponse) VisitRegisterWebhookEndpointResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DisableWebhookEndpointRequestObject struct {
+	EndpointId openapi_types.UUID `json:"endpoint_id"`
+	Params     DisableWebhookEndpointParams
+	Body       *DisableWebhookEndpointJSONRequestBody
+}
+
+type DisableWebhookEndpointResponseObject interface {
+	VisitDisableWebhookEndpointResponse(w http.ResponseWriter) error
+}
+
+type DisableWebhookEndpoint200JSONResponse WebhookEndpointView
+
+func (response DisableWebhookEndpoint200JSONResponse) VisitDisableWebhookEndpointResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DisableWebhookEndpointdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response DisableWebhookEndpointdefaultJSONResponse) VisitDisableWebhookEndpointResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetHealthzRequestObject struct {
 }
 
@@ -10225,6 +11576,9 @@ type StrictServerInterface interface {
 	// SuspendCredential Suspend one of the caller's credentials (INVESTIGATION, HOLDER_REQUEST)
 	// (POST /api/v1/credentials/{credential_id}/suspend)
 	SuspendCredential(ctx context.Context, request SuspendCredentialRequestObject) (SuspendCredentialResponseObject, error)
+	// InvalidateEvidence Withdraw one of this institution's own findings
+	// (POST /api/v1/evidence/{evidence_id}/invalidate)
+	InvalidateEvidence(ctx context.Context, request InvalidateEvidenceRequestObject) (InvalidateEvidenceResponseObject, error)
 	// ChallengeRelianceLink Challenge a link ("this was not me")
 	// (POST /api/v1/holder/reliance-challenges)
 	ChallengeRelianceLink(ctx context.Context, request ChallengeRelianceLinkRequestObject) (ChallengeRelianceLinkResponseObject, error)
@@ -10261,6 +11615,18 @@ type StrictServerInterface interface {
 	// SelectCredential The holder redeems the issuer's share code, selecting its credential (scope ENGAGED)
 	// (POST /api/v1/holder/sessions/current/credential-selection)
 	SelectCredential(ctx context.Context, request SelectCredentialRequestObject) (SelectCredentialResponseObject, error)
+	// FinishDeviceAssertion The holder's device approves this presentation (scope SELECTED)
+	// (POST /api/v1/holder/sessions/current/device-assertions)
+	FinishDeviceAssertion(ctx context.Context, request FinishDeviceAssertionRequestObject) (FinishDeviceAssertionResponseObject, error)
+	// BeginDeviceAssertion The holder asks what to sign to approve this presentation (scope SELECTED).
+	// (POST /api/v1/holder/sessions/current/device-assertions:challenge)
+	BeginDeviceAssertion(ctx context.Context, request BeginDeviceAssertionRequestObject) (BeginDeviceAssertionResponseObject, error)
+	// FinishDeviceRegistration The holder's authenticator answers the enrolment (scope VERIFIED_HOLDER)
+	// (POST /api/v1/holder/sessions/current/device-keys)
+	FinishDeviceRegistration(ctx context.Context, request FinishDeviceRegistrationRequestObject) (FinishDeviceRegistrationResponseObject, error)
+	// BeginDeviceRegistration The holder enrols a passkey for the credential they are presenting (scope VERIFIED_HOLDER). Returns the WebAuthn creation options; the server-side half is kept and never sent.
+	// (POST /api/v1/holder/sessions/current/device-keys:register)
+	BeginDeviceRegistration(ctx context.Context, request BeginDeviceRegistrationRequestObject) (BeginDeviceRegistrationResponseObject, error)
 	// GetIdentityBlock Block state, current version and claim names; never claim values
 	// (GET /api/v1/identity-blocks/{block_id})
 	GetIdentityBlock(ctx context.Context, request GetIdentityBlockRequestObject) (GetIdentityBlockResponseObject, error)
@@ -10315,6 +11681,12 @@ type StrictServerInterface interface {
 	// SuspendRelianceLink Stop relying on a link, with a reason
 	// (POST /api/v1/reliance-links/{link_id}/suspend)
 	SuspendRelianceLink(ctx context.Context, request SuspendRelianceLinkRequestObject) (SuspendRelianceLinkResponseObject, error)
+	// ListReviewTasks Review tasks this institution has been asked to answer, newest first
+	// (GET /api/v1/review-tasks)
+	ListReviewTasks(ctx context.Context, request ListReviewTasksRequestObject) (ListReviewTasksResponseObject, error)
+	// ResolveReviewTask Answer a review task
+	// (POST /api/v1/review-tasks/{task_id}/resolve)
+	ResolveReviewTask(ctx context.Context, request ResolveReviewTaskRequestObject) (ResolveReviewTaskResponseObject, error)
 	// RegisterSigningKey Register one of the caller's own signing keys, with its proof of possession, admin co-signature and continuity signature
 	// (POST /api/v1/trust/key-registrations)
 	RegisterSigningKey(ctx context.Context, request RegisterSigningKeyRequestObject) (RegisterSigningKeyResponseObject, error)
@@ -10366,6 +11738,18 @@ type StrictServerInterface interface {
 	// PullSourceDocument Pull a signed document from a source; uses the session's SOURCE_DOCUMENT_FETCH consent
 	// (POST /api/v1/verification-sessions/{session_id}/ovd-sources)
 	PullSourceDocument(ctx context.Context, request PullSourceDocumentRequestObject) (PullSourceDocumentResponseObject, error)
+	// SubmitStepUpEvidence Run a check again for a session the policy asked the customer to add to
+	// (POST /api/v1/verification-sessions/{session_id}/step-up-submissions)
+	SubmitStepUpEvidence(ctx context.Context, request SubmitStepUpEvidenceRequestObject) (SubmitStepUpEvidenceResponseObject, error)
+	// ListWebhookEndpoints An institution's own webhook endpoints
+	// (GET /api/v1/webhook-endpoints)
+	ListWebhookEndpoints(ctx context.Context, request ListWebhookEndpointsRequestObject) (ListWebhookEndpointsResponseObject, error)
+	// RegisterWebhookEndpoint An institution registers a webhook endpoint (P2.3)
+	// (POST /api/v1/webhook-endpoints)
+	RegisterWebhookEndpoint(ctx context.Context, request RegisterWebhookEndpointRequestObject) (RegisterWebhookEndpointResponseObject, error)
+	// DisableWebhookEndpoint An institution stops one of its own endpoints
+	// (POST /api/v1/webhook-endpoints/{endpoint_id}/disable)
+	DisableWebhookEndpoint(ctx context.Context, request DisableWebhookEndpointRequestObject) (DisableWebhookEndpointResponseObject, error)
 	// GetHealthz Health check endpoint
 	// (GET /healthz)
 	GetHealthz(ctx context.Context, request GetHealthzRequestObject) (GetHealthzResponseObject, error)
@@ -11240,6 +12624,40 @@ func (sh *strictHandler) SuspendCredential(w http.ResponseWriter, r *http.Reques
 	}
 }
 
+// InvalidateEvidence operation middleware
+func (sh *strictHandler) InvalidateEvidence(w http.ResponseWriter, r *http.Request, evidenceId openapi_types.UUID, params InvalidateEvidenceParams) {
+	var request InvalidateEvidenceRequestObject
+
+	request.EvidenceId = evidenceId
+	request.Params = params
+
+	var body InvalidateEvidenceJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.InvalidateEvidence(ctx, request.(InvalidateEvidenceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InvalidateEvidence")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(InvalidateEvidenceResponseObject); ok {
+		if err := validResponse.VisitInvalidateEvidenceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ChallengeRelianceLink operation middleware
 func (sh *strictHandler) ChallengeRelianceLink(w http.ResponseWriter, r *http.Request, params ChallengeRelianceLinkParams) {
 	var request ChallengeRelianceLinkRequestObject
@@ -11578,6 +12996,124 @@ func (sh *strictHandler) SelectCredential(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SelectCredentialResponseObject); ok {
 		if err := validResponse.VisitSelectCredentialResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// FinishDeviceAssertion operation middleware
+func (sh *strictHandler) FinishDeviceAssertion(w http.ResponseWriter, r *http.Request, params FinishDeviceAssertionParams) {
+	var request FinishDeviceAssertionRequestObject
+
+	request.Params = params
+
+	var body FinishDeviceAssertionJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.FinishDeviceAssertion(ctx, request.(FinishDeviceAssertionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "FinishDeviceAssertion")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(FinishDeviceAssertionResponseObject); ok {
+		if err := validResponse.VisitFinishDeviceAssertionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BeginDeviceAssertion operation middleware
+func (sh *strictHandler) BeginDeviceAssertion(w http.ResponseWriter, r *http.Request, params BeginDeviceAssertionParams) {
+	var request BeginDeviceAssertionRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.BeginDeviceAssertion(ctx, request.(BeginDeviceAssertionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BeginDeviceAssertion")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(BeginDeviceAssertionResponseObject); ok {
+		if err := validResponse.VisitBeginDeviceAssertionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// FinishDeviceRegistration operation middleware
+func (sh *strictHandler) FinishDeviceRegistration(w http.ResponseWriter, r *http.Request, params FinishDeviceRegistrationParams) {
+	var request FinishDeviceRegistrationRequestObject
+
+	request.Params = params
+
+	var body FinishDeviceRegistrationJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.FinishDeviceRegistration(ctx, request.(FinishDeviceRegistrationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "FinishDeviceRegistration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(FinishDeviceRegistrationResponseObject); ok {
+		if err := validResponse.VisitFinishDeviceRegistrationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BeginDeviceRegistration operation middleware
+func (sh *strictHandler) BeginDeviceRegistration(w http.ResponseWriter, r *http.Request, params BeginDeviceRegistrationParams) {
+	var request BeginDeviceRegistrationRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.BeginDeviceRegistration(ctx, request.(BeginDeviceRegistrationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BeginDeviceRegistration")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(BeginDeviceRegistrationResponseObject); ok {
+		if err := validResponse.VisitBeginDeviceRegistrationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -12135,6 +13671,66 @@ func (sh *strictHandler) SuspendRelianceLink(w http.ResponseWriter, r *http.Requ
 	}
 }
 
+// ListReviewTasks operation middleware
+func (sh *strictHandler) ListReviewTasks(w http.ResponseWriter, r *http.Request, params ListReviewTasksParams) {
+	var request ListReviewTasksRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListReviewTasks(ctx, request.(ListReviewTasksRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListReviewTasks")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListReviewTasksResponseObject); ok {
+		if err := validResponse.VisitListReviewTasksResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResolveReviewTask operation middleware
+func (sh *strictHandler) ResolveReviewTask(w http.ResponseWriter, r *http.Request, taskId openapi_types.UUID, params ResolveReviewTaskParams) {
+	var request ResolveReviewTaskRequestObject
+
+	request.TaskId = taskId
+	request.Params = params
+
+	var body ResolveReviewTaskJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ResolveReviewTask(ctx, request.(ResolveReviewTaskRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResolveReviewTask")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResolveReviewTaskResponseObject); ok {
+		if err := validResponse.VisitResolveReviewTaskResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // RegisterSigningKey operation middleware
 func (sh *strictHandler) RegisterSigningKey(w http.ResponseWriter, r *http.Request, params RegisterSigningKeyParams) {
 	var request RegisterSigningKeyRequestObject
@@ -12632,6 +14228,131 @@ func (sh *strictHandler) PullSourceDocument(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PullSourceDocumentResponseObject); ok {
 		if err := validResponse.VisitPullSourceDocumentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SubmitStepUpEvidence operation middleware
+func (sh *strictHandler) SubmitStepUpEvidence(w http.ResponseWriter, r *http.Request, sessionId SessionId, params SubmitStepUpEvidenceParams) {
+	var request SubmitStepUpEvidenceRequestObject
+
+	request.SessionId = sessionId
+	request.Params = params
+
+	var body SubmitStepUpEvidenceJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SubmitStepUpEvidence(ctx, request.(SubmitStepUpEvidenceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SubmitStepUpEvidence")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SubmitStepUpEvidenceResponseObject); ok {
+		if err := validResponse.VisitSubmitStepUpEvidenceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListWebhookEndpoints operation middleware
+func (sh *strictHandler) ListWebhookEndpoints(w http.ResponseWriter, r *http.Request) {
+	var request ListWebhookEndpointsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListWebhookEndpoints(ctx, request.(ListWebhookEndpointsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListWebhookEndpoints")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListWebhookEndpointsResponseObject); ok {
+		if err := validResponse.VisitListWebhookEndpointsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RegisterWebhookEndpoint operation middleware
+func (sh *strictHandler) RegisterWebhookEndpoint(w http.ResponseWriter, r *http.Request, params RegisterWebhookEndpointParams) {
+	var request RegisterWebhookEndpointRequestObject
+
+	request.Params = params
+
+	var body RegisterWebhookEndpointJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RegisterWebhookEndpoint(ctx, request.(RegisterWebhookEndpointRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RegisterWebhookEndpoint")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RegisterWebhookEndpointResponseObject); ok {
+		if err := validResponse.VisitRegisterWebhookEndpointResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DisableWebhookEndpoint operation middleware
+func (sh *strictHandler) DisableWebhookEndpoint(w http.ResponseWriter, r *http.Request, endpointId openapi_types.UUID, params DisableWebhookEndpointParams) {
+	var request DisableWebhookEndpointRequestObject
+
+	request.EndpointId = endpointId
+	request.Params = params
+
+	var body DisableWebhookEndpointJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DisableWebhookEndpoint(ctx, request.(DisableWebhookEndpointRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DisableWebhookEndpoint")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DisableWebhookEndpointResponseObject); ok {
+		if err := validResponse.VisitDisableWebhookEndpointResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

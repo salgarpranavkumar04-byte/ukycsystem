@@ -28,6 +28,27 @@ const (
 	// uses it for stand-in providers; a real provider integration signs with a
 	// key registered under the same purpose.
 	CtxProviderResponse Context = "ukyc/provider-response/v1"
+	// CtxWebhookNotification signs the platform's outbound notification to an
+	// institution (P2.3). It carries no personal data: a webhook says only
+	// that there is something to collect, and the thing itself is fetched over
+	// the authenticated API. Its own context and purpose, so a webhook key can
+	// never sign a receipt and a receipt key can never sign a webhook.
+	CtxWebhookNotification Context = "ukyc/webhook-notification/v1"
+	// CtxSigningApproval is an institution permitting the platform to ask its
+	// agent for signatures, within a window and up to a count (P2.9, OD-17).
+	// It is the one context the agent *verifies* and never signs: the key
+	// behind it is the institution's own, held where the platform cannot
+	// reach it.
+	CtxSigningApproval Context = "ukyc/signing-approval/v1"
+	// CtxHPKEKeyBinding is an institution's admin key asserting an HPKE
+	// encryption key as its own (P2.2, §20.2).
+	//
+	// Every signing key proves possession of itself by signing. An encryption
+	// key cannot: an X25519 KEM key makes no signatures, so there is nothing it
+	// could sign to show it is held. The institution's admin signature is what
+	// binds it instead — which is why registering one is an admin act and not
+	// something a key can do for itself.
+	CtxHPKEKeyBinding Context = "ukyc/hpke-key-binding/v1"
 )
 
 // Purpose is what a key is for (§20.2). A key has exactly one, and may sign
@@ -44,8 +65,30 @@ const (
 	PurposeTrustRoot           Purpose = "trust_root"
 	PurposeDocumentIssuer      Purpose = "document_issuer"
 	PurposeProviderResponse    Purpose = "provider_response"
+	// PurposeWebhookSigning is the platform signing its outbound
+	// notifications (P2.3, OD-24). Its own purpose rather than reusing
+	// presentation_binding: one key, one meaning, so a key compromise has one
+	// consequence rather than two.
+	PurposeWebhookSigning Purpose = "webhook_signing"
+	// PurposeSigningApproval is an institution's approval key (P2.9, OD-17).
+	//
+	// It is deliberately never held by a signing agent. An approval the agent
+	// could mint would be no protection at all: the platform asks the agent
+	// for signatures, so if the agent held this key the platform could ask for
+	// an approval too. The institution keeps it where the platform has no
+	// connection — offline, or on the institution's own machine — and the
+	// agent is given only the public half to check against.
+	PurposeSigningApproval Purpose = "institution_approval"
 	// PurposeKeyRegistration is the new key proving possession of itself. It is
 	// not stored as a key's purpose; a key uses it once, before it has one.
+	// PurposeHPKEEncryption receives HPKE-sealed deliveries (P2.2, §20.2).
+	//
+	// It is the only purpose that signs nothing at all, and that is structural
+	// rather than a rule somebody has to remember: its entry in the table below
+	// is empty, so Allows refuses every context without a list to maintain. A
+	// key that cannot sign cannot be misused as one.
+	PurposeHPKEEncryption Purpose = "hpke_encryption"
+	// PurposeKeyRegistration is the new key proving possession of itself. It is
 	PurposeKeyRegistration Purpose = "key_registration"
 	// PurposeKeyContinuity is a key vouching for its successor of the same
 	// purpose (§21.4 step 5). Like key_registration it is never a key's stored
@@ -62,15 +105,19 @@ const (
 var purposeContexts = map[Purpose][]Context{
 	PurposeCredentialSigning:   {CtxCredential},
 	PurposeStatusSigning:       {CtxStatusList},
-	PurposeInstitutionAdmin:    {CtxInstitutionCosign},
+	PurposeInstitutionAdmin:    {CtxInstitutionCosign, CtxHPKEKeyBinding},
 	PurposeRegistryOps:         {CtxRegistryEntry, CtxRegistryCheckpoint, CtxAuditCheckpoint},
 	PurposeTrustLog:            {CtxIssuanceReceipt},
 	PurposePresentationBinding: {CtxPresentationReceipt},
 	PurposeTrustRoot:           {CtxRootCertification},
 	PurposeDocumentIssuer:      {CtxSourceDocument},
 	PurposeProviderResponse:    {CtxProviderResponse},
+	PurposeWebhookSigning:      {CtxWebhookNotification},
+	PurposeSigningApproval:     {CtxSigningApproval},
 	PurposeKeyRegistration:     {CtxKeyRegistrationPoP},
 	PurposeKeyContinuity:       {CtxKeyContinuity},
+	// Empty on purpose: see PurposeHPKEEncryption. A KEM key signs nothing.
+	PurposeHPKEEncryption: {},
 }
 
 // Allows reports whether a key of this purpose may sign this context.

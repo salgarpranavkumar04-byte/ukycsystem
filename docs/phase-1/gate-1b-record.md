@@ -1,8 +1,9 @@
 # uKYC — Gate 1B Record
 
 **Gate:** 1B, Reusable Credential Core ([16 §44.1](16-phase-boundaries-and-roadmap.md#441-gate-checklists))
-**Status:** **evidence complete, awaiting the product owner's explicit acceptance.** Eleven items; nine met,
-one partial by an explicit decision, one (acceptance) outstanding.
+**Status:** **PASSED — 2026-10-02**, by the product owner's explicit acceptance ("gate 1B accepted,
+continue with phase 2"). Eleven items: ten met, one partial by an explicit decision (the liveness
+adapter, deferred to the end of the roadmap).
 **Evaluated:** 2026-10-02, at the end of Sprint 1.9
 **Branches:** Sprints 1.4–1.9, stacked. Sprint 1.4 is pushed; 1.5–1.9 are committed locally and not pushed.
 Their PRs and CI are outstanding and are the one piece of gate evidence that cannot be produced from this
@@ -26,7 +27,7 @@ row says what is missing and the phase that finishes it, rather than reading as 
 | 8 | G-02: the licence blocker for the InsightFace weights is recorded; no real biometric data is processed | **Met** | The non-commercial licence stays a documented deployment blocker in [`05`](05-liveness-engine-integration.md) and as R-22 and TH-45. No real biometric data exists anywhere in Phase 1B: every capture is a stand-in fixture reference, templates are synthetic, and §41.6's rules are asserted — a template is created only under `BIOMETRIC_REUSE_ENROLLMENT` consent, unwrapped only for `HOLDER_MATCH`, zeroed after comparison, 1:1 with no gallery anywhere in the core | — |
 | 9 | E2E-01…07 green; the failure matrix F1–F40 covered | **Met** | E2E-01 (Sprint 1.2, 1A variant) and **E2E-02…07 built in Sprint 1.9**, all green in `verify.sh` under the dev tag. F1–F40 is a **checked claim**: `designcheck/failurematrix_test.go` reads §39 out of the markdown and fails if any row's named test does not exist, if the numbering has a gap, if §42's failure rows drift from the matrix, or if a row covered outside this module does not say why. It named 25 unresolved rows on its first run; all are now resolved, two of them by tests that did not exist (T-FR-06, T-TR-05) | — |
 | 10 | Threat-model walk-through: each TH row marked implemented / partial / deferred with its phase | **Met** | [`14 §40.4`](14-threat-and-privacy-model.md): all 45 rows marked against the code with the file or test that justifies the mark — **31 implemented, 14 partial, none silently deferred**. `designcheck/threatwalk_test.go` fails if a threat has no mark, if a mark names a threat that does not exist, if a row is marked twice, if a partial or deferred row names no phase, or if a cited test has been renamed away; both checks were verified by breaking them. The privacy claims (§41) were walked the same way | — |
-| 11 | Documentation updated; explicit acceptance | **Docs met; acceptance outstanding** | Documents corrected to as-built in this sprint: §39's matrix made load-bearing; `15 §42.12.1` defines E2E-02's assertions A–F, which the strategy had referenced without ever defining; E2E-05's claim reduced to the two triggers that exist; `02 §8.4` records the holder-challenge notice; `10 §30.18` records the engine-fault exception to the score natural key; `09` cross-references it; `41.7` says plainly that its schedule is intended defaults and not behaviour; R-23 and R-24 added to the register | The product owner's explicit acceptance |
+| 11 | Documentation updated; explicit acceptance | **Met** | Documents corrected to as-built in this sprint: §39's matrix made load-bearing; `15 §42.12.1` defines E2E-02's assertions A–F, which the strategy had referenced without ever defining; E2E-05's claim reduced to the two triggers that exist; `02 §8.4` records the holder-challenge notice; `10 §30.18` records the engine-fault exception to the score natural key; `09` cross-references it; `41.7` says plainly that its schedule is intended defaults and not behaviour; R-23 and R-24 added to the register | Accepted 2026-10-02 |
 
 ## What is open, and why it is open
 

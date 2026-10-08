@@ -1,11 +1,14 @@
 package logging
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"strings"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
 // defaultDenylist contains keys that should be scrubbed from all logs.
@@ -53,6 +56,35 @@ func NewLoggerAt(w io.Writer, level slog.Level) *slog.Logger {
 		},
 	}
 
-	// Use JSON format for structured logging
-	return slog.New(slog.NewJSONHandler(w, opts))
+	// Use JSON format for structured logging, with the trace a line belongs to
+	// attached where there is one.
+	return slog.New(correlated{slog.NewJSONHandler(w, opts)})
+}
+
+// correlated adds the trace and span a log line was written inside.
+//
+// A trace that cannot be found from a log line, and a log line that cannot be
+// found from a trace, are two tools instead of one: the operator who has an
+// error message has no way to the timings, and the operator looking at a slow
+// span has no way to what it said. Two identifiers close that, and both are
+// random numbers the platform generated — there is nothing of the customer in
+// either.
+type correlated struct{ slog.Handler }
+
+func (c correlated) Handle(ctx context.Context, r slog.Record) error {
+	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
+		r.AddAttrs(
+			slog.String("trace_id", sc.TraceID().String()),
+			slog.String("span_id", sc.SpanID().String()),
+		)
+	}
+	return c.Handler.Handle(ctx, r)
+}
+
+func (c correlated) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return correlated{c.Handler.WithAttrs(attrs)}
+}
+
+func (c correlated) WithGroup(name string) slog.Handler {
+	return correlated{c.Handler.WithGroup(name)}
 }

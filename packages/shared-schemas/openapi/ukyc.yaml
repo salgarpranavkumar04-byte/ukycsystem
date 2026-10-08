@@ -155,6 +155,29 @@ paths:
               schema: { $ref: '#/components/schemas/VerificationSessionView' }
         default: { $ref: '#/components/responses/Error' }
 
+  /api/v1/verification-sessions/{session_id}/step-up-submissions:
+    post:
+      summary: Run a check again for a session the policy asked the customer to add to
+      description: >-
+        The institution names the check the customer has answered again. The platform
+        runs it and, when the evidence lands, scores the session again on its own —
+        there is no second call to make. A session that is not waiting for a customer
+        is refused.
+      operationId: SubmitStepUpEvidence
+      parameters: [{ $ref: '#/components/parameters/SessionId' }, { $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StepUpSubmissionRequest' }
+      responses:
+        '202':
+          description: The check was scheduled; the session is scored again when it answers
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerificationSessionView' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/verification-sessions/{session_id}/cancel:
     post:
       summary: Cancel a session before its decision
@@ -844,6 +867,90 @@ paths:
               schema: { $ref: '#/components/schemas/NoticeView' }
         default: { $ref: '#/components/responses/Error' }
 
+  # ------------------------------------------------------------ Phase 2: evidence invalidation (P2.9, R-24)
+  /api/v1/evidence/{evidence_id}/invalidate:
+    post:
+      summary: Withdraw one of this institution's own findings
+      description: >-
+        Marks the finding INVALIDATED and opens review tasks for whatever consumed it: the decision that
+        rested on it, and every relier whose link names it in its basis. No decision is reversed and no
+        link is suspended automatically; whether each still stands is its owner's judgement.
+      operationId: InvalidateEvidence
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - name: evidence_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason_code]
+              properties:
+                reason_code:
+                  type: string
+                  enum: [PROVIDER_COMPROMISED, MODEL_RECALLED, STAND_IN_ACCEPTED, REVIEWER_FINDING]
+      responses:
+        '204':
+          description: The finding is withdrawn
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/review-tasks:
+    get:
+      summary: Review tasks this institution has been asked to answer, newest first
+      operationId: ListReviewTasks
+      parameters:
+        - name: open
+          in: query
+          description: Only tasks not yet answered.
+          schema: { type: boolean }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        '200':
+          description: The tasks
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tasks]
+                properties:
+                  tasks:
+                    type: array
+                    items: { $ref: '#/components/schemas/ReviewTaskView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/review-tasks/{task_id}/resolve:
+    post:
+      summary: Answer a review task
+      operationId: ResolveReviewTask
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - name: task_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resolution]
+              properties:
+                resolution: { type: string, enum: [RELIANCE_UPHELD, RELIANCE_WITHDRAWN] }
+      responses:
+        '200':
+          description: The task, answered
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewTaskView' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/trust/registry/checkpoints/latest:
     get:
       summary: The trust registry's latest signed checkpoint (any authenticated tenant)
@@ -1138,6 +1245,155 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/HolderCaptureSubmission' }
+      responses:
+        '200': { $ref: '#/components/responses/HolderTransfer' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/webhook-endpoints:
+    post:
+      summary: An institution registers a webhook endpoint (P2.3)
+      description: >-
+        A webhook says only that there is something of a kind to collect, and names the route to
+        collect it from. It carries no personal data and no reason code: the thing itself is fetched
+        over this API, where the caller is already authorized and the answer already scoped to them.
+      operationId: RegisterWebhookEndpoint
+      parameters: [{ $ref: '#/components/parameters/IdempotencyKey' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WebhookEndpointRegistration' }
+      responses:
+        '201':
+          description: The endpoint is registered
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpointView' }
+        default: { $ref: '#/components/responses/Error' }
+    get:
+      summary: An institution's own webhook endpoints
+      operationId: ListWebhookEndpoints
+      responses:
+        '200':
+          description: The institution's endpoints
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [endpoints]
+                properties:
+                  endpoints:
+                    type: array
+                    items: { $ref: '#/components/schemas/WebhookEndpointView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/webhook-endpoints/{endpoint_id}/disable:
+    post:
+      summary: An institution stops one of its own endpoints
+      description: >-
+        The record stays. What an institution was told, and when it stopped being told, is part of
+        reconstructing an incident.
+      operationId: DisableWebhookEndpoint
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - name: endpoint_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason_code]
+              properties:
+                reason_code: { type: string, pattern: '^[A-Z][A-Z0-9_]*$' }
+      responses:
+        '200':
+          description: The endpoint is disabled
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WebhookEndpointView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/device-keys:register:
+    post:
+      summary: >
+        The holder enrols a passkey for the credential they are presenting (scope VERIFIED_HOLDER).
+        Returns the WebAuthn creation options; the server-side half is kept and never sent.
+      description: >-
+        A device key is enrolled only after the holder has been verified by other means: it adds to
+        the holder check and does not replace it (OD-25). It is bound to the credential lineage and
+        not to a person, and its identifier never leaves the platform — a key id shared between
+        relying institutions would correlate them.
+      operationId: BeginDeviceRegistration
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
+      responses:
+        '201':
+          description: WebAuthn creation options, to hand to the browser
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceKeyOptions' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/device-keys:
+    post:
+      summary: The holder's authenticator answers the enrolment (scope VERIFIED_HOLDER)
+      description: >-
+        The key is stored only if the authenticator verified the person — a fingerprint, a face or a
+        PIN. A device that proves only possession is refused, because the exemption from a biometric
+        capture rests on that verification.
+      operationId: FinishDeviceRegistration
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceKeyResponse' }
+      responses:
+        '201':
+          description: The key is enrolled
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceKeyView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/device-assertions:challenge:
+    post:
+      summary: >
+        The holder asks what to sign to approve this presentation (scope SELECTED).
+      description: >-
+        The challenge *is* the binding: it is the digest of what the holder is approving, so a
+        signature made under it cannot be moved to another presentation. One challenge is live per
+        transfer, and asking again ends the last.
+      operationId: BeginDeviceAssertion
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
+      responses:
+        '201':
+          description: WebAuthn request options, to hand to the browser
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceKeyOptions' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/holder/sessions/current/device-assertions:
+    post:
+      summary: The holder's device approves this presentation (scope SELECTED)
+      description: >-
+        A proof the platform cannot produce, because it has never held the key. The challenge is
+        single use whichever way the answer goes: answered wrongly it is still answered, and leaving
+        it live would allow unlimited attempts against the one challenge that is the replay
+        protection.
+      operationId: FinishDeviceAssertion
+      parameters: [{ $ref: '#/components/parameters/HolderSession' }, { $ref: '#/components/parameters/IdempotencyKey' }, { $ref: '#/components/parameters/HolderCSRF' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceKeyResponse' }
       responses:
         '200': { $ref: '#/components/responses/HolderTransfer' }
         default: { $ref: '#/components/responses/Error' }
@@ -1448,6 +1704,72 @@ components:
       properties:
         signed: { description: The JCS signing object, type: object }
         sig: { description: base64url, type: string }
+    WebhookEndpointRegistration:
+      type: object
+      additionalProperties: false
+      required: [url, event_types]
+      properties:
+        url:
+          type: string
+          description: >-
+            An https URL. A webhook is an authenticated statement from the platform; over plain HTTP
+            it is a statement anyone on the path can read and replay.
+          pattern: '^https://'
+        event_types:
+          type: array
+          minItems: 1
+          description: >-
+            The events this endpoint wants. None means none: treating an empty list as "everything"
+            is how a misconfiguration becomes a firehose.
+          items:
+            enum: [notice.available, change-notification.available, delivery.available]
+
+    WebhookEndpointView:
+      type: object
+      additionalProperties: false
+      required: [endpoint_id, url, event_types, state]
+      properties:
+        endpoint_id: { type: string, format: uuid }
+        url: { type: string }
+        event_types: { type: array, items: { type: string } }
+        state: { enum: [ACTIVE, DISABLED] }
+        disabled_reason: { type: string }
+
+    DeviceKeyOptions:
+      type: object
+      additionalProperties: false
+      required: [options]
+      properties:
+        options:
+          type: object
+          additionalProperties: true
+          description: >-
+            The WebAuthn options, exactly as the browser's navigator.credentials call expects. The
+            server-side half of the challenge is kept by the platform and is not in here.
+
+    DeviceKeyResponse:
+      type: object
+      additionalProperties: false
+      required: [response]
+      properties:
+        response:
+          type: object
+          additionalProperties: true
+          description: The authenticator's own response, passed through unchanged.
+
+    DeviceKeyView:
+      type: object
+      additionalProperties: false
+      required: [device_key_id, user_verified, registered_at]
+      properties:
+        device_key_id: { type: string, format: uuid }
+        user_verified:
+          type: boolean
+          description: >-
+            Whether the authenticator checked the person rather than merely being present. Always
+            true for a stored key; a device that proves only possession is refused.
+        registered_at: { type: string, format: date-time }
+
     CaptureChallengeView:
       description: >
         A challenge, shown once. The page displays the visual code during the capture and asks for the
@@ -1982,6 +2304,22 @@ components:
         created_at: { type: string, format: date-time }
         acknowledged_at: { type: string, format: date-time }
 
+    ReviewTaskView:
+      description: >-
+        A question this institution has to answer about its own subject: its link, or its session. Never
+        another institution's identifiers or the finding itself.
+      type: object
+      required: [task_id, task_type, subject_type, subject_id, created_at]
+      properties:
+        task_id: { type: string, format: uuid }
+        task_type: { type: string }
+        subject_type: { type: string }
+        subject_id: { type: string, format: uuid }
+        reason_class: { type: string }
+        created_at: { type: string, format: date-time }
+        resolution: { type: string }
+        resolved_at: { type: string, format: date-time }
+
     VerificationSessionView:
       type: object
       required: [session_id, session_type, subtype, state, check_plan_version, expires_at]
@@ -2112,6 +2450,16 @@ components:
           enum: [VERIFIED, REJECTED, RECHECK, RESCORE]
         reason_codes: { type: array, items: { type: string, pattern: '^[A-Z][A-Z0-9_]*$' } }
         check_id: { type: string, format: uuid }
+
+    StepUpSubmissionRequest:
+      type: object
+      additionalProperties: false
+      required: [check_id]
+      properties:
+        check_id:
+          description: The check to run again as its next attempt, inside its attempt cap.
+          type: string
+          format: uuid
 
     ClaimsReadRequest:
       type: object

@@ -182,6 +182,17 @@ gov POST /api/v1/admin/trust/keys/bank-b.credential_signing.v1/compromise "{\"co
 # shellcheck disable=SC2046
 UKYC_API_KEY=$(cat "$DIR/keys/bank-b.key") "$T" key register --gateway "$GW" $(bank bank-b $B_PORT) \
   --key-id bank-b.credential_signing.v2 --previous bank-b.credential_signing.v1 > /dev/null
+# The emergency path waits (P2.9): a successor no predecessor vouched for
+# activates only once the registry has moved on by the delay it was registered
+# under, so a stolen admin key cannot install a key and sign with it at once.
+check "the replacement cannot activate before its delay" test "$(gov POST /api/v1/admin/trust/keys/bank-b.credential_signing.v2/activate \
+  '{"reason_code":"EMERGENCY_REPLACEMENT"}' | grep -c 'emergency path')" -ge 1
+# The registry moves on: governance holds bank B while the compromise is
+# investigated, and bank A's own review runs alongside.
+for b in bank-b bank-a; do
+  gov POST "/api/v1/admin/institutions/$(inst_id $b)/suspend" '{"reason_code":"SUSPECTED_KEY_MISUSE"}' > /dev/null
+  gov POST "/api/v1/admin/institutions/$(inst_id $b)/reinstate" '{"reason_code":"INVESTIGATION_CLOSED"}' > /dev/null
+done
 gov POST /api/v1/admin/trust/keys/bank-b.credential_signing.v2/activate '{"reason_code":"EMERGENCY_REPLACEMENT"}' > /dev/null
 check "the compromised key is REVOKED from its registration" test "$(key_state bank-b.credential_signing.v1 '.revocation_reason + " " + (.compromised_since_log_seq|tostring)')" = "COMPROMISED $since"
 check "the replacement is ACTIVE, naming its revoked predecessor" test "$(key_state bank-b.credential_signing.v2 '.state + " " + .previous_key_id')" = "ACTIVE bank-b.credential_signing.v1"

@@ -24,6 +24,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"ukyc/services/api-gateway/internal/domain/gates"
+	"ukyc/services/api-gateway/internal/domain/scoring"
 	"ukyc/services/api-gateway/internal/domain/verification"
 )
 
@@ -75,10 +76,11 @@ type file struct {
 		Initial    contextFile  `yaml:"initial"`
 		CDDRefresh *contextFile `yaml:"cdd_refresh"`
 	} `yaml:"onboarding"`
-	ReuseOnboarding *reuseFile    `yaml:"reuse_onboarding"`
-	KYCChange       *changeFile   `yaml:"kyc_change"`
-	Issuance        *issuanceFile `yaml:"issuance"`
-	Relying         *relyingFile  `yaml:"relying"`
+	ReuseOnboarding *reuseFile     `yaml:"reuse_onboarding"`
+	KYCChange       *changeFile    `yaml:"kyc_change"`
+	Issuance        *issuanceFile  `yaml:"issuance"`
+	Relying         *relyingFile   `yaml:"relying"`
+	Retention       *retentionFile `yaml:"retention"`
 }
 
 type reuseFile struct {
@@ -96,6 +98,12 @@ type changeFile struct {
 		Changes int `yaml:"changes"`
 		Days    int `yaml:"days"`
 	} `yaml:"rate_limit"`
+}
+
+type retentionFile struct {
+	RetentionPeriodDays   int  `yaml:"retention_period_days"`
+	RetainRejected        bool `yaml:"retain_rejected"`
+	RejectedRetentionDays int  `yaml:"rejected_retention_days"`
 }
 
 type relyingFile struct {
@@ -203,9 +211,26 @@ type contextFile struct {
 	AttemptCaps          map[string]int    `yaml:"attempt_caps"`
 	InsufficientEvidence map[string]string `yaml:"insufficient_evidence"`
 	Rules                map[string]string `yaml:"rules"`
-	Scoring              struct {
+	// Precedence ranks the outcomes, strictest first, for when two rules fire
+	// and disagree. Absent, it is REJECTED, MANUAL_REVIEW, VERIFIED — the
+	// strictest-wins behaviour Phase 1 hard-coded. It must rank *every*
+	// outcome: a precedence that leaves one out leaves a conflict undecided,
+	// which is the thing it exists to prevent.
+	Precedence []string `yaml:"precedence"`
+	Scoring    struct {
 		ModelVersion string `yaml:"model_version"`
 		UseScore     bool   `yaml:"use_score"`
+		// Weights are parts per million per feature, summing to 1,000,000 —
+		// integers for the same reason feature values are: a float has more
+		// than one encoding, and anything that is hashed or persisted must
+		// have exactly one. It also makes a NaN or an infinite weight
+		// unrepresentable rather than merely rejected.
+		//
+		// Validated here and consumed by nothing yet: score-stub-v0 has no
+		// weights (§27.7 forbids giving it any). The validation is what Phase 2
+		// owes Phase 3 — a weight set that is wrong should be refused when it
+		// is written, not discovered when a model is trained on it.
+		Weights map[string]int `yaml:"weights"`
 	} `yaml:"scoring"`
 	ManualReview struct {
 		SLAHours int  `yaml:"sla_hours"`
@@ -224,7 +249,28 @@ type Policy struct {
 	relying       *Relying
 	reusePurposes []string
 	change        *Changes
+	retention     Retention
 }
+
+// Retention is an institution's retention schedule (§41.7, P2.9). Both values
+// need legal review; until an institution states them, the defaults below are
+// what the platform does, and they are written down here rather than implied.
+type Retention struct {
+	// Period is how long a closed or revoked block — its claims, its raw
+	// documents — is kept before it may be purged.
+	Period time.Duration
+	// RetainRejected keeps the raw material of a session that did not verify,
+	// for RejectedPeriod. False purges it when the session ends.
+	RetainRejected bool
+	RejectedPeriod time.Duration
+}
+
+// DefaultRetention is the schedule of an institution whose policy states none:
+// five years for what was verified, nothing kept of what was not.
+var DefaultRetention = Retention{Period: 1826 * 24 * time.Hour}
+
+// Retention is the policy's retention schedule, the defaults filled in.
+func (p *Policy) Retention() Retention { return p.retention }
 
 // Changes is what an institution will record a KYC change for (18 §C, §D):
 // which change types, the claim names each may touch, and how often one
@@ -307,6 +353,8 @@ type Context struct {
 	attemptCaps    map[string]int
 	insufficient   map[string]Outcome
 	rules          map[string]Outcome
+	precedence     map[Outcome]int
+	weights        map[string]int
 	ModelVersion   string
 	ReviewSLA      time.Duration
 	FourEyes       bool
@@ -467,6 +515,20 @@ func Parse(raw []byte, deploymentEnv string) (*Policy, error) {
 		}
 	}
 
+	retention := DefaultRetention
+	if f.Retention != nil {
+		if f.Retention.RetentionPeriodDays > 0 {
+			retention.Period = time.Duration(f.Retention.RetentionPeriodDays) * 24 * time.Hour
+		}
+		if f.Retention.RetainRejected {
+			if f.Retention.RejectedRetentionDays <= 0 {
+				return nil, fmt.Errorf("%w: retention: retain_rejected needs rejected_retention_days", ErrInvalid)
+			}
+			retention.RetainRejected = true
+			retention.RejectedPeriod = time.Duration(f.Retention.RejectedRetentionDays) * 24 * time.Hour
+		}
+	}
+
 	sum := sha256.Sum256(raw)
 	return &Policy{
 		version:       f.PolicyVersion,
@@ -478,8 +540,95 @@ func Parse(raw []byte, deploymentEnv string) (*Policy, error) {
 		relying:       relying,
 		reusePurposes: reusePurposes,
 		change:        change,
+		retention:     retention,
 	}, nil
 }
+
+// rankedOutcomes is every outcome a decision can have, strictest first, which
+// is the default precedence.
+var rankedOutcomes = []Outcome{OutcomeRejected, OutcomeManualReview, OutcomeStepUp, OutcomeVerified}
+
+// heldBackOutcomes are what an insufficient-evidence reason or a rule may
+// produce. None of them verifies a session: a rule exists to hold one back, and
+// one that could verify would let a policy declare success on the strength of
+// the thing it was worried about.
+var heldBackOutcomes = []Outcome{OutcomeRejected, OutcomeManualReview, OutcomeStepUp}
+
+// buildPrecedence validates and freezes the outcome precedence.
+func buildPrecedence(c *Context, declared []string) error {
+	order := rankedOutcomes
+	if len(declared) > 0 {
+		seen := map[Outcome]bool{}
+		order = nil
+		for _, name := range declared {
+			o := Outcome(name)
+			if !slices.Contains(rankedOutcomes, o) {
+				return fmt.Errorf("precedence names %q, which is not an outcome", name)
+			}
+			if seen[o] {
+				return fmt.Errorf("precedence names %s twice", name)
+			}
+			seen[o] = true
+			order = append(order, o)
+		}
+		if len(order) != len(rankedOutcomes) {
+			// A partial ranking cannot settle every conflict, and a conflict it
+			// cannot settle would be settled by accident.
+			return fmt.Errorf("precedence ranks %d of %d outcomes; it must rank them all",
+				len(order), len(rankedOutcomes))
+		}
+	}
+	for i, o := range order {
+		c.precedence[o] = len(order) - i
+	}
+	return nil
+}
+
+// buildWeights validates a feature weight set.
+func buildWeights(c *Context, declared map[string]int, modelVersion string) error {
+	if len(declared) == 0 {
+		return nil
+	}
+	schema, err := scoring.SchemaFor(modelVersion)
+	if err != nil {
+		return fmt.Errorf("weights are declared for model %q: %w", modelVersion, err)
+	}
+	total := 0
+	for name, w := range declared {
+		if !slices.Contains(schema.Names(), name) {
+			// A weight on a feature the schema does not have would silently
+			// weigh nothing, and a model trained against it would be wrong in
+			// a way no test could see.
+			return fmt.Errorf("weight names feature %q, which %s does not have", name, schema.Version)
+		}
+		if w < 0 {
+			return fmt.Errorf("weight for %s is %d; a weight is not negative", name, w)
+		}
+		if w > scoring.MaxPPM {
+			return fmt.Errorf("weight for %s is %d, above %d parts per million", name, w, scoring.MaxPPM)
+		}
+		total += w
+		c.weights[name] = w
+	}
+	if total != scoring.MaxPPM {
+		return fmt.Errorf("weights sum to %d parts per million, not %d — a weighted score needs them normalised",
+			total, scoring.MaxPPM)
+	}
+	return nil
+}
+
+// Weights is the frozen weight set, in parts per million, or empty when the
+// policy declares none. Nothing in Phase 2 reads it; a scoring engine will.
+func (c *Context) Weights() map[string]int {
+	out := make(map[string]int, len(c.weights))
+	for k, v := range c.weights {
+		out[k] = v
+	}
+	return out
+}
+
+// Precedence ranks an outcome: higher wins a conflict.
+func (c *Context) Precedence(o Outcome) int { return c.precedence[o] }
 
 func buildContext(sessionType, subtype string, cf contextFile) (*Context, error) {
 	c := &Context{
@@ -487,9 +636,18 @@ func buildContext(sessionType, subtype string, cf contextFile) (*Context, error)
 		attemptCaps:  map[string]int{},
 		insufficient: map[string]Outcome{},
 		rules:        map[string]Outcome{},
+		precedence:   map[Outcome]int{},
+		weights:      map[string]int{},
 		ModelVersion: cf.Scoring.ModelVersion,
 		ReviewSLA:    time.Duration(cf.ManualReview.SLAHours) * time.Hour,
 		FourEyes:     cf.ManualReview.FourEyes,
+	}
+
+	if err := buildPrecedence(c, cf.Precedence); err != nil {
+		return nil, err
+	}
+	if err := buildWeights(c, cf.Scoring.Weights, cf.Scoring.ModelVersion); err != nil {
+		return nil, err
 	}
 
 	catalogue, err := gates.Catalogue(sessionType)
@@ -537,11 +695,17 @@ func buildContext(sessionType, subtype string, cf contextFile) (*Context, error)
 		c.attemptCaps[k] = v
 	}
 	for k, v := range cf.InsufficientEvidence {
+		if !slices.Contains(heldBackOutcomes, Outcome(v)) {
+			return nil, fmt.Errorf("insufficient_evidence maps %s to %q, which cannot hold a session back", k, v)
+		}
 		c.insufficient[k] = Outcome(v)
 	}
 	for k, v := range cf.Rules {
 		if !c.runs(ruleEvidence[k]) {
 			return nil, fmt.Errorf("rule %s reads %s, which this policy does not run", k, ruleEvidence[k])
+		}
+		if !slices.Contains(heldBackOutcomes, Outcome(v)) {
+			return nil, fmt.Errorf("rule %s maps to %q, which cannot hold a session back", k, v)
 		}
 		c.rules[k] = Outcome(v)
 	}

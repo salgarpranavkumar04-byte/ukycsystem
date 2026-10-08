@@ -90,7 +90,11 @@ func (l *Log) AnchorStatusListIn(ctx context.Context, u *applier.Unit, signed, s
 	if k.InstitutionID != issuer || k.Purpose != signing.PurposeStatusSigning {
 		return Entry{}, fsm.PreconditionFailed(ReasonKeyWrongPurpose, "key %s is not %s's status_signing key", k.KeyID, issuer)
 	}
-	if _, err := signing.Verify(signing.Key{KeyID: k.KeyID, Purpose: k.Purpose, Algorithm: signing.Ed25519, Public: k.PublicKey},
+	pub, err := k.Signing()
+	if err != nil {
+		return Entry{}, fsm.PreconditionFailed(ReasonKeyWrongPurpose, "%v", err)
+	}
+	if _, err := signing.Verify(signing.Key{KeyID: k.KeyID, Purpose: k.Purpose, Algorithm: signing.Ed25519, Public: pub},
 		signing.CtxStatusList, signed, sig); err != nil {
 		return Entry{}, fsm.PreconditionFailed(ReasonSignatureInvalid, "the list's signature does not verify under %s: %v", k.KeyID, err)
 	}

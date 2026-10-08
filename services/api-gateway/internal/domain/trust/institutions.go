@@ -158,6 +158,9 @@ var reasonPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{1,63}$`)
 // Governance runs the institution lifecycle (§30.1) through the registry.
 type Governance struct {
 	log *Log
+	// emergencyDelay is how many registry positions a key registered on the
+	// emergency path waits before it may be activated (§21.4 step 5).
+	emergencyDelay int64
 }
 
 // NewGovernance builds the governance service over a registry log.
@@ -165,7 +168,18 @@ func NewGovernance(log *Log) (*Governance, error) {
 	if log == nil {
 		return nil, errors.New("trust: governance needs a registry log")
 	}
-	return &Governance{log: log}, nil
+	return &Governance{log: log, emergencyDelay: DefaultEmergencyRotationDelay}, nil
+}
+
+// WithEmergencyRotationDelay sets how long an emergency replacement waits. A
+// delay of zero is accepted and means what it says: Phase 1 ran that way, and a
+// deployment that wants it back can ask for it rather than discover it.
+func (g *Governance) WithEmergencyRotationDelay(positions int64) *Governance {
+	if positions < 0 {
+		positions = 0
+	}
+	g.emergencyDelay = positions
+	return g
 }
 
 // RegisterRequest is governance recording a new institution.

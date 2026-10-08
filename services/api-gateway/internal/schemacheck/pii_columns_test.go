@@ -39,6 +39,8 @@ var reviewedColumns = map[string]string{
 	"identity_block_versions.claims_ct":                "AES-256-GCM envelope under the owner's pii key (C3)",
 	"institution_notices.subject_type":                 "names the kind of the recipient's own record: link, block, credential",
 	"institution_notices.subject_id":                   "the recipient's own record's id, never another institution's",
+	"review_tasks.subject_type":                        "names the kind of the recipient's own record: link or session",
+	"review_tasks.subject_id":                          "the recipient's own record's id, never another institution's",
 	"reliance_link_basis.disclosed_claims":             "the claim names a presentation disclosed, never their values",
 	"kyc_changes.requested_claims":                     "the claim names a change asks to re-verify, never their values",
 	"kyc_changes.changed_claims":                       "the claim names a new block version changed, never their values",

@@ -20,7 +20,10 @@ RUN cd services/api-gateway && CGO_ENABLED=0 GOOS=linux go build -o /api-gateway
 # Runtime stage
 FROM alpine:3.21
 
-RUN apk --no-cache add ca-certificates
+# Upgrade first: a base image is a snapshot, and the packages in it go stale
+# between releases. The image scan in CI fails on a fixed HIGH or CRITICAL
+# finding, and an OpenSSL fix that Alpine had already shipped failed it once.
+RUN apk --no-cache upgrade && apk --no-cache add ca-certificates
 
 COPY --from=builder /api-gateway /usr/local/bin/api-gateway
 

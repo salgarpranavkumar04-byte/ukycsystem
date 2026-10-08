@@ -44,11 +44,19 @@ func (w world) holder(t *testing.T, sess transfer.Session) transfer.Holder {
 	return h
 }
 
+// disclosure names the consent these tests mean. A transfer carries two: the
+// disclosure the holder answers, and the standing update permission offered
+// beside it — which is DENIED whenever the holder does not opt in, as these
+// tests' holders do not. Selecting by transfer alone returns whichever row the
+// database happens to yield first, which is not a property of the code.
+var disclosure = string(consent.TypeTransferDisclosure)
+
 func (w world) consentState(t *testing.T, transferID uuid.UUID) (state string, captured, granted, denied bool) {
 	t.Helper()
 	must(t, w.s.Pool.QueryRow(context.Background(), `
 		SELECT state, captured_at IS NOT NULL, granted_at IS NOT NULL, denied_at IS NOT NULL
-		  FROM consents WHERE transfer_session_id = $1`, transferID).Scan(&state, &captured, &granted, &denied))
+		  FROM consents WHERE transfer_session_id = $1 AND consent_type = $2`,
+		transferID, disclosure).Scan(&state, &captured, &granted, &denied))
 	return state, captured, granted, denied
 }
 
@@ -240,8 +248,9 @@ func TestACancelledTransferTakesItsConsentWithIt(t *testing.T) {
 
 	var state, reason string
 	must(t, w.s.Pool.QueryRow(ctx, `
-		SELECT state, coalesce(revocation_reason, '') FROM consents WHERE transfer_session_id = $1`,
-		transferID).Scan(&state, &reason))
+		SELECT state, coalesce(revocation_reason, '') FROM consents
+		 WHERE transfer_session_id = $1 AND consent_type = $2`,
+		transferID, disclosure).Scan(&state, &reason))
 	if state != string(consent.StateRevoked) || reason != consent.ReasonSessionCancelled {
 		t.Fatalf("the consent of a cancelled transfer: %s (%s)", state, reason)
 	}
@@ -270,7 +279,8 @@ func TestAnExpiredTransferExpiresItsConsent(t *testing.T) {
 	}
 	must(t, w.svc.Expire(ctx, transferID))
 	var state string
-	must(t, w.s.Pool.QueryRow(ctx, `SELECT state FROM consents WHERE transfer_session_id = $1`, transferID).Scan(&state))
+	must(t, w.s.Pool.QueryRow(ctx, `SELECT state FROM consents
+		 WHERE transfer_session_id = $1 AND consent_type = $2`, transferID, disclosure).Scan(&state))
 	if state != string(consent.StateExpired) {
 		t.Fatalf("the consent of an expired transfer: %s", state)
 	}
@@ -284,7 +294,8 @@ func (w world) waitUntilOver(t *testing.T, transferID uuid.UUID) {
 	for {
 		var over bool
 		must(t, w.s.Pool.QueryRow(context.Background(), `
-			SELECT valid_until <= now() FROM consents WHERE transfer_session_id = $1`, transferID).Scan(&over))
+			SELECT valid_until <= now() FROM consents
+			 WHERE transfer_session_id = $1 AND consent_type = $2`, transferID, disclosure).Scan(&over))
 		if over {
 			return
 		}

@@ -37,6 +37,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/consent"
 	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/custody"
+	"ukyc/services/api-gateway/internal/domain/holderdevice"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/kycchange"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
@@ -55,6 +56,7 @@ import (
 	"ukyc/services/api-gateway/internal/ratelimit"
 	"ukyc/services/api-gateway/internal/server"
 	"ukyc/services/api-gateway/internal/snapshot"
+	"ukyc/services/api-gateway/internal/webhook"
 )
 
 // Stack is the assembled system.
@@ -108,10 +110,18 @@ type Stack struct {
 	Reuse   *reuse.Onboarding
 	Router  *reliance.Router
 	Notices *reliance.Notices
+	// ReviewTasks are what a withdrawn finding asks an institution (R-24).
+	ReviewTasks *reliance.ReviewTasks
 	// Changes is an institution's own KYC changes, and Propagations the
 	// platform's half: what the institutions that relied on them are told.
 	Changes      *kycchange.Changes
 	Propagations *kycchange.Propagations
+	// Webhooks is an institution's own endpoints (P2.3). Devices is the
+	// holders' own device keys (P2.4); nil unless a test builds one, because
+	// WebAuthn needs an origin and a test that does not use it should not
+	// have to name one.
+	Webhooks *webhook.Endpoints
+	Devices  *holderdevice.Keys
 
 	agents *Agents
 	// standingConsent makes holders grant the standing update permission too.
@@ -166,6 +176,14 @@ func New(t testing.TB) *Stack {
 	must(t, err)
 	s.Platform, err = trust.PlatformTenant(context.Background(), pool)
 	must(t, err)
+
+	// An institution's own webhook endpoints (P2.3). The *sending* side is not
+	// built here: a test that wants to watch what was sent supplies its own
+	// receiver, and one that does not should not have a worker posting to the
+	// internet behind its back.
+	webhookStore, err := webhook.NewEndpoints(pool)
+	must(t, err)
+	s.Webhooks = webhookStore.WithApplier(s.App)
 	s.Links, err = reliance.NewLinks(pool, s.Digests, s.Platform, "svc_reuse")
 	must(t, err)
 	s.Blocks, err = identityblock.NewBlocks(s.App, pool, s.Keys, s.Digests, "svc_orchestrator", identityblock.Options{
@@ -258,6 +276,8 @@ func New(t testing.TB) *Stack {
 	s.Router, err = reliance.NewRouter(s.App, pool, s.Links, "svc_router")
 	must(t, err)
 	s.Notices, err = reliance.NewNotices(s.App, pool)
+	must(t, err)
+	s.ReviewTasks, err = reliance.NewReviewTasks(s.App, pool)
 	must(t, err)
 	routes := map[verification.EvidenceType]string{
 		verification.EvidenceDuplicateCheck:  onboarding.DuplicateProviderID,
@@ -483,7 +503,11 @@ func (s *Stack) drain(t testing.TB, name string, handlers map[string]outbox.Hand
 			Level: slog.LevelWarn}))}, handlers)
 	must(t, err)
 	handled := 0
-	for range 50 {
+	// Every round here handles at least one message, or the loop returns, so
+	// the cap bounds the *volume* of queued work rather than the time taken.
+	// It is generous for the same reason DriveErr's is: a batch that is slow
+	// is not a batch that is stuck, and the failure says which it was.
+	for range maxAttempts {
 		n, err := worker.RunOnce(context.Background())
 		must(t, err)
 		handled += n
@@ -492,7 +516,8 @@ func (s *Stack) drain(t testing.TB, name string, handlers map[string]outbox.Hand
 			return handled
 		}
 	}
-	t.Fatal("testenv: the outbox did not drain")
+	t.Fatalf("testenv: the %s outbox still had work after %d rounds (%d messages handled)",
+		name, maxAttempts, handled)
 	return handled
 }
 
@@ -637,7 +662,8 @@ func (s *Stack) Server(t testing.TB) *httptest.Server {
 		Blocks: s.Blocks, Checkpoints: s.Checkpoints, Source: s.Source,
 		Governance: s.Governance, Registry: s.Registry, Issuer: s.Issuer, Statuses: s.Statuses, Transfers: s.Transfers,
 		Deliveries: s.Deliveries, Notices: s.Notices, Links: s.Links, App: s.App, Changes: s.Changes,
-		Propagations: s.Propagations,
+		Propagations: s.Propagations, Devices: s.Devices, Webhooks: s.Webhooks,
+		Evidence: s.Checks, ReviewTasks: s.ReviewTasks,
 	})
 	// Env "dev": the stack's server serves the development holder page, as a
 	// developer's own does.
@@ -704,12 +730,31 @@ func (s *Stack) Drive(t testing.TB, tn Tenant, sessionID uuid.UUID) onboarding.S
 	return step
 }
 
+// idleAttempts is how many attempts in a row may make no progress before a
+// session is called stuck; maxAttempts stops a genuine livelock from hanging.
+const (
+	idleAttempts = 20
+	maxAttempts  = 500
+)
+
 // DriveErr is Drive, returning the error an advance met instead of failing on
 // it: for tests of what stops a session.
 func (s *Stack) DriveErr(t testing.TB, tn Tenant, sessionID uuid.UUID) (onboarding.Step, error) {
 	t.Helper()
 	ctx := context.Background()
-	for range 50 {
+	// Settling is bounded by *progress*, not by a fixed number of steps.
+	//
+	// A step budget makes the test depend on how fast the database is: under
+	// load an advance can be raced by another worker, or a check can take long
+	// enough that the budget runs out before the session settles. That is a
+	// failure which says nothing about the code — and it happened, twice, on a
+	// development database carrying two million rows of test residue.
+	//
+	// So only an attempt that neither moved the session nor ran a check counts
+	// against the budget. The absolute cap is still there, generously, so a
+	// session that genuinely never settles fails instead of hanging.
+	idle := 0
+	for attempt := 0; idle < idleAttempts && attempt < maxAttempts; attempt++ {
 		outstanding, err := verification.OutstandingChecks(ctx, s.Pool, tn.ID, sessionID)
 		must(t, err)
 		for _, ref := range outstanding {
@@ -722,8 +767,13 @@ func (s *Stack) DriveErr(t testing.TB, tn Tenant, sessionID uuid.UUID) (onboardi
 		if !step.Moved() && step.Waiting != onboarding.WaitingForChecks && step.Waiting != onboarding.WaitingRaced {
 			return step, nil
 		}
+		if step.Moved() || len(outstanding) > 0 {
+			idle = 0
+			continue
+		}
+		idle++
 	}
-	t.Fatal("the session did not settle")
+	t.Fatalf("the session made no progress in %d consecutive attempts", idleAttempts)
 	return onboarding.Step{}, nil
 }
 

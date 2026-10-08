@@ -149,7 +149,11 @@ func (r *Receipts) LogCredential(ctx context.Context, signed, sig []byte) (Recei
 		if k.InstitutionID != c.issuer || k.Purpose != signing.PurposeCredentialSigning {
 			return fsm.PreconditionFailed(ReasonKeyWrongPurpose, "key %s is not %s's credential_signing key", k.KeyID, c.issuer)
 		}
-		if _, err := signing.Verify(signing.Key{KeyID: k.KeyID, Purpose: k.Purpose, Algorithm: signing.Ed25519, Public: k.PublicKey},
+		pub, err := k.Signing()
+		if err != nil {
+			return fsm.PreconditionFailed(ReasonKeyWrongPurpose, "%v", err)
+		}
+		if _, err := signing.Verify(signing.Key{KeyID: k.KeyID, Purpose: k.Purpose, Algorithm: signing.Ed25519, Public: pub},
 			signing.CtxCredential, signed, sig); err != nil {
 			return fsm.PreconditionFailed(ReasonSignatureInvalid, "the credential's signature does not verify under %s: %v", k.KeyID, err)
 		}

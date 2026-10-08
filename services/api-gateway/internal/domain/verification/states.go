@@ -45,6 +45,16 @@ const (
 	// parked for a human is still in flight, and a terminal state here would
 	// make "awaiting review" indistinguishable from "decided".
 	StateManualReview State = "MANUAL_REVIEW"
+	// StateStepUpRequired is waiting for the customer to supply one more thing
+	// (P2.5). Like MANUAL_REVIEW it is deliberately not terminal: a session
+	// waiting on a person is still in flight, and a terminal state here would
+	// make "we asked for more" indistinguishable from "we decided".
+	//
+	// It is a separate state from MANUAL_REVIEW because the two wait on
+	// different people. A reviewer is staff and has an SLA; a customer is not
+	// and does not, and counting one as the other would make a queue of
+	// customers look like a backlog of work nobody is doing.
+	StateStepUpRequired State = "STEP_UP_REQUIRED"
 	// StateVerified is verified with its effects committed.
 	StateVerified State = "VERIFIED"
 	// StateRejected is rejected.
@@ -72,6 +82,8 @@ const (
 	TriggerApplyVerified   fsm.Trigger = "apply_verified"
 	TriggerApplyRejected   fsm.Trigger = "apply_rejected"
 	TriggerOpenReview      fsm.Trigger = "open_manual_review"
+	TriggerOpenStepUp      fsm.Trigger = "open_step_up"
+	TriggerStepUpSubmitted fsm.Trigger = "submit_step_up_evidence"
 	TriggerRescore         fsm.Trigger = "request_rescore"
 	TriggerResolveVerified fsm.Trigger = "resolve_review_verified"
 	TriggerResolveRejected fsm.Trigger = "resolve_review_rejected"
@@ -119,6 +131,7 @@ var Machine = fsm.MustNew(fsm.Definition[State]{
 		{State: StateScoring, Kind: fsm.KindIntermediate, Doc: "Gates passed; scoring and policy running"},
 		{State: StateDecisionMade, Kind: fsm.KindIntermediate, Doc: "Decision recorded; post-decision effects pending"},
 		{State: StateManualReview, Kind: fsm.KindIntermediate, Doc: "Awaiting reviewer resolution; not terminal"},
+		{State: StateStepUpRequired, Kind: fsm.KindIntermediate, Doc: "Awaiting further evidence from the customer; not terminal"},
 		{State: StateVerified, Kind: fsm.KindTerminal, Doc: "Verified; post-decision effects committed"},
 		{State: StateRejected, Kind: fsm.KindTerminal, Doc: "Rejected"},
 		{State: StateExpired, Kind: fsm.KindTerminal, Doc: "Session or review TTL elapsed"},
@@ -253,6 +266,27 @@ var Machine = fsm.MustNew(fsm.Definition[State]{
 			Audit:   "MANUAL_REVIEW_OPENED",
 		},
 		{
+			Trigger: TriggerOpenStepUp,
+			From:    []State{StateDecisionMade},
+			To:      StateStepUpRequired,
+			Actors:  []fsm.ActorKind{fsm.ActorService},
+			Event:   "VerificationStepUpRequired",
+			Audit:   "STEP_UP_REQUIRED",
+			Doc:     "The policy asked for one more thing rather than queueing the session for a human.",
+		},
+		{
+			Trigger: TriggerStepUpSubmitted,
+			From:    []State{StateStepUpRequired},
+			To:      StateScoring,
+			Actors:  []fsm.ActorKind{fsm.ActorService},
+			Event:   "VerificationStepUpSubmitted",
+			Audit:   "STEP_UP_SUBMITTED",
+			Doc: "The customer supplied what was asked for and the platform scores again. The actor " +
+				"is the platform because the platform is what noticed: the institution's own act is " +
+				"the check it asked for, audited immediately before. Attributing this step to the " +
+				"institution would credit it with a moment it was not present for.",
+		},
+		{
 			Trigger: TriggerRescore,
 			From:    []State{StateManualReview},
 			To:      StateScoring,
@@ -280,7 +314,7 @@ var Machine = fsm.MustNew(fsm.Definition[State]{
 		},
 		{
 			Trigger: TriggerExpire,
-			From:    append(append([]State{}, preScoring...), StateManualReview),
+			From:    append(append([]State{}, preScoring...), StateManualReview, StateStepUpRequired),
 			To:      StateExpired,
 			Actors:  []fsm.ActorKind{fsm.ActorService},
 			Event:   "VerificationSessionExpired",

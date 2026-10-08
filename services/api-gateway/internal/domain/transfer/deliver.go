@@ -456,16 +456,23 @@ func (d *Deliveries) open(ctx context.Context, o opening) ([]Claim, error) {
 	if err := json.Unmarshal(plaintext, &disclosures); err != nil {
 		return nil, fmt.Errorf("transfer: read the credential's disclosures: %w", err)
 	}
+	return SelectDisclosed(disclosures.Claims, o.claims)
+}
+
+// SelectDisclosed keeps, of a credential's openings, exactly the authorized
+// claims (§37, R-23). Every other opening — and its salt, which is what would
+// let a relier test a guess against that claim's commitment — stays sealed.
+func SelectDisclosed(openings []credential.ClaimOpening, authorized []string) ([]Claim, error) {
 	var out []Claim
-	for _, want := range o.claims {
-		for _, opening := range disclosures.Claims {
+	for _, want := range authorized {
+		for _, opening := range openings {
 			if opening.Name == want {
 				out = append(out, Claim{Name: opening.Name, Value: opening.Value, Salt: opening.Salt})
 				break
 			}
 		}
 	}
-	if len(out) != len(o.claims) {
+	if len(out) != len(authorized) {
 		// The authorization names a claim the credential does not open. It
 		// was checked at validation; if it is gone now, nothing is delivered.
 		return nil, fmt.Errorf("transfer: the credential does not open every authorized claim")

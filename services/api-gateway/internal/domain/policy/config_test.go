@@ -173,6 +173,21 @@ func TestMalformedPoliciesAreRefused(t *testing.T) {
 		{"a stand-in subject outside dev", []edit{{"environment: dev", "environment: prod"}}, "prod", "subject_token"},
 		{"unknown context key", []edit{{"  initial:\n", "  reuse_claims: {}\n  initial:\n"}}, "dev", "reuse_claims"},
 		{"the reuse intake gate removed", []edit{{"gates: [HG-REUSE-INTAKE, HG-PROV, HG-FRESH]", "gates: [HG-PROV, HG-FRESH]"}}, "dev", "cannot be removed"},
+		// P2.6: precedence and weights, refused at load.
+		{"precedence naming something that is not an outcome", []edit{
+			{"  manual_review:", "  precedence: [REJECTED, MANUAL_REVIEW, ESCALATED]\n  manual_review:"}}, "dev", "precedence"},
+		{"precedence ranking an outcome twice", []edit{
+			{"  manual_review:", "  precedence: [REJECTED, REJECTED, VERIFIED]\n  manual_review:"}}, "dev", "precedence"},
+		{"precedence that ranks only some outcomes", []edit{
+			{"  manual_review:", "  precedence: [REJECTED, MANUAL_REVIEW]\n  manual_review:"}}, "dev", "precedence"},
+		{"a weight on a feature the schema does not have", []edit{
+			{"      use_score: false", "      use_score: false\n      weights:\n        credit_score: 1000000"}}, "dev", "credit_score"},
+		{"weights that do not sum to one", []edit{
+			{"      use_score: false", "      use_score: false\n      weights:\n        document_authenticity: 500000\n        liveness_assurance: 300000"}}, "dev", "sum"},
+		{"a negative weight", []edit{
+			{"      use_score: false", "      use_score: false\n      weights:\n        document_authenticity: -1"}}, "dev", "weights"},
+		{"a fractional weight", []edit{
+			{"      use_score: false", "      use_score: false\n      weights:\n        document_authenticity: 0.5"}}, "dev", "weights"},
 		{"an onboarding gate in the reuse context", []edit{{"gates: [HG-REUSE-INTAKE, HG-PROV, HG-FRESH]", "gates: [HG-REUSE-INTAKE, HG-LIVE-INIT, HG-PROV, HG-FRESH]"}}, "dev", "not evaluated"},
 		{"the reuse intake check not required", []edit{
 			{"required_checks: [CREDENTIAL_REUSE]", "required_checks: [SANCTIONS_SCREENING]"},

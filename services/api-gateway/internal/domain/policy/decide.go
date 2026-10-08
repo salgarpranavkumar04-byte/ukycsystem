@@ -22,6 +22,16 @@ const (
 	OutcomeVerified     Outcome = "VERIFIED"
 	OutcomeManualReview Outcome = "MANUAL_REVIEW"
 	OutcomeRejected     Outcome = "REJECTED"
+	// OutcomeStepUp asks the customer for one more thing rather than queueing
+	// them for a human (P2.5). It is the automated middle: milder than manual
+	// review, because nobody has to look at it, and stricter than verified,
+	// because the session does not proceed until the evidence arrives.
+	//
+	// It can only come from evidence that is missing or UNKNOWN. A hard gate
+	// failure returns REJECTED before this is ever reached, and that is
+	// structural rather than a rule: a failed source signature is not something
+	// more evidence fixes.
+	OutcomeStepUp Outcome = "STEP_UP_REQUIRED"
 )
 
 // severity orders outcomes so that combining several never lets a milder one
@@ -29,8 +39,10 @@ const (
 func (o Outcome) severity() int {
 	switch o {
 	case OutcomeRejected, OutcomeReject:
-		return 3
+		return 4
 	case OutcomeManualReview:
+		return 3
+	case OutcomeStepUp:
 		return 2
 	case OutcomeVerified, OutcomeAccept:
 		return 1
@@ -38,8 +50,31 @@ func (o Outcome) severity() int {
 	return 0
 }
 
+// stricter is the default precedence: the severest outcome wins a conflict.
+// It is used where no frozen context is at hand; a decision made under a
+// policy uses that policy's own precedence through wins().
 func stricter(a, b Outcome) Outcome {
 	if b.severity() > a.severity() {
+		return b
+	}
+	return a
+}
+
+// wins resolves a conflict under the context's own precedence (P2.6). A policy
+// that declares none ranks outcomes by severity, which is what Phase 1 did, so
+// an existing policy decides exactly as it did before.
+func (c *Context) wins(a, b Outcome) Outcome {
+	if a == "" {
+		return b
+	}
+	if b == "" {
+		return a
+	}
+	ra, rb := c.Precedence(a), c.Precedence(b)
+	if ra == 0 && rb == 0 {
+		return stricter(a, b)
+	}
+	if rb > ra {
 		return b
 	}
 	return a
@@ -174,7 +209,7 @@ func (p *Policy) Decide(in Input) (Decision, error) {
 			if !ok {
 				mapped = ctx.insufficient["default"]
 			}
-			outcome = stricter(outcome, mapped)
+			outcome = ctx.wins(outcome, mapped)
 		}
 		d.Outcome, d.Rule = outcome, RuleInsufficientEvidence
 		d.ReasonCodes = normalise(append([]string{ReasonInsufficientEvidence}, unknown...))
@@ -191,7 +226,7 @@ func (p *Policy) Decide(in Input) (Decision, error) {
 	outcome, reasons := Outcome(""), []string(nil)
 	for _, name := range sortedKeys(ctx.rules) {
 		if ruleFires(name, in.Evidence) {
-			outcome = stricter(outcome, ctx.rules[name])
+			outcome = ctx.wins(outcome, ctx.rules[name])
 			reasons = append(reasons, ruleReasons[name])
 			if name == RuleDuplicateBlockFound {
 				reasons = append(reasons, duplicateKinds(in.Evidence)...)
@@ -205,13 +240,13 @@ func (p *Policy) Decide(in Input) (Decision, error) {
 		if !ok {
 			route = OutcomeManualReview
 		}
-		outcome = stricter(outcome, route)
+		outcome = ctx.wins(outcome, route)
 		reasons = append(reasons, ReasonDuplicateBlockFound, in.SubjectConflict)
 	}
 	if unhandled(ctx, in.Gates, in.Evidence) {
 		// Evidence that says FAIL and that neither a gate nor a rule speaks for
 		// cannot be read as a pass by omission.
-		outcome = stricter(outcome, OutcomeManualReview)
+		outcome = ctx.wins(outcome, OutcomeManualReview)
 		reasons = append(reasons, ReasonUnhandledEvidenceFailure)
 	}
 	if outcome != "" {

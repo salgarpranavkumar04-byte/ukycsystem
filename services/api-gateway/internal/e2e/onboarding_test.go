@@ -274,7 +274,11 @@ func (e *env) onboard(t *testing.T, fixture string) result {
 func (e *env) drive(t *testing.T, session uuid.UUID) onboarding.Step {
 	t.Helper()
 	ctx := context.Background()
-	for i := 0; i < 60; i++ {
+	// Bounded by progress, not by a step count: an attempt that neither moved
+	// the session nor ran a check is the only kind that counts against the
+	// budget. See testenv.DriveErr for why a fixed budget was wrong.
+	idle, maxAttempts := 0, 500
+	for attempt := 0; idle < 20 && attempt < maxAttempts; attempt++ {
 		outstanding, err := verification.OutstandingChecks(ctx, e.pool, e.tenantID, session)
 		must(t, err)
 		for _, ref := range outstanding {
@@ -285,8 +289,13 @@ func (e *env) drive(t *testing.T, session uuid.UUID) onboarding.Step {
 		if !step.Moved() && step.Waiting != onboarding.WaitingForChecks && step.Waiting != onboarding.WaitingRaced {
 			return step
 		}
+		if step.Moved() || len(outstanding) > 0 {
+			idle = 0
+			continue
+		}
+		idle++
 	}
-	t.Fatal("the session did not settle")
+	t.Fatal("the session made no progress in 20 consecutive attempts")
 	return onboarding.Step{}
 }
 

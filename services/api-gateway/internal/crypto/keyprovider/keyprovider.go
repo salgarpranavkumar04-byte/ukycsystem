@@ -104,6 +104,9 @@ var (
 	ErrNoSuchKEK = errors.New("keyprovider: no such key-encryption key")
 	// ErrRateLimited means the principal has unwrapped too often.
 	ErrRateLimited = errors.New("keyprovider: unwrap rate limit exceeded")
+	// ErrReadQuotaExceeded means this reviewer has read their allowance of
+	// customers' claims for the window (TH-21).
+	ErrReadQuotaExceeded = errors.New("keyprovider: read quota exceeded")
 )
 
 // KeyProvider is the custody boundary (§22.6).
@@ -169,6 +172,28 @@ type Limiter interface {
 	// Allow reports whether this principal may unwrap now.
 	Allow(principal string, purpose KEKPurpose) bool
 }
+
+// ReadQuota bounds how many customers one person may look at (TH-21).
+//
+// It is a different control from Limiter and both are kept. A rate limit asks
+// "is this too fast", is counted in process, and is a brake on a loop. A quota
+// asks "is this too many", is counted where the record of it survives a
+// restart, and is a brake on a person working steadily through a customer base.
+// A reviewer reading one file a minute for a day defeats the first and is
+// exactly what the second is for.
+//
+// It is asked only about purposes a human acts under; machine paths have their
+// own limits and no customer behind them to protect.
+type ReadQuota interface {
+	// Allow reports whether this principal may read another customer. An error
+	// is not a refusal to answer but a reason to refuse the read: see the
+	// guard.
+	Allow(ctx context.Context, tenantID, principal string, use PurposeOfUse) (bool, error)
+}
+
+// quotaed reports whether a purpose of use is one a person acts under, and so
+// one a quota applies to.
+func quotaed(use PurposeOfUse) bool { return use == UseCDDReview }
 
 // validate checks an authorization is complete enough to be recorded.
 func (a DecryptAuthorization) validate() error {

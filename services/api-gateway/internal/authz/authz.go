@@ -37,26 +37,32 @@ type Action string
 // reliance actions are deliberately absent rather than declared and denied,
 // so that an attempt to use one now fails as an unknown action.
 const (
-	ActionSessionCreate    Action = "session.create"
-	ActionSessionRead      Action = "session.read"
-	ActionSessionCancel    Action = "session.cancel"
-	ActionCheckSubmit      Action = "check.submit"
-	ActionReviewResolve    Action = "review.resolve"
-	ActionOVDRead          Action = "ovd.read"
-	ActionBlockRead        Action = "block.read"
-	ActionBlockSuspend     Action = "block.suspend"
-	ActionBlockClose       Action = "block.close"
-	ActionBlockRevoke      Action = "block.revoke"
-	ActionBlockClaimsRead  Action = "block.claims.read"
-	ActionChangeRecord     Action = "kyc_change.record"
-	ActionChangeRead       Action = "kyc_change.read"
-	ActionChangeNoticeRead Action = "change_notification.read"
-	ActionChangeNoticeAck  Action = "change_notification.acknowledge"
-	ActionChangeRetrieve   Action = "change_notification.retrieve"
-	ActionNoticeRead       Action = "notice.read"
-	ActionNoticeAck        Action = "notice.acknowledge"
-	ActionLinkRead         Action = "reliance_link.read"
-	ActionLinkLifecycle    Action = "reliance_link.lifecycle"
+	ActionSessionCreate      Action = "session.create"
+	ActionSessionRead        Action = "session.read"
+	ActionSessionCancel      Action = "session.cancel"
+	ActionCheckSubmit        Action = "check.submit"
+	ActionReviewResolve      Action = "review.resolve"
+	ActionOVDRead            Action = "ovd.read"
+	ActionBlockRead          Action = "block.read"
+	ActionBlockSuspend       Action = "block.suspend"
+	ActionBlockClose         Action = "block.close"
+	ActionBlockRevoke        Action = "block.revoke"
+	ActionBlockClaimsRead    Action = "block.claims.read"
+	ActionChangeRecord       Action = "kyc_change.record"
+	ActionChangeRead         Action = "kyc_change.read"
+	ActionChangeNoticeRead   Action = "change_notification.read"
+	ActionChangeNoticeAck    Action = "change_notification.acknowledge"
+	ActionChangeRetrieve     Action = "change_notification.retrieve"
+	ActionNoticeRead         Action = "notice.read"
+	ActionNoticeAck          Action = "notice.acknowledge"
+	ActionEvidenceInvalidate Action = "evidence.invalidate"
+	ActionReviewTaskRead     Action = "review_task.read"
+	ActionReviewTaskResolve  Action = "review_task.resolve"
+	ActionLinkRead           Action = "reliance_link.read"
+	ActionLinkLifecycle      Action = "reliance_link.lifecycle"
+	// Webhook endpoints are an institution's own configuration (P2.3).
+	ActionWebhookRead      Action = "webhook_endpoint.read"
+	ActionWebhookConfigure Action = "webhook_endpoint.configure"
 	ActionAuditExport      Action = "audit.export"
 	ActionCheckpointRead   Action = "checkpoint.read"
 	ActionCheckpointAck    Action = "checkpoint.acknowledge"
@@ -154,12 +160,21 @@ var rules = map[Action]rule{
 
 	ActionNoticeRead: {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin, auth.RoleRelier}, doc: "§24.3 read own notices"},
 	ActionNoticeAck:  {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleIssuerAdmin, auth.RoleRelier}, doc: "§8.4 acknowledge own notice"},
+	// Withdrawing a finding is a reviewer's judgement about its own institution's evidence.
+	ActionEvidenceInvalidate: {anyRole: []auth.Role{auth.RoleReviewer}, doc: "R-24 withdraw own finding"},
+	ActionReviewTaskRead:     {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleRelier}, doc: "R-24 read own review tasks"},
+	ActionReviewTaskResolve:  {anyRole: []auth.Role{auth.RoleReviewer, auth.RoleRelier}, doc: "R-24 answer own review task"},
 	// A relier's own graph: its links for its own blocks, and their lifecycle.
-	ActionLinkRead:       {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleRelier}, doc: "§8.6 G1/G2 read own reliance links"},
-	ActionLinkLifecycle:  {anyRole: []auth.Role{auth.RoleRelier, auth.RoleIssuerAdmin}, doc: "§30.11 suspend, reinstate or revoke own link"},
-	ActionAuditExport:    {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§24.3 export own audit"},
-	ActionCheckpointRead: {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§24.3 read own audit checkpoints"},
-	ActionCheckpointAck:  {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§30.20 acknowledge own audit checkpoint"},
+	ActionLinkRead:      {anyRole: []auth.Role{auth.RoleOnboarding, auth.RoleReviewer, auth.RoleRelier}, doc: "§8.6 G1/G2 read own reliance links"},
+	ActionLinkLifecycle: {anyRole: []auth.Role{auth.RoleRelier, auth.RoleIssuerAdmin}, doc: "§30.11 suspend, reinstate or revoke own link"},
+	// An institution's own webhook endpoints. Configuring one is an admin act:
+	// it names a URL the platform will post to, which is not a thing an
+	// onboarding operator should be able to add.
+	ActionWebhookRead:      {anyRole: []auth.Role{auth.RoleIssuerAdmin, auth.RoleRelier}, doc: "P2.3 read own webhook endpoints"},
+	ActionWebhookConfigure: {anyRole: []auth.Role{auth.RoleIssuerAdmin}, doc: "P2.3 register or disable own webhook endpoint"},
+	ActionAuditExport:      {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§24.3 export own audit"},
+	ActionCheckpointRead:   {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§24.3 read own audit checkpoints"},
+	ActionCheckpointAck:    {anyRole: []auth.Role{auth.RoleAuditReader}, doc: "§30.20 acknowledge own audit checkpoint"},
 
 	// Reading the registry is open to every authenticated tenant: a verifier
 	// that cannot read the trust registry cannot verify anything.

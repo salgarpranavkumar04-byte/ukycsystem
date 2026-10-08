@@ -218,8 +218,9 @@ func (p *Projection) keyRegistered(e Entry, held keyMaterial) error {
 	validUntil, _ := time.Parse(time.RFC3339, r.ValidUntil)
 	p.Keys[r.KeyID] = KeyRow{
 		ID: keyRowID(e.RegistryID, r.KeyID), InstitutionID: instID, KeyID: r.KeyID, Purpose: purpose,
-		PublicKey: pub, Environment: r.Environment, State: signingkey.StateRegistered, PreviousKeyID: r.PreviousKeyID,
-		ValidUntil: validUntil, RegisteredLogSeq: e.LogSeq, LastLogSeq: e.LogSeq, EmergencyPath: emergency, LastEntryHash: e.EntryHash,
+		PublicKey: RegisteredKey(pub), Environment: r.Environment, State: signingkey.StateRegistered, PreviousKeyID: r.PreviousKeyID,
+		EmergencyDelay: b.EmergencyDelay,
+		ValidUntil:     validUntil, RegisteredLogSeq: e.LogSeq, LastLogSeq: e.LogSeq, EmergencyPath: emergency, LastEntryHash: e.EntryHash,
 	}
 	return nil
 }
@@ -259,8 +260,9 @@ func (p *Projection) keyTransition(e Entry) error {
 				if a := p.active(k.InstitutionID, k.Purpose); a != nil {
 					return fmt.Errorf("activated while %s is still ACTIVE", a.KeyID)
 				}
-				if k.EmergencyPath && e.LogSeq < k.RegisteredLogSeq+EmergencyRotationDelay {
-					return fmt.Errorf("activated at %d, on the emergency path, before position %d", e.LogSeq, k.RegisteredLogSeq+EmergencyRotationDelay)
+				if k.EmergencyPath && e.LogSeq < k.RegisteredLogSeq+k.EmergencyDelay {
+					return fmt.Errorf("activated at %d, on the emergency path, before position %d",
+						e.LogSeq, k.RegisteredLogSeq+k.EmergencyDelay)
 				}
 				if k.Purpose == signing.PurposeInstitutionAdmin {
 					// The institution's co-signatures are this key's from here.
@@ -268,7 +270,11 @@ func (p *Projection) keyTransition(e Entry) error {
 					if k.PreviousKeyID != v.AdminKeyID {
 						return fmt.Errorf("activated as admin key replacing %s, but the institution's admin key is %s", k.PreviousKeyID, v.AdminKeyID)
 					}
-					v.AdminKeyID, v.AdminPublicKey = k.KeyID, k.PublicKey
+					adminPub, err := k.Signing()
+					if err != nil {
+						return err
+					}
+					v.AdminKeyID, v.AdminPublicKey = k.KeyID, adminPub
 					p.Institutions[k.InstitutionID] = v
 				}
 				k.ActivatedLogSeq = e.LogSeq

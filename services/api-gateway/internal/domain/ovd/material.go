@@ -9,6 +9,7 @@ import (
 	"hash"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -245,6 +246,14 @@ func (m *Materials) ReadAll(ctx context.Context, tenantID, materialID uuid.UUID,
 // Retain keeps material for record-keeping once its session ends.
 func (m *Materials) Retain(ctx context.Context, tenantID, materialID uuid.UUID, commandID string) error {
 	_, err := applier.Apply(ctx, m.app, m.change(tenantID, materialID, TriggerRetain, commandID, nil))
+	return err
+}
+
+// RetainUntil keeps material that no block owns — a session that did not
+// verify — until a date, after which the retention sweep schedules its purge.
+func (m *Materials) RetainUntil(ctx context.Context, tenantID, materialID uuid.UUID, until time.Time, commandID string) error {
+	_, err := applier.Apply(ctx, m.app, m.change(tenantID, materialID, TriggerRetain, commandID,
+		map[string]any{"retention_until": until}))
 	return err
 }
 

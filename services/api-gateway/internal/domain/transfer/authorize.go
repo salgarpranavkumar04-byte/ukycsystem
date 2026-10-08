@@ -288,6 +288,18 @@ type recheckResult struct {
 	livenessDigest, matchDigest  []byte
 	credentialDigest             []byte
 	purpose, rpNonceDigestBase64 string
+	// deviceBinding is present when the holder's own device approved this
+	// presentation (P2.4). Absent is not a failure: a holder who never
+	// enrolled a device is verified the way Phase 1 verified them, which is
+	// what OD-25 decided — a device key adds to the holder check.
+	//
+	// Nothing sets it yet. The mechanism is built and tested in
+	// `internal/devicekey` and `internal/domain/holderdevice` — a proof bound
+	// to the receipt's own digest, so it cannot be moved to another
+	// presentation — and what remains is the holder-channel route by which a
+	// holder answers the challenge. Until that exists this stays nil and the
+	// receipt carries no binding, rather than carrying an empty one.
+	deviceBinding *portable.DeviceBinding
 }
 
 // recheck is §15.7 at authorization: what the credential is now, and then what
@@ -297,7 +309,18 @@ func (va *Validator) recheck(ctx context.Context, t transferRow) (recheckResult,
 	if err != nil || out.trigger != TriggerAuthorize {
 		return out, err
 	}
-	return out, va.authorizationSubject(ctx, t, &out)
+	if err := va.authorizationSubject(ctx, t, &out); err != nil {
+		return out, err
+	}
+	// What the holder's own device approved, if they have one. Absent is not a
+	// failure: OD-25 made a device key an addition to the holder check, so a
+	// holder who never enrolled one is verified the way Phase 1 verified them.
+	binding, err := va.svc.deviceBindingOf(ctx, t.id)
+	if err != nil {
+		return out, err
+	}
+	out.deviceBinding = binding
+	return out, nil
 }
 
 // credentialRecheck is the part of §15.7 about the credential itself: its
@@ -438,6 +461,11 @@ func (va *Validator) authorizationSubject(ctx context.Context, t transferRow, ou
 // receipt signs the platform's statement that this presentation happened
 // (§15.5). It is signed before anything is written: a receipt that cannot be
 // signed authorizes nothing.
+//
+// A device binding (P2.4), when the holder has one, is carried in the payload:
+// the platform's signature attests the platform's own part, and the binding is
+// how a relier knows a holder-held key approved *this* presentation. The
+// platform cannot forge that half.
 func (va *Validator) receipt(t transferRow, r recheckResult) (StoredReceipt, error) {
 	payload := portable.PresentationReceiptPayload{
 		PresentationID: t.id.String(), AudienceInstitutionID: t.relier.String(),
@@ -454,6 +482,13 @@ func (va *Validator) receipt(t transferRow, r recheckResult) (StoredReceipt, err
 	}
 	if payload.DisclosedClaims == nil {
 		payload.DisclosedClaims = []string{}
+	}
+	payload.DeviceBinding = r.deviceBinding
+	if payload.DeviceBinding != nil &&
+		payload.DeviceBinding.BindingDigest == "" {
+		// Belt and braces: a binding with no digest is not a binding, and a
+		// relier cannot check it. Better no claim than an uncheckable one.
+		return StoredReceipt{}, errors.New("transfer: a device binding with no digest")
 	}
 	sig, err := signing.Sign(va.receipts, signing.CtxPresentationReceipt,
 		signing.Header{Typ: portable.PresentationReceiptHeaderType}, payload)

@@ -432,3 +432,40 @@ func nonNil(s []string) []string {
 	}
 	return slices.Clone(s)
 }
+
+// SubmitStepUpEvidence implements the generated interface.
+//
+// The institution names the check its customer has answered again; the platform
+// runs it and scores the session again once the evidence lands. There is no
+// second call: making an institution poll for a moment the platform can see for
+// itself would be asking it to do the platform's waiting.
+func (h *Handlers) SubmitStepUpEvidence(ctx context.Context, req generated.SubmitStepUpEvidenceRequestObject) (generated.SubmitStepUpEvidenceResponseObject, error) {
+	c, err := h.caller(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := h.sessionView(ctx, c, req.SessionId); err != nil {
+		return nil, err
+	}
+	var checkType, subject string
+	err = h.deps.DB.QueryRow(ctx, `
+		SELECT check_type, subject_ref FROM verification_checks
+		 WHERE check_id = $1 AND session_id = $2 AND tenant_id = $3`,
+		req.Body.CheckId, req.SessionId, c.TenantID).Scan(&checkType, &subject)
+	if isNoRows(err) {
+		return nil, notFound("check " + req.Body.CheckId.String())
+	}
+	if err != nil {
+		return nil, fmt.Errorf("api: read check: %w", err)
+	}
+	cmd := c.command(req.Params.IdempotencyKey, "step-up")
+	if err := h.deps.Orchestrator.RequestCheck(ctx, c.TenantID, req.SessionId,
+		verification.EvidenceType(checkType), subject, cmd); err != nil {
+		return nil, err
+	}
+	v, err := h.sessionView(ctx, c, req.SessionId)
+	if err != nil {
+		return nil, err
+	}
+	return generated.SubmitStepUpEvidence202JSONResponse(v), nil
+}

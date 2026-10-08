@@ -168,6 +168,25 @@ type FeatureSchema struct {
 	Optional    []string
 }
 
+// Names is every feature the schema declares, required or optional, sorted.
+// A policy validating weights needs it: a weight on a feature the schema does
+// not have weighs nothing.
+func (s FeatureSchema) Names() []string {
+	out := append([]string{}, s.names()...)
+	sort.Strings(out)
+	return out
+}
+
+// SchemaFor is the feature schema a model version understands. It is how a
+// policy validates weights without importing an engine.
+func SchemaFor(modelVersion string) (FeatureSchema, error) {
+	switch modelVersion {
+	case StubModelVersion:
+		return FeaturesV0, nil
+	}
+	return FeatureSchema{}, fmt.Errorf("scoring: no feature schema is registered for model %q", modelVersion)
+}
+
 func (s FeatureSchema) declares(name string) bool {
 	for _, n := range s.names() {
 		if n == name {

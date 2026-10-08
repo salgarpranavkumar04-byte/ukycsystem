@@ -40,6 +40,7 @@ type LocalKeyringProvider struct {
 	env     string
 	audit   AuditSink
 	limiter Limiter
+	quota   ReadQuota
 	now     func() time.Time
 
 	mu     sync.RWMutex
@@ -52,6 +53,11 @@ type Option func(*LocalKeyringProvider)
 // WithLimiter bounds unwraps per principal.
 func WithLimiter(l Limiter) Option {
 	return func(p *LocalKeyringProvider) { p.limiter = l }
+}
+
+// WithReadQuota bounds how many customers one reviewer may look at (TH-21).
+func WithReadQuota(q ReadQuota) Option {
+	return func(p *LocalKeyringProvider) { p.quota = q }
 }
 
 // WithClock overrides the clock, for tests.
@@ -144,64 +150,20 @@ func (p *LocalKeyringProvider) WrapDEK(ctx context.Context, owner string, purpos
 // UnwrapDEK decrypts a data key after checking the purpose of use, and records
 // the attempt whichever way it goes.
 func (p *LocalKeyringProvider) UnwrapDEK(ctx context.Context, w WrappedDEK, authz DecryptAuthorization) ([]byte, error) {
-	record := UnwrapRecord{
-		TenantID:           authz.TenantID,
-		DEKID:              w.DEKID,
-		OwnerInstitutionID: w.OwnerInstitutionID,
-		KEKPurpose:         w.Purpose,
-		PurposeOfUse:       authz.PurposeOfUse,
-		Principal:          authz.Principal,
-		PrincipalKind:      authz.PrincipalKind,
-		InstitutionID:      authz.InstitutionID,
-		ObjectType:         authz.ObjectType,
-		ObjectID:           authz.ObjectID,
-		BasisRef:           authz.BasisRef,
-		RequestID:          authz.RequestID,
-		At:                 p.now().UTC(),
-	}
-
-	deny := func(reason string, err error) ([]byte, error) {
-		record.Outcome, record.ReasonCode = OutcomeDenied, reason
-		// A failure to record is itself a reason to refuse: an unwrap that
-		// leaves no trace is exactly what this is here to prevent.
-		if auditErr := p.audit.RecordUnwrap(ctx, record); auditErr != nil {
-			return nil, fmt.Errorf("keyprovider: could not record a denied unwrap: %w", auditErr)
+	return p.guard().unwrap(ctx, w, authz, func(context.Context) ([]byte, error) {
+		kek, err := p.load(w.OwnerInstitutionID, w.Purpose, w.KEKVersion)
+		if err != nil {
+			return nil, err
 		}
-		return nil, err
-	}
+		return envelope.UnwrapKey(kek, w.wrapAAD(), w.WrapNonce, w.WrappedKey)
+	})
+}
 
-	if err := authz.validate(); err != nil {
-		return deny(ReasonMalformedRequest, err)
-	}
-	if !w.Purpose.Valid() {
-		return deny(ReasonKeyPurposeDenied, fmt.Errorf("keyprovider: %q is not a known key purpose", w.Purpose))
-	}
-
-	if allowed, reason := authorize(w, authz); !allowed {
-		return deny(reason, fmt.Errorf("%w: %s may not open a %s key for %s",
-			ErrUnauthorized, authz.PurposeOfUse, w.Purpose, authz.PrincipalKind))
-	}
-
-	if p.limiter != nil && rateLimited(w.Purpose) && !p.limiter.Allow(authz.Principal, w.Purpose) {
-		return deny(ReasonRateLimited, ErrRateLimited)
-	}
-
-	kek, err := p.load(w.OwnerInstitutionID, w.Purpose, w.KEKVersion)
-	if err != nil {
-		return deny(ReasonKeyPurposeDenied, err)
-	}
-
-	dek, err := envelope.UnwrapKey(kek, w.wrapAAD(), w.WrapNonce, w.WrappedKey)
-	if err != nil {
-		return deny(ReasonKeyPurposeDenied, err)
-	}
-
-	record.Outcome = OutcomeSuccess
-	if auditErr := p.audit.RecordUnwrap(ctx, record); auditErr != nil {
-		// Same rule as for a denial: no record, no key.
-		return nil, fmt.Errorf("keyprovider: could not record an unwrap: %w", auditErr)
-	}
-	return dek, nil
+// guard is the shared policy around an unwrap: authorization, the rate limit
+// and the audit record. See guard.go — the local keyring and OpenBao Transit
+// share it rather than each keeping their own copy of the rules.
+func (p *LocalKeyringProvider) guard() guard {
+	return guard{audit: p.audit, limiter: p.limiter, quota: p.quota, now: p.now}
 }
 
 // RewrapDEK moves a wrapped key to the current KEK version.

@@ -208,7 +208,11 @@ func (p *Publisher) Publish(ctx context.Context, listID string) error {
 		return err
 	}
 	sig := signature.Bytes
-	if _, err := signing.Verify(signing.Key{KeyID: key.KeyID, Purpose: key.Purpose, Algorithm: signing.Ed25519, Public: key.PublicKey},
+	pub, err := key.Signing()
+	if err != nil {
+		return fmt.Errorf("credential: %w", err)
+	}
+	if _, err := signing.Verify(signing.Key{KeyID: key.KeyID, Purpose: key.Purpose, Algorithm: signing.Ed25519, Public: pub},
 		signing.CtxStatusList, signed, sig); err != nil {
 		return fmt.Errorf("credential: the agent's list signature does not verify under registry key %s: %w", key.KeyID, err)
 	}

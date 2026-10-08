@@ -44,6 +44,10 @@ const (
 	ReasonTrustDataStale      = "TRUST_DATA_STALE"
 	ReasonRevoked             = "CREDENTIAL_REVOKED"
 	ReasonExpiredCredential   = "CREDENTIAL_EXPIRED"
+	// ReasonNoSelection and ReasonBindingMismatch belong to the device binding
+	// (P2.4): nothing to bind to yet, and a proof of another presentation.
+	ReasonNoSelection     = "NO_CREDENTIAL_SELECTED"
+	ReasonBindingMismatch = "DEVICE_BINDING_MISMATCH"
 )
 
 // registryReader is the verifier's pool: what the snapshot provider reads the
@@ -386,19 +390,30 @@ func (va *Validator) validity(ctx context.Context, t transferRow) error {
 // credential carries. It reports false when the assurance asked for is not met
 // (HG-ASSURANCE), overall or on any claim that would be disclosed.
 func disclosable(p portable.Payload, t transferRow) ([]string, bool) {
-	if assuranceRank(p.Assurance.OverallLevel) < assuranceRank(t.minAssurance) {
+	return DisclosableClaims(p, t.claims, t.minAssurance)
+}
+
+// DisclosableClaims is the requested-claims intersection (§37, R-23): of what
+// the relier asked for, the claims this credential commits to, in the order
+// they were asked for, and nothing the relier did not ask for whatever else the
+// credential carries. A claim below the relier's minimum assurance refuses the
+// whole request rather than being quietly dropped from it, and so does a
+// request none of whose claims the credential holds.
+func DisclosableClaims(p portable.Payload, requested []string, minAssurance string) ([]string, bool) {
+	if assuranceRank(p.Assurance.OverallLevel) < assuranceRank(minAssurance) {
 		return nil, false
 	}
 	var out []string
-	for _, want := range t.claims {
+	for _, want := range requested {
 		for _, c := range p.Assurance.Claims {
 			if c.Name != want {
 				continue
 			}
-			if assuranceRank(c.Level) < assuranceRank(t.minAssurance) {
+			if assuranceRank(c.Level) < assuranceRank(minAssurance) {
 				return nil, false
 			}
 			out = append(out, want)
+			break
 		}
 	}
 	return out, true

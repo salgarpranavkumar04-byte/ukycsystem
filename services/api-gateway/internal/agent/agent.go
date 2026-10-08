@@ -65,6 +65,20 @@ type Config struct {
 	PerMinute int
 	PerDay    int
 	Logger    *slog.Logger
+	// ApprovalKey is the institution's approval *public* key (P2.9, OD-17).
+	//
+	// When set, every signature needs an approval signed by the matching
+	// private key — which this agent never holds, and must not: an approval
+	// the agent could mint would be no protection, because the platform asks
+	// the agent for signatures. Set it and a compromised platform can forge
+	// only inside a window the institution opened, up to a count it allowed.
+	//
+	// Empty keeps the Phase 1 behaviour, where the platform's request is
+	// trusted and reconciliation catches abuse afterwards (R-21). That is a
+	// weaker position and is recorded as such.
+	ApprovalKey ed25519.PublicKey
+	// Now overrides the clock, for tests.
+	Now func() time.Time
 }
 
 // Key is a signing key the agent holds.
@@ -80,6 +94,20 @@ type Agent struct {
 	keys    map[string]Key // by key id
 	log     *SigningLog
 	limiter *limiter
+	// approvals is nil unless the institution pinned an approval key.
+	approvals *approvals
+}
+
+// RequiresApproval reports whether this agent refuses an unapproved request.
+func (a *Agent) RequiresApproval() bool { return a.approvals != nil }
+
+// refundApproval returns a spent signature when the request failed after
+// taking it. An institution's allowance counts signatures the agent released,
+// not attempts it abandoned.
+func (a *Agent) refundApproval(approval Approval) {
+	if a.approvals != nil && approval.ApprovalID != "" {
+		a.approvals.refund(approval.ApprovalID)
+	}
 }
 
 // New builds an agent. Every key must be one its mode may hold.
@@ -103,11 +131,20 @@ func New(cfg Config, keys []Key, log *SigningLog) (*Agent, error) {
 		return nil, errors.New("agent: an agent keeps a signing log")
 	case cfg.PerMinute <= 0 || cfg.PerDay <= 0:
 		return nil, errors.New("agent: rate limits are required")
+	case len(cfg.ApprovalKey) > 0 && cfg.Mode != ModeInstitution:
+		// The platform's own agent has no institution standing outside it to
+		// grant permission, so an approval key here would be theatre.
+		return nil, errors.New("agent: only an institution agent takes an approval key")
+	case len(cfg.ApprovalKey) > 0 && len(cfg.ApprovalKey) != ed25519.PublicKeySize:
+		return nil, errors.New("agent: the approval key is not an Ed25519 public key")
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
 	a := &Agent{cfg: cfg, log: log, limiter: newLimiter(cfg.PerMinute, cfg.PerDay)}
+	if len(cfg.ApprovalKey) > 0 {
+		a.approvals = newApprovals(cfg.ApprovalKey, cfg.Now)
+	}
 	byID, err := a.keySet(keys)
 	if err != nil {
 		return nil, err
@@ -172,6 +209,10 @@ type Authorization struct {
 type SignRequest struct {
 	SigningObject string        `json:"signing_object"`
 	Authorization Authorization `json:"authorization"`
+	// Approval is the institution's own permission for this request (P2.9).
+	// Required where the agent was given an approval key; ignored where it
+	// was not, so an older caller is not broken by a field it does not send.
+	Approval SignedApproval `json:"approval"`
 }
 
 // SignResponse is a signature and the log position that records it.
@@ -257,23 +298,42 @@ func (a *Agent) Sign(req SignRequest) (SignResponse, error) {
 	if err := sc.check(a.cfg, obj.Payload); err != nil {
 		return SignResponse{}, refuse(ReasonSchemaInvalid, "%v", err)
 	}
+	// The institution's own permission (P2.9). Verified before the rate limiter
+	// so an unapproved caller cannot burn the limit, and spent after it so an
+	// approval is not consumed by a request the limiter then refuses.
+	var approval Approval
+	if a.approvals != nil {
+		approval, err = a.approvals.verify(req.Approval, a.cfg.InstitutionID, a.cfg.Environment,
+			string(key.Purpose()), az.RequestedBy)
+		if err != nil {
+			return SignResponse{}, err
+		}
+	}
 	if !a.limiter.allow(time.Now()) {
 		a.cfg.Logger.Error("signing rate limit reached", "mode", string(a.cfg.Mode), "ctx", string(obj.Ctx),
 			"per_minute", a.cfg.PerMinute, "per_day", a.cfg.PerDay)
 		return SignResponse{}, refuse(ReasonRateLimited, "the signing rate limit is reached")
 	}
+	if a.approvals != nil {
+		if err := a.approvals.spend(approval); err != nil {
+			return SignResponse{}, err
+		}
+	}
 
 	sig, err := key.Sign(signed)
 	if err != nil {
+		a.refundApproval(approval)
 		return SignResponse{}, fmt.Errorf("agent: sign: %w", err)
 	}
 	sum := sha256.Sum256(signed)
 	rec, err := a.log.Append(LogRecord{
 		Ctx: string(obj.Ctx), KeyID: key.KeyID(), ObjectHash: base64.RawURLEncoding.EncodeToString(sum[:]),
 		JobID: az.JobID, RequestID: az.RequestID, RequestedBy: az.RequestedBy,
+		ApprovalID: approval.ApprovalID,
 	})
 	if err != nil {
 		// A signature the log does not record is never released.
+		a.refundApproval(approval)
 		return SignResponse{}, refuse(ReasonSigningLogError, "%v", err)
 	}
 	return SignResponse{Signature: base64.RawURLEncoding.EncodeToString(sig), KeyID: key.KeyID(), AgentCounter: rec.Counter}, nil

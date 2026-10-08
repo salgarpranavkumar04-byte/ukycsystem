@@ -12,6 +12,7 @@ import (
 	"ukyc/services/api-gateway/internal/domain/biometricref"
 	"ukyc/services/api-gateway/internal/domain/consent"
 	"ukyc/services/api-gateway/internal/domain/credential"
+	"ukyc/services/api-gateway/internal/domain/custody"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/kycchange"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
@@ -26,6 +27,7 @@ import (
 	"ukyc/services/api-gateway/internal/kernel/checkpoint"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
 	"ukyc/services/api-gateway/internal/reconcile"
+	"ukyc/services/api-gateway/internal/webhook"
 )
 
 type sweeps struct {
@@ -42,10 +44,20 @@ type sweeps struct {
 	registry    *trust.Log
 	// registryCadence is the registry checkpoint policy; zero means the default.
 	registryCadence trust.CheckpointPolicy
+	// revocations notices an issuer revoking far more than it usually does.
+	revocations *credential.RevocationWatch
+	epochs      *custody.Epochs
 	// governance retires keys whose grace window has passed.
 	governance *trust.Governance
 	// propagations dispatches change notifications and closes their windows.
 	propagations *kycchange.Propagations
+	// webhooks offers the notifications an institution asked to be told about.
+	// Nil where none are configured, and the job is then not scheduled.
+	webhooks *webhook.Deliveries
+	// pushes seals and sends a delivery to a relier that asked for one (P2.2).
+	// Nil where transfers are not configured, and the job is then not
+	// scheduled — pull is always there.
+	pushes *transfer.Pushes
 	// reconciler compares the trust agent's signing log with the registry.
 	reconciler *reconcile.Runner
 	// issuer requests and advances issuance jobs, when institutions issue.
@@ -88,6 +100,8 @@ func jobs(unit time.Duration, s sweeps) []Job {
 		{Name: "block-archive", Every: 12 * unit, Run: s.archiveBlocks},
 		{Name: "block-purge", Every: 60 * unit, Run: s.purgeBlocks},
 		{Name: "material-purge", Every: 12 * unit, Run: s.purgeMaterials},
+		{Name: "material-retention-rejected", Every: 12 * unit, Run: s.settleRejectedMaterials},
+		{Name: "material-retention-elapsed", Every: 60 * unit, Run: s.expireRetainedMaterials},
 		{Name: "audit-checkpoints", Every: 6 * unit, Run: s.issueCheckpoints},
 		{Name: "idempotency-sweep", Every: 60 * unit, Run: func(ctx context.Context) (int, error) {
 			n, err := s.idempotency.Sweep(ctx, 1000)
@@ -143,6 +157,41 @@ func jobs(unit time.Duration, s sweeps) []Job {
 			Job{Name: "change-ack-window", Every: 6 * unit, Run: func(ctx context.Context) (int, error) {
 				return s.propagations.CloseWindows(ctx, s.tenants, batch)
 			}})
+	}
+	if s.webhooks != nil {
+		// P2.3: a webhook is sent from here and never from the transaction
+		// that caused it, so an endpoint that is down can never be the reason
+		// a state change rolls back. The institution can always pull.
+		all = append(all, Job{Name: "webhook-send", Every: unit, Run: func(ctx context.Context) (int, error) {
+			return s.webhooks.SendDue(ctx, s.tenants, batch)
+		}})
+	}
+	if s.pushes != nil {
+		// P2.2: queue what is eligible, then send what is due. Both run here
+		// and never in the transaction that made a delivery available, for the
+		// reason a webhook does: a relier's endpoint being down must not be why
+		// a state change rolls back. A push that never lands changes nothing —
+		// the delivery stays AVAILABLE and the relier pulls.
+		all = append(all,
+			Job{Name: "delivery-push-queue", Every: unit, Run: func(ctx context.Context) (int, error) {
+				return s.pushes.QueueDue(ctx, s.tenants, batch)
+			}},
+			Job{Name: "delivery-push", Every: unit, Run: func(ctx context.Context) (int, error) {
+				return s.pushes.PushDue(ctx, s.tenants, batch)
+			}})
+	}
+	if s.revocations != nil {
+		// TH-19. Hourly: a spike worth acting on is still worth acting on an
+		// hour later, and a detector that runs every minute is a detector
+		// whose records nobody reads.
+		all = append(all, Job{Name: "revocation-watch", Every: 60 * unit, Run: func(ctx context.Context) (int, error) {
+			return s.revocations.Check(ctx, s.tenants)
+		}})
+	}
+	if s.epochs != nil {
+		// R-18. Turning an epoch is monthly; the job runs often enough that a
+		// rewrap backlog drains in hours, not days.
+		all = append(all, Job{Name: "kek-epochs", Every: 120 * unit, Run: s.epochs.Run})
 	}
 	if s.governance != nil {
 		// RETIRING keys become RETIRED once their grace window has passed

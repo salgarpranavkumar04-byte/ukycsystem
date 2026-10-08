@@ -14,6 +14,7 @@ import (
 	"ukyc/services/api-gateway/internal/crypto/keyprovider"
 	"ukyc/services/api-gateway/internal/domain/consent"
 	"ukyc/services/api-gateway/internal/domain/credential"
+	"ukyc/services/api-gateway/internal/domain/holderdevice"
 	"ukyc/services/api-gateway/internal/domain/identityblock"
 	"ukyc/services/api-gateway/internal/domain/kycchange"
 	"ukyc/services/api-gateway/internal/domain/onboarding"
@@ -26,6 +27,7 @@ import (
 	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/checkpoint"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
+	"ukyc/services/api-gateway/internal/webhook"
 )
 
 // DB is what the read models query.
@@ -83,6 +85,17 @@ type Deps struct {
 	// Propagations is the inbox of what the institutions it relied on changed.
 	Changes      *kycchange.Changes
 	Propagations *kycchange.Propagations
+	// Devices are the holders' own device keys (P2.4). Nil on a deployment
+	// that does not offer them, where the four device routes answer
+	// DEPENDENCY_UNAVAILABLE rather than pretending.
+	Devices *holderdevice.Keys
+	// Webhooks are an institution's own endpoints (P2.3). Nil where the
+	// deployment offers none, and the routes say so.
+	Webhooks *webhook.Endpoints
+	// Evidence withdraws an institution's own findings, and ReviewTasks are
+	// the questions a withdrawal asks (P2.9, R-24).
+	Evidence    *verification.Checks
+	ReviewTasks *reliance.ReviewTasks
 }
 
 // Handlers implements the generated server interface, except the health check.

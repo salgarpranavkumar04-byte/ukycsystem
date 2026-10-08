@@ -46,6 +46,7 @@ import (
 	"ukyc/services/api-gateway/internal/kernel/outbox"
 	"ukyc/services/api-gateway/internal/ratelimit"
 	"ukyc/services/api-gateway/internal/reconcile"
+	"ukyc/services/api-gateway/internal/tracing"
 )
 
 // Settings configure a service.
@@ -60,6 +61,24 @@ type Settings struct {
 	PolicyPath string
 	// Name identifies this instance on leases and as the outbox consumer.
 	Name string
+
+	// BaoAddress, when set, moves key-encryption keys into OpenBao Transit
+	// (P2.1): the key is never read, and wrapping is something OpenBao does.
+	// Empty means the development keyring of files, which refuses ENV=prod.
+	BaoAddress string
+	// BaoToken authenticates the gateway to OpenBao.
+	BaoToken string
+	// BaoMount and BaoPrefix locate this deployment's keys inside the mount;
+	// "transit" and "ukyc" when empty.
+	BaoMount  string
+	BaoPrefix string
+
+	// HolderRPID and HolderOrigins are the holder page's WebAuthn relying
+	// party: the registrable domain, and the origins allowed to use a passkey.
+	// Both empty turns device keys off — there is no sensible default, because
+	// a passkey registered against a guessed origin is one no browser will use.
+	HolderRPID    string
+	HolderOrigins []string
 
 	// Providers and Routes add verification providers beyond the core document
 	// and duplicate checks. The gateway adds none until real adapters exist;
@@ -107,6 +126,21 @@ type Settings struct {
 
 	// JobInterval scales every timer job; zero means the defaults.
 	JobInterval time.Duration
+
+	// KEKEpoch is how long one KEK version is current, and BackupWindow how
+	// long the longest-kept backup or WAL archive lives (R-18). Zero means a
+	// 30-day epoch and a 35-day window. A KEK version is destroyed only once it
+	// is drained and BackupWindow has passed.
+	KEKEpoch     time.Duration
+	BackupWindow time.Duration
+
+	// ReviewerReadQuota and ReviewerReadWindow bound how many customers one
+	// reviewer may look at (TH-21). The defaults are a ceiling a working day
+	// does not reach and a bulk read does: 200 customers in 24 hours. An
+	// institution that needs more says so; one that is reading more than that
+	// is doing something its customers would want asked about.
+	ReviewerReadQuota  int
+	ReviewerReadWindow time.Duration
 	// Checkpoint is the audit checkpoint cadence (§30.20); zero means the
 	// design's default of every 1000 records or five minutes.
 	Checkpoint checkpoint.Policy
@@ -175,6 +209,10 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		s.Logger = slog.Default()
 	}
 
+	// The bootstrap provider reads the digest keyring and the platform's own
+	// keys, which stay on disk under SECRETS_PATH in both configurations:
+	// OpenBao holds the *data* key-encryption keys, which is where a
+	// customer's claims live.
 	bootstrap, err := keyprovider.NewLocalKeyring(s.SecretsPath, s.Env, refuse{})
 	if err != nil {
 		return nil, err
@@ -196,7 +234,34 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, err
 	}
-	keys, err := keyprovider.NewLocalKeyring(s.SecretsPath, s.Env, sink)
+	// A reviewer's allowance of customers (TH-21). Counted from the audit chain
+	// the unwrap sink above writes to, so there is one record of a read and not
+	// two that can disagree.
+	quotaPer, quotaWindow := s.ReviewerReadQuota, s.ReviewerReadWindow
+	if quotaPer <= 0 {
+		quotaPer = 200
+	}
+	if quotaWindow <= 0 {
+		quotaWindow = 24 * time.Hour
+	}
+	readQuota, err := custody.NewReadQuota(pool, quotaPer, quotaWindow)
+	if err != nil {
+		return nil, err
+	}
+	// TH-19: an issuer that revokes far more than it usually does leaves a
+	// record a human acts on. Ten in an hour, or four times its own previous
+	// hour, whichever is the higher bar.
+	revocations, err := credential.NewRevocationWatch(app, pool, time.Hour, 10, 4, s.Logger)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := s.keyProvider(sink, readQuota)
+	if err != nil {
+		return nil, err
+	}
+	// Epoch KEKs (R-18): both providers support them, so a gateway whose
+	// provider does not is a wiring fault and refuses to start.
+	epochs, err := custody.NewEpochs(pool, keys, s.KEKEpoch, s.BackupWindow)
 	if err != nil {
 		return nil, err
 	}
@@ -231,17 +296,55 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, err
 	}
+	// Webhooks (P2.3). The signing key comes from the trust agent, as the
+	// presentation-binding key does: a notification an institution cannot
+	// authenticate is one it should ignore, so an unsigned one is worse than
+	// none. Without the key the endpoints store is still built — an
+	// institution can register where it *would* be told — and the send job is
+	// simply not scheduled.
+	var webhookSigner signing.Signer
+	if trustAgent != nil {
+		signer, err := trustAgent.Signer(ctx, signing.PurposeWebhookSigning)
+		if err != nil && !errors.Is(err, agentclient.ErrNoSuchKey) {
+			return nil, fmt.Errorf("%w (webhook notifications are signed by the trust agent's "+
+				"webhook_signing key: trustctl keyring platform --purpose webhook_signing, then "+
+				"trustctl root certify --purpose webhook_signing)", err)
+		}
+		if err == nil {
+			webhookSigner = signer
+		}
+	}
+	webhookEndpoints, webhookDeliveries, err := s.webhooks(app, pool, webhookSigner)
+	if err != nil {
+		return nil, err
+	}
+
 	links, err := reliance.NewLinks(pool, digests, platformTenant, actor)
 	if err != nil {
 		return nil, err
 	}
 	links.WithRetention(5 * year)
+	// The institution's own retention period (§41.7), read from its current
+	// policy when a block ends. The set is loaded below; the closure reads it
+	// only at run time.
+	var policySet *onboarding.PolicySet
+	retentionFor := func(institutionID uuid.UUID) time.Duration {
+		if policySet == nil {
+			return 0
+		}
+		p, err := policySet.Current(institutionID)
+		if err != nil {
+			return 0
+		}
+		return p.Retention().Period
+	}
 	blocks, err := identityblock.NewBlocks(app, pool, keys, digests, actor, identityblock.Options{
 		// Institution policy that requires legal review (Phase 6); development defaults.
 		CDDInterval: map[identityblock.RiskCategory]time.Duration{
 			identityblock.RiskLow: 10 * year, identityblock.RiskMedium: 8 * year, identityblock.RiskHigh: 2 * year,
 		},
-		Retention: 5 * year,
+		Retention:    5 * year,
+		RetentionFor: retentionFor,
 	}, references.BlockDependent(), credential.BlockDependent(issuanceActor), links.BlockDependent())
 	if err != nil {
 		return nil, err
@@ -266,6 +369,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, err
 	}
+	policySet = policies
 
 	verifier, err := ovd.NewSourceDocumentVerifier(ovd.NewPGTrustList(pool), s.Env)
 	if err != nil {
@@ -302,6 +406,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		transfers    *transfer.Service
 		validator    *transfer.Validator
 		deliveries   *transfer.Deliveries
+		pushes       *transfer.Pushes
 		verifierPool *pgxpool.Pool
 		reuseEffects *reuse.Onboarding
 		router       *reliance.Router
@@ -350,6 +455,12 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		if deliveries, err = transfer.NewDeliveries(transfers, keys, validator); err != nil {
 			return nil, err
 		}
+		// Push delivery. The queue is built wherever transfers are; whether
+		// anything is ever pushed is an institution's own choice, made by
+		// registering an endpoint and an encryption key.
+		if pushes, err = transfer.NewPushes(deliveries, transfer.HTTPPushSender{}, s.RegistryID); err != nil {
+			return nil, err
+		}
 		if reconciler, err = reconcile.NewRunner(pool, s.RegistryID, trustAgent, app, platform, s.Logger); err != nil {
 			return nil, err
 		}
@@ -384,8 +495,19 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		if router, err = reliance.NewRouter(app, pool, links, actor); err != nil {
 			return nil, err
 		}
+		// A notice the router writes also announces itself, where the
+		// institution asked to be told (P2.3). The announcement says a notice
+		// is waiting and nothing about it: §8.4's coarseness would be undone
+		// by a webhook that said more than the notice does.
+		if webhookDeliveries != nil {
+			router = router.WithAnnouncer(webhookDeliveries)
+		}
 	}
 	notices, err := reliance.NewNotices(app, pool)
+	if err != nil {
+		return nil, err
+	}
+	reviewTasks, err := reliance.NewReviewTasks(app, pool)
 	if err != nil {
 		return nil, err
 	}
@@ -517,13 +639,22 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if limiter == nil {
 		limiter = ratelimit.NewValkey(nil) // counts nothing, so redeems nothing
 	}
+	// The holder's device keys (P2.4). Built only when the holder page's origin
+	// is configured: WebAuthn is bound to an origin, and guessing one would
+	// produce passkeys no browser would ever use.
+	devices, err := s.deviceKeys(app, pool, platformTenant)
+	if err != nil {
+		return nil, err
+	}
+
 	svc := &Service{
 		API: api.New(api.Deps{
 			DB: pool, Orchestrator: orch, Consents: consents, Records: records,
 			Blocks: blocks, Checkpoints: checkpoints, Source: s.Source,
 			Governance: gov, Registry: trustLog, Issuer: issuer, Statuses: statuses, Transfers: transfers,
 			Deliveries: deliveries, Notices: notices, Links: links, App: app, Changes: changes,
-			Propagations: propagations,
+			Propagations: propagations, Devices: devices, Webhooks: webhookEndpoints,
+			Evidence: checks, ReviewTasks: reviewTasks,
 		}),
 		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
 		Agents: agents, Receipts: receipts, Issuer: issuer, Statuses: statuses, Publisher: publisher,
@@ -533,9 +664,10 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	svc.jobs = jobs(s.JobInterval, sweeps{
 		pool: pool, tenants: s.Tenants, orch: orch, consents: consents, references: references, blocks: blocks,
 		materials: materials, checkpoints: checkpoints, idempotency: idem, leases: sweeper, registry: trustLog,
+		webhooks:        webhookDeliveries,
 		registryCadence: s.RegistryCheckpoint, governance: gov, reconciler: reconciler, issuer: issuer, policies: policies,
 		statuses: statuses, publisher: publisher, transfers: transfers, validator: validator, deliveries: deliveries,
-		links: links, app: app,
+		links: links, app: app, pushes: pushes, revocations: revocations, epochs: epochs,
 		propagations: propagations,
 	})
 	return svc, nil
@@ -543,6 +675,24 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 
 // Run consumes the outbox and runs the timer jobs until ctx ends.
 func (s *Service) Run(ctx context.Context) {
+	// Tracing is opt-in and is never a reason not to serve: a collector that
+	// cannot be reached is logged and the gateway carries on. Observability is
+	// not a dependency of correctness.
+	if shutdown, err := tracing.FromEnv(ctx, "api-gateway"); err != nil {
+		s.logger.ErrorContext(ctx, "tracing not started", "error_class", errorClass(err))
+	} else {
+		defer func() {
+			// A fresh context on purpose. By the time this runs ctx has been
+			// cancelled, and flushing on a cancelled context sends nothing —
+			// the traces of the shutdown itself, which are the ones an operator
+			// wants after an incident, would be the ones thrown away.
+			flush, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if err := shutdown(flush); err != nil {
+				s.logger.Error("tracing did not flush", "error_class", errorClass(err))
+			}
+		}()
+	}
 	if s.verifierPool != nil {
 		defer s.verifierPool.Close()
 	}

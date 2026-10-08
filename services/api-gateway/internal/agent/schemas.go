@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"ukyc/services/api-gateway/internal/crypto/hpke"
 	"ukyc/services/api-gateway/internal/crypto/signing"
 	"ukyc/services/api-gateway/internal/portable"
 )
@@ -32,6 +33,8 @@ var schemas = map[signing.Context]schema{
 	signing.CtxRegistryCheckpoint: {typ: "RegistryCheckpoint", modes: []Mode{ModeTrust}, check: checkRegistryCheckpoint},
 	signing.CtxAuditCheckpoint:    {typ: "AuditCheckpoint", modes: []Mode{ModeTrust}, check: checkAuditCheckpoint},
 	signing.CtxInstitutionCosign:  {typ: signing.HeaderCosign, modes: []Mode{ModeInstitution}, check: checkInstitutionCosign},
+	signing.CtxHPKEKeyBinding: {typ: signing.HeaderHPKEKeyBinding, modes: []Mode{ModeInstitution},
+		check: checkHPKEKeyBinding},
 	// A proof of possession and a continuity signature are checked against the
 	// key they name, in Sign.
 	signing.CtxKeyRegistrationPoP: {typ: signing.HeaderPoP, modes: []Mode{ModeInstitution}, check: checkPoP},
@@ -173,6 +176,39 @@ func checkInstitutionCosign(cfg Config, payload json.RawMessage) error {
 		return errors.New("agent: entry_type is not an entry type")
 	}
 	return digest32("body_digest", p.BodyDigest)
+}
+
+// checkHPKEKeyBinding checks the shape of an encryption key's binding.
+//
+// Unlike a proof of possession there is nothing here for Sign to check against
+// a key this agent holds, and that is the point: the agent is asserting a key
+// it does not hold and could not use, with the admin key that is allowed to say
+// so. An X25519 KEM key cannot sign, so it cannot speak for itself.
+func checkHPKEKeyBinding(cfg Config, payload json.RawMessage) error {
+	var p signing.HPKEKeyBindingPayload
+	if err := strict(payload, &p); err != nil {
+		return err
+	}
+	switch {
+	case !registryIDPattern.MatchString(p.RegistryID):
+		return errors.New("agent: registry_id is not a registry id")
+	case p.InstitutionID != cfg.InstitutionID:
+		return fmt.Errorf("agent: this agent binds keys for institution %s only", cfg.InstitutionID)
+	case !keyIDPattern.MatchString(p.KeyID):
+		return errors.New("agent: key_id is not a key id")
+	case p.Purpose != string(signing.PurposeHPKEEncryption):
+		return fmt.Errorf("agent: this binding is for %s keys, not %q", signing.PurposeHPKEEncryption, p.Purpose)
+	case p.KEM != hpke.KEMName:
+		return fmt.Errorf("agent: kem %q is not %s", p.KEM, hpke.KEMName)
+	case p.Environment != cfg.Environment:
+		return fmt.Errorf("agent: this agent binds keys for environment %s only", cfg.Environment)
+	case strings.TrimSpace(p.RegistryNonce) == "":
+		return errors.New("agent: a binding names its registry nonce")
+	}
+	if _, err := hpke.ParsePublicKey(p.PublicKey); err != nil {
+		return fmt.Errorf("agent: public_key: %w", err)
+	}
+	return nil
 }
 
 // checkPoP checks the shape of a proof of possession. That it names a key this

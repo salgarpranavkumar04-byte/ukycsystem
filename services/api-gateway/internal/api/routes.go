@@ -73,6 +73,7 @@ var Routes = map[string]RouteSpec{
 	"POST /api/v1/verification-sessions/{session_id}/captures":                  {Action: authz.ActionCheckSubmit, Idempotent: true, Object: true},
 	"GET /api/v1/verification-sessions/{session_id}/checks":                     {Action: authz.ActionSessionRead, Object: true},
 	"POST /api/v1/verification-sessions/{session_id}/manual-review-resolutions": {Action: authz.ActionReviewResolve, Idempotent: true, Object: true},
+	"POST /api/v1/verification-sessions/{session_id}/step-up-submissions":       {Action: authz.ActionCheckSubmit, Idempotent: true, Object: true},
 	"POST /api/v1/verification-sessions/{session_id}/cancel":                    {Action: authz.ActionSessionCancel, Idempotent: true, Object: true},
 
 	"GET /api/v1/ovds/{ovd_id}":              {Action: authz.ActionSessionRead, Object: true},
@@ -142,9 +143,21 @@ var Routes = map[string]RouteSpec{
 	"GET /api/v1/holder/sessions/current/consent":               {Holder: transfer.ScopeSelected},
 	"POST /api/v1/holder/sessions/current/consent":              {Holder: transfer.ScopeSelected, Idempotent: true},
 	"POST /api/v1/holder/sessions/current/challenges":           {Holder: transfer.ScopeSelected, Idempotent: true},
-	"POST /api/v1/holder/sessions/current/captures":             {Holder: transfer.ScopeSelected, Idempotent: true},
-	"POST /api/v1/holder/sessions/current/consent:revoke":       {Holder: transfer.ScopeVerifiedHolder, Idempotent: true},
-	"POST /api/v1/holder/sessions/current/consent:withdraw":     {Holder: transfer.ScopeVerifiedHolder, Idempotent: true},
+	// The holder's own device keys (P2.4). Enrolment needs a verified holder —
+	// a device key adds to the holder check and does not replace it (OD-25) —
+	// while a proof is given at SELECTED, before the capture, because what it
+	// approves is the disclosure.
+	"POST /api/v1/holder/sessions/current/device-keys:register": {Holder: transfer.ScopeVerifiedHolder,
+		Idempotent: true},
+	"POST /api/v1/holder/sessions/current/device-keys": {Holder: transfer.ScopeVerifiedHolder,
+		Idempotent: true},
+	"POST /api/v1/holder/sessions/current/device-assertions:challenge": {Holder: transfer.ScopeSelected,
+		Idempotent: true},
+	"POST /api/v1/holder/sessions/current/device-assertions": {Holder: transfer.ScopeSelected,
+		Idempotent: true},
+	"POST /api/v1/holder/sessions/current/captures":         {Holder: transfer.ScopeSelected, Idempotent: true},
+	"POST /api/v1/holder/sessions/current/consent:revoke":   {Holder: transfer.ScopeVerifiedHolder, Idempotent: true},
+	"POST /api/v1/holder/sessions/current/consent:withdraw": {Holder: transfer.ScopeVerifiedHolder, Idempotent: true},
 	// The holder's own history, and the one thing they can do about it.
 	"GET /api/v1/holder/sessions/current/consents": {Holder: transfer.ScopeVerifiedHolder},
 	"POST /api/v1/holder/reliance-challenges":      {Holder: transfer.ScopeVerifiedHolder, Idempotent: true},
@@ -153,9 +166,14 @@ var Routes = map[string]RouteSpec{
 
 	// §34.2 G: a relier's own reliance graph. No traversal, no counts: its own
 	// links for its own block, and one of its own links.
-	"GET /api/v1/reliance-links":                    {Action: authz.ActionLinkRead},
-	"GET /api/v1/reliance-links/{link_id}":          {Action: authz.ActionLinkRead, Object: true},
-	"POST /api/v1/reliance-links/{link_id}/suspend": {Action: authz.ActionLinkLifecycle, Idempotent: true, Object: true},
+	// An institution's own webhook endpoints (P2.3). Configuring one names a
+	// URL the platform will post to, so it is an admin act.
+	"POST /api/v1/webhook-endpoints":                       {Action: authz.ActionWebhookConfigure, Idempotent: true},
+	"GET /api/v1/webhook-endpoints":                        {Action: authz.ActionWebhookRead},
+	"POST /api/v1/webhook-endpoints/{endpoint_id}/disable": {Action: authz.ActionWebhookConfigure, Idempotent: true, Object: true},
+	"GET /api/v1/reliance-links":                           {Action: authz.ActionLinkRead},
+	"GET /api/v1/reliance-links/{link_id}":                 {Action: authz.ActionLinkRead, Object: true},
+	"POST /api/v1/reliance-links/{link_id}/suspend":        {Action: authz.ActionLinkLifecycle, Idempotent: true, Object: true},
 	"POST /api/v1/reliance-links/{link_id}/reinstate": {Action: authz.ActionLinkLifecycle, Idempotent: true,
 		Object: true},
 	"POST /api/v1/reliance-links/{link_id}/revoke": {Action: authz.ActionLinkLifecycle, Idempotent: true, Object: true},
@@ -163,6 +181,11 @@ var Routes = map[string]RouteSpec{
 	// §34.2 G: notices are pulled, and acknowledged by their recipient.
 	"GET /api/v1/notices":                          {Action: authz.ActionNoticeRead},
 	"POST /api/v1/notices/{notice_id}/acknowledge": {Action: authz.ActionNoticeAck, Idempotent: true, Object: true},
+
+	// P2.9 (R-24): withdrawing a finding, and answering what it asked.
+	"POST /api/v1/evidence/{evidence_id}/invalidate": {Action: authz.ActionEvidenceInvalidate, Idempotent: true, Object: true},
+	"GET /api/v1/review-tasks":                       {Action: authz.ActionReviewTaskRead},
+	"POST /api/v1/review-tasks/{task_id}/resolve":    {Action: authz.ActionReviewTaskResolve, Idempotent: true, Object: true},
 
 	"GET /api/v1/audit/checkpoints/latest":                        {Action: authz.ActionCheckpointRead},
 	"POST /api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge": {Action: authz.ActionCheckpointAck, Idempotent: true, Object: true},
@@ -186,32 +209,37 @@ func Protect(o ProtectOptions) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			route := httpapi.RouteFrom(r.Context())
-			spec, ok := Routes[route]
-			if !ok {
-				// A route the contract generated but nobody classified. Serving
-				// it unprotected is the failure this table exists to prevent.
-				httpapi.Write(w, r, logger, httpapi.Errorf(httpapi.CodeInternal, "this route has no protection rule"))
-				return
-			}
-			if spec.Public {
-				next.ServeHTTP(w, r)
-				return
-			}
-			if spec.IsHolder() {
-				protectHolder(o, spec, next).ServeHTTP(w, r)
-				return
-			}
-			if authn == nil || (spec.Idempotent && store == nil) {
-				httpapi.Write(w, r, logger, httpapi.Errorf(httpapi.CodeDependencyUnavailable, "the API is not configured"))
-				return
-			}
-			h := next
-			if spec.Idempotent {
-				h = httpapi.Idempotent(store, logger)(h)
-			}
-			h = httpapi.Authorize(spec.Action, logger)(h)
-			h = httpapi.Authenticate(authn, logger)(h)
-			h.ServeHTTP(w, r)
+			// Traced wraps every decision below, so a request refused by
+			// authentication is as followable as one that succeeded — the
+			// refusals are usually what an operator is looking for.
+			httpapi.Traced(route, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				spec, ok := Routes[route]
+				if !ok {
+					// A route the contract generated but nobody classified. Serving
+					// it unprotected is the failure this table exists to prevent.
+					httpapi.Write(w, r, logger, httpapi.Errorf(httpapi.CodeInternal, "this route has no protection rule"))
+					return
+				}
+				if spec.Public {
+					next.ServeHTTP(w, r)
+					return
+				}
+				if spec.IsHolder() {
+					protectHolder(o, spec, next).ServeHTTP(w, r)
+					return
+				}
+				if authn == nil || (spec.Idempotent && store == nil) {
+					httpapi.Write(w, r, logger, httpapi.Errorf(httpapi.CodeDependencyUnavailable, "the API is not configured"))
+					return
+				}
+				h := next
+				if spec.Idempotent {
+					h = httpapi.Idempotent(store, logger)(h)
+				}
+				h = httpapi.Authorize(spec.Action, logger)(h)
+				h = httpapi.Authenticate(authn, logger)(h)
+				h.ServeHTTP(w, r)
+			}), w, r)
 		})
 	}
 }

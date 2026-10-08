@@ -28,8 +28,13 @@ type LogRecord struct {
 	JobID       string `json:"job_id"`
 	RequestID   string `json:"request_id"`
 	RequestedBy string `json:"requested_by"`
-	PrevHash    string `json:"prev_hash"`
-	Hash        string `json:"hash,omitempty"`
+	// ApprovalID ties a signature to the institution approval it was taken
+	// under, so reconciliation can ask not only "did we issue this?" but
+	// "under which permission?". Omitted where the agent requires none, which
+	// leaves older records' hashes unchanged.
+	ApprovalID string `json:"approval_id,omitempty"`
+	PrevHash   string `json:"prev_hash"`
+	Hash       string `json:"hash,omitempty"`
 }
 
 // SigningLog is an append-only, hash-chained JSONL file on the agent's volume.

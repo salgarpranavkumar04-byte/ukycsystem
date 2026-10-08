@@ -237,6 +237,44 @@
           "type": "boolean"
         }
       }
+    },
+    "retention": {
+      "description": "\u00a741.7 retention schedule (P2.9). Absent, the platform defaults apply: closed and revoked blocks kept 1826 days, rejected sessions' raw material not retained. Both need legal review.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "retention_period_days": {
+          "description": "How long a closed or revoked block, with its claims and raw documents, is kept before it may be purged.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 7300
+        },
+        "retain_rejected": {
+          "description": "Whether the raw material of a session that did not verify is kept. False purges it when the session ends.",
+          "type": "boolean"
+        },
+        "rejected_retention_days": {
+          "description": "How long retained rejected-session material is kept. Required when retain_rejected is true.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 7300
+        }
+      },
+      "if": {
+        "properties": {
+          "retain_rejected": {
+            "const": true
+          }
+        },
+        "required": [
+          "retain_rejected"
+        ]
+      },
+      "then": {
+        "required": [
+          "rejected_retention_days"
+        ]
+      }
     }
   },
   "$defs": {
@@ -268,10 +306,11 @@
       ]
     },
     "notVerified": {
-      "description": "Insufficient evidence and rule outcomes can hold a session back; they can never verify it.",
+      "description": "Insufficient evidence and rule outcomes can hold a session back; they can never verify it. STEP_UP_REQUIRED asks the customer for one more thing instead of queueing them for a human (P2.5).",
       "enum": [
         "MANUAL_REVIEW",
-        "REJECTED"
+        "REJECTED",
+        "STEP_UP_REQUIRED"
       ]
     },
     "context": {
@@ -370,6 +409,19 @@
             "use_score": {
               "description": "Policy v1 decides from gates and evidence only (\u00a727.7).",
               "const": false
+            },
+            "weights": {
+              "description": "Feature weights in parts per million, summing to 1000000. Integers, for the same reason feature values are: a float has more than one encoding, and NaN or infinity must be unrepresentable rather than merely rejected. Validated at load and consumed by no engine in Phase 2.",
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1000000
+              },
+              "propertyNames": {
+                "pattern": "^[a-z][a-z0-9_]*$"
+              }
             }
           }
         },
@@ -389,6 +441,21 @@
             "four_eyes": {
               "type": "boolean"
             }
+          }
+        },
+        "precedence": {
+          "description": "Outcomes ranked strictest first, for when two rules fire and disagree (P2.6). Absent, outcomes rank by severity, which is what policy v1 did. It must rank every outcome: a partial ranking leaves a conflict to be settled by accident. P2.5 added STEP_UP_REQUIRED, so a policy that declared a precedence must now rank four.",
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "REJECTED",
+              "MANUAL_REVIEW",
+              "STEP_UP_REQUIRED",
+              "VERIFIED"
+            ]
           }
         }
       }

@@ -475,7 +475,8 @@ func TestPlatformKeysCannotSignCredentialsOrStatusLists(t *testing.T) {
 	// The separation the whole trust story rests on: a compromised trust log
 	// can mis-state what was logged, but cannot mint a credential that verifies
 	// as an institution's.
-	platform := []Purpose{PurposeRegistryOps, PurposeTrustLog, PurposePresentationBinding, PurposeTrustRoot}
+	platform := []Purpose{PurposeRegistryOps, PurposeTrustLog, PurposePresentationBinding, PurposeTrustRoot,
+		PurposeWebhookSigning}
 	institution := []Context{CtxCredential, CtxStatusList}
 
 	for _, p := range platform {
@@ -492,6 +493,7 @@ func TestEveryDeclaredContextIsReachableAndKnown(t *testing.T) {
 		CtxCredential, CtxStatusList, CtxKeyRegistrationPoP, CtxKeyContinuity, CtxInstitutionCosign,
 		CtxRegistryEntry, CtxRegistryCheckpoint, CtxAuditCheckpoint, CtxIssuanceReceipt,
 		CtxPresentationReceipt, CtxRootCertification, CtxSourceDocument, CtxProviderResponse,
+		CtxWebhookNotification, CtxSigningApproval, CtxHPKEKeyBinding,
 	}
 	known := map[Context]bool{}
 	for _, c := range Contexts() {
@@ -527,5 +529,37 @@ func TestOnlyEd25519IsAllowed(t *testing.T) {
 		if a.Allowed() {
 			t.Errorf("algorithm %q is in the allowlist; Phase 1 allows only Ed25519", a)
 		}
+	}
+}
+
+// An encryption key is a KEM key: it makes no signatures. The table says so by
+// listing no contexts for it, so this holds without anybody maintaining a
+// denylist — and it must keep holding as contexts are added.
+func TestAnEncryptionKeySignsNothing(t *testing.T) {
+	if !PurposeHPKEEncryption.Known() {
+		t.Fatal("hpke_encryption must be a known purpose; the registry stores it")
+	}
+	if got := PurposeHPKEEncryption.Contexts(); len(got) != 0 {
+		t.Fatalf("hpke_encryption may sign %v; it may sign nothing", got)
+	}
+	for _, c := range Contexts() {
+		if PurposeHPKEEncryption.Allows(c) {
+			t.Errorf("an encryption key was allowed to sign %s", c)
+		}
+	}
+}
+
+// The binding is an admin act, because the key it describes cannot speak for
+// itself.
+func TestAnEncryptionKeyBindingIsSignedByTheAdminKey(t *testing.T) {
+	p, ok := PurposeFor(CtxHPKEKeyBinding)
+	if !ok {
+		t.Fatal("the hpke key binding has no signing purpose")
+	}
+	if p != PurposeInstitutionAdmin {
+		t.Fatalf("the hpke key binding is signed by %s, want %s", p, PurposeInstitutionAdmin)
+	}
+	if PurposeHPKEEncryption.Allows(CtxHPKEKeyBinding) {
+		t.Fatal("an encryption key signed its own binding, which is the thing it cannot do")
 	}
 }
