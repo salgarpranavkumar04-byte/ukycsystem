@@ -80,7 +80,7 @@ func (b *Blocks) ReadClaims(ctx context.Context, tenantID, blockID uuid.UUID, ve
 		return Claims{}, fsm.NotFound("identity block %s has no version %d", blockID, versionNo)
 	case err != nil:
 		return Claims{}, fmt.Errorf("identityblock: load version: %w", err)
-	case mode == CustodyInstitution:
+	case mode == CustodyInstitution || b.shredded(ctx, inst, blockID, versionNo):
 		return b.claimsFromInstitution(ctx, inst, blockID, versionNo)
 	}
 	var (

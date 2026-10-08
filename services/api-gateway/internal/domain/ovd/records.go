@@ -201,7 +201,7 @@ func (r *Records) Receive(ctx context.Context, req ReceiveRequest) (uuid.UUID, e
 func (r *Records) ReadClaims(ctx context.Context, tenantID, ovdID uuid.UUID, authz keyprovider.DecryptAuthorization) (Claims, error) {
 	if mode, inst, err := r.institutionRecord(ctx, tenantID, ovdID); err != nil {
 		return Claims{}, err
-	} else if mode == CustodyInstitution {
+	} else if mode == CustodyInstitution || r.shredded(ctx, inst, ovdID) {
 		return r.claimsFromInstitution(ctx, inst, ovdID)
 	}
 	var (

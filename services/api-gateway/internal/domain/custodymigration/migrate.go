@@ -14,6 +14,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -296,7 +297,143 @@ func (m *Migrator) Sweep(ctx context.Context) (int, error) {
 		if err != nil {
 			return moved, err
 		}
+		if _, err := m.Shred(ctx, r.tenant, r.inst); err != nil {
+			return moved, err
+		}
 		moved += rep.Credentials.Imported + rep.DocumentClaims + rep.SourceDocuments + rep.BlockVersions
 	}
 	return moved, nil
+}
+
+// Shred destroys uKYC's copy of every record of an institution whose move is
+// complete and whose grace is over (Phase 2B step 13). The institution's copy
+// is read back and checked against the recorded digest first; only then is
+// uKYC's destroyed — an encrypted copy by destroying its data key, so the
+// ciphertext left in append-only rows is unreadable for good; a document's
+// raw material by purging it; a credential's plaintext bytes by removing them
+// (the row then says the institution holds it). A record that cannot be
+// destroyed — a document under legal hold — stays SHRED_ELIGIBLE with the
+// reason. Reads of a shredded record go to the institution's node.
+func (m *Migrator) Shred(ctx context.Context, tenantID, institutionID uuid.UUID) (int, error) {
+	rows, err := m.db.Query(ctx, `SELECT object_kind, object_id, source_digest FROM custody_migrations
+		WHERE institution_id = $1 AND state = 'SHRED_ELIGIBLE' ORDER BY object_kind, object_id`, institutionID)
+	if err != nil {
+		return 0, err
+	}
+	type eligible struct {
+		kind, id string
+		digest   []byte
+	}
+	var all []eligible
+	for rows.Next() {
+		var e eligible
+		if err := rows.Scan(&e.kind, &e.id, &e.digest); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		all = append(all, e)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	shredded := 0
+	for _, e := range all {
+		err := m.shredOne(ctx, tenantID, institutionID, e.kind, e.id, e.digest)
+		if err != nil {
+			_, _ = m.db.Exec(ctx, `UPDATE custody_migrations SET last_error = $4
+				WHERE institution_id = $1 AND object_kind = $2 AND object_id = $3`, institutionID, e.kind, e.id,
+				"shred: "+err.Error())
+			continue
+		}
+		if _, err := m.db.Exec(ctx, `UPDATE custody_migrations SET state = 'SHREDDED', shredded_at = now(), last_error = NULL
+			WHERE institution_id = $1 AND object_kind = $2 AND object_id = $3 AND state = 'SHRED_ELIGIBLE'`,
+			institutionID, e.kind, e.id); err != nil {
+			return shredded, err
+		}
+		shredded++
+	}
+	return shredded, nil
+}
+
+func (m *Migrator) shredOne(ctx context.Context, tenantID, inst uuid.UUID, kind, id string, digest []byte) error {
+	// The institution's copy first: never destroy ours on the strength of a
+	// copy that is not there.
+	storeKind := map[string]institution.Kind{"credential": institution.KindCredential,
+		objectDocumentClaims: institution.KindDocumentClaims, objectSourceDocument: institution.KindSourceDocument,
+		objectBlockClaims: institution.KindBlockClaims}[kind]
+	if storeKind == "" {
+		return fmt.Errorf("unknown object kind %q", kind)
+	}
+	held, err := m.store.Get(ctx, inst, storeKind, id)
+	if err != nil {
+		return fmt.Errorf("the institution's copy: %w", err)
+	}
+	body := held
+	if kind == "credential" || kind == objectSourceDocument {
+		body = institution.SignedBytesOf(held)
+	}
+	if sum := sha256.Sum256(body); !bytes.Equal(sum[:], digest) {
+		return errors.New("the institution's copy does not match the recorded digest")
+	}
+
+	destroyKey := func(query string, args ...any) error {
+		tag, err := m.db.Exec(ctx, `UPDATE wrapped_deks SET destroyed_at = now(), wrapped_key = ''::bytea
+			WHERE destroyed_at IS NULL AND dek_id = (`+query+`)`, args...)
+		if err == nil && tag.RowsAffected() == 0 {
+			var destroyed bool
+			if err := m.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM wrapped_deks WHERE destroyed_at IS NOT NULL
+				AND dek_id = (`+query+`))`, args...).Scan(&destroyed); err != nil {
+				return err
+			}
+			if !destroyed {
+				return errors.New("no data key to destroy")
+			}
+		}
+		return err
+	}
+	switch kind {
+	case objectDocumentClaims:
+		return destroyKey(`SELECT claims_dek_id FROM ovd_records WHERE ovd_id = $1::uuid AND institution_id = $2`, id, inst)
+	case objectBlockClaims:
+		blockPart, versionPart, _ := strings.Cut(id, ":")
+		return destroyKey(`SELECT claims_dek_id FROM identity_block_versions
+			WHERE block_id = $1::uuid AND version_no = $2::int AND institution_id = $3`, blockPart, versionPart, inst)
+	case objectSourceDocument:
+		var material uuid.UUID
+		var state string
+		if err := m.db.QueryRow(ctx, `SELECT m.material_id, m.state FROM ovd_records o
+			JOIN raw_document_materials m ON m.material_id = o.material_id WHERE o.ovd_id = $1::uuid AND o.institution_id = $2`,
+			id, inst).Scan(&material, &state); err != nil {
+			return fmt.Errorf("the document's material: %w", err)
+		}
+		if state == string(ovd.MaterialPurged) {
+			return nil
+		}
+		if state != string(ovd.MaterialPurgePending) {
+			if err := m.materials.SchedulePurge(ctx, tenantID, material, "custody-shred:"+id); err != nil {
+				return err
+			}
+		}
+		return m.materials.Purge(ctx, tenantID, material, "custody-shred-purge:"+id)
+	default: // credential
+		var cred credential.HeldCredential
+		if err := json.Unmarshal(held, &cred); err != nil {
+			return err
+		}
+		names, err := credential.ClaimNames(cred.SignedBytes)
+		if err != nil {
+			return err
+		}
+		// The job first, keeping the claim names a KYC change needs, then the
+		// credential: never a credential with neither bytes nor names.
+		if _, err := m.db.Exec(ctx, `UPDATE issuance_jobs SET signing_object = NULL, signature = NULL, claim_names = $2,
+			handed_off_at = now() WHERE issuance_job_id = (SELECT issuance_job_id FROM credentials WHERE credential_id = $1::uuid)
+			AND handed_off_at IS NULL`, id, names); err != nil {
+			return fmt.Errorf("the issuance job: %w", err)
+		}
+		_, err = m.db.Exec(ctx, `UPDATE credentials SET signed_bytes = NULL, custody_mode = 'INSTITUTION'
+			WHERE credential_id = $1::uuid AND institution_id = $2 AND custody_mode = 'PLATFORM_LEGACY'`, id, inst)
+		return err
+	}
 }

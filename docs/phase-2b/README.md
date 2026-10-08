@@ -50,7 +50,7 @@ The plan's §23, in order. Each step leaves the system working and legacy record
 | 10 | KYC change propagation via brokered release | done `aefdd49` — notices on replace/suspend/revoke; the successor released by the issuer's node to a fresh one-time key under the original consent; change receipt (`ukyc/change-receipt/v1`); `verifier.VerifyChange`; `/api/v1/reuse-notices` |
 | 11 | Holder flows frozen | done `3204153` |
 | 12 | Historical export | done `45ad3a5` — credentials, document claims, government-signed documents and block claims; decrypted once under `CUSTODY_MIGRATION`, imported, read back, compared, held for grace; requested by the operator, run by the core |
-| 13 | Crypto-shred migrated copies; retire legacy writers | **product-owner decision** — marks `SHRED_ELIGIBLE` after grace; destroying the legacy copies (and retiring the platform-custody writers) is not built: the rows are immutable by trigger, and destroying history contradicts "no destructive changes to historical records" unless the owner decides otherwise |
+| 13 | Crypto-shred migrated copies; retire legacy writers | done — product-owner decision 2026-10-09 ("you can delete the not in use parts"). After grace, with the institution's copy re-checked against the recorded digest: claims' data keys destroyed (ciphertext in append-only rows unreadable), document material purged (a legal hold blocks it), a credential's bytes removed and the row marked institution-held (000060 permits exactly that transition). Reads route to the node. Platform-custody writers remain only for deployments without institution nodes |
 
 ## Built on 2026-10-08, and what is not
 

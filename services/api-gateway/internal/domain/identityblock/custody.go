@@ -145,3 +145,13 @@ func (b *Blocks) claimsFromInstitution(ctx context.Context, institutionID, block
 	}
 	return c, nil
 }
+
+// shredded reports whether a legacy version's claims were moved to its
+// institution and uKYC's copy destroyed (Phase 2B step 13).
+func (b *Blocks) shredded(ctx context.Context, institutionID, blockID uuid.UUID, versionNo int) bool {
+	var done bool
+	_ = b.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM custody_migrations WHERE institution_id = $1
+		AND object_kind = 'block_claims' AND object_id = $2 AND state = 'SHREDDED')`, institutionID,
+		blockClaimsID(blockID, versionNo)).Scan(&done)
+	return done
+}

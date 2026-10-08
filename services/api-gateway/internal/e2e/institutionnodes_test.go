@@ -25,6 +25,7 @@ import (
 
 	"ukyc/services/api-gateway/internal/crypto/envelope"
 	"ukyc/services/api-gateway/internal/crypto/hpke"
+	"ukyc/services/api-gateway/internal/crypto/keyprovider"
 	"ukyc/services/api-gateway/internal/crypto/signing"
 	"ukyc/services/api-gateway/internal/domain/credential"
 	"ukyc/services/api-gateway/internal/domain/custodymigration"
@@ -350,8 +351,8 @@ func TestInstitutionNodes(t *testing.T) {
 		if failed != 0 || graced < 4 {
 			t.Fatalf("custody_migrations: %d failed, %d moved", failed, graced)
 		}
-		// The legacy claims are still readable by the platform during and after
-		// grace: nothing was rewritten.
+		// During grace the legacy claims are still uKYC's to read: nothing was
+		// rewritten by the move.
 		var legacyCT int
 		must(t, s.Pool.QueryRow(ctx, `SELECT count(*) FROM identity_block_versions WHERE institution_id = $1
 			AND custody_mode = 'PLATFORM_LEGACY' AND claims_ct IS NOT NULL`, lt.InstitutionID).Scan(&legacyCT))
@@ -364,6 +365,45 @@ func TestInstitutionNodes(t *testing.T) {
 			legacyCred).Scan(&mode, &held))
 		if mode != "PLATFORM_LEGACY" || !held {
 			t.Fatalf("the legacy record changed: %s %v", mode, held)
+		}
+
+		// Step 13 — after grace, uKYC's copies are destroyed: the credential's
+		// bytes removed, the claims' data keys and the document's material
+		// shredded. The records still read, from the institution's node.
+		shredded, err := migrator.Shred(ctx, lt.ID, lt.InstitutionID)
+		must(t, err)
+		if shredded < 4 {
+			t.Fatalf("shredded %d records", shredded)
+		}
+		must(t, s.Pool.QueryRow(ctx, `SELECT custody_mode, signed_bytes IS NOT NULL FROM credentials WHERE credential_id = $1`,
+			legacyCred).Scan(&mode, &held))
+		if mode != "INSTITUTION" || held {
+			t.Fatalf("after shredding the credential is %s, bytes %v", mode, held)
+		}
+		var liveKeys, jobBytes int
+		must(t, s.Pool.QueryRow(ctx, `SELECT count(*) FROM wrapped_deks w WHERE w.destroyed_at IS NULL AND w.dek_id IN (
+			SELECT claims_dek_id FROM ovd_records WHERE institution_id = $1
+			UNION SELECT claims_dek_id FROM identity_block_versions WHERE institution_id = $1
+			UNION SELECT m.dek_id FROM raw_document_materials m JOIN ovd_records o ON o.material_id = m.material_id
+			 WHERE o.institution_id = $1)`, lt.InstitutionID).Scan(&liveKeys))
+		must(t, s.Pool.QueryRow(ctx, `SELECT count(*) FROM issuance_jobs WHERE institution_id = $1
+			AND (signing_object IS NOT NULL OR signature IS NOT NULL)`, lt.InstitutionID).Scan(&jobBytes))
+		if liveKeys != 0 || jobBytes != 0 {
+			t.Fatalf("after shredding: %d live data keys, %d jobs keeping bytes", liveKeys, jobBytes)
+		}
+		var ovdID, blockID uuid.UUID
+		must(t, s.Pool.QueryRow(ctx, `SELECT o.ovd_id, v.block_id FROM ovd_records o, identity_block_versions v
+			WHERE o.institution_id = $1 AND v.institution_id = $1 LIMIT 1`, lt.InstitutionID).Scan(&ovdID, &blockID))
+		authz := keyprovider.DecryptAuthorization{Principal: "prin_reviewer", PrincipalKind: keyprovider.KindInstitution,
+			InstitutionID: lt.InstitutionID.String(), PurposeOfUse: keyprovider.UseCDDReview, BasisRef: "drill"}
+		if c, err := legacy.Records.WithCustody(s.Institutions).ReadClaims(ctx, lt.ID, ovdID, authz); err != nil || c.SubjectToken == "" {
+			t.Fatalf("a shredded document no longer reads: %v", err)
+		}
+		if _, err := legacy.Blocks.WithCustody(s.Institutions).ReadClaims(ctx, lt.ID, blockID, 1, authz); err != nil {
+			t.Fatalf("a shredded block version no longer reads: %v", err)
+		}
+		if _, err := legacy.Records.ReadClaims(ctx, lt.ID, ovdID, authz); err == nil {
+			t.Fatal("uKYC's own copy of a shredded document still opens")
 		}
 	})
 	t.Run("governance", func(t *testing.T) {
