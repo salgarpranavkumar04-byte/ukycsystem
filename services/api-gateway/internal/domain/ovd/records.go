@@ -18,6 +18,7 @@ import (
 	"ukyc/services/api-gateway/internal/crypto/envelope"
 	"ukyc/services/api-gateway/internal/crypto/keyprovider"
 	"ukyc/services/api-gateway/internal/domain/verification"
+	"ukyc/services/api-gateway/internal/institution"
 	"ukyc/services/api-gateway/internal/kernel/applier"
 	"ukyc/services/api-gateway/internal/kernel/fsm"
 )
@@ -42,6 +43,8 @@ type Records struct {
 	digests   *digest.Keyring
 	materials *Materials
 	actorID   string
+	// custody, when set, is where new documents go (Phase 2B, ADR-028).
+	custody institution.Store
 }
 
 // NewRecords builds the service.
@@ -85,6 +88,9 @@ func (r *Records) Receive(ctx context.Context, req ReceiveRequest) (uuid.UUID, e
 	claims, err := ParseClaims(req.Document)
 	if err != nil {
 		return uuid.Nil, err
+	}
+	if r.custody != nil {
+		return r.receiveIntoInstitution(ctx, req, claims)
 	}
 
 	wire, err := json.Marshal(req.Document)
@@ -193,6 +199,11 @@ func (r *Records) Receive(ctx context.Context, req ReceiveRequest) (uuid.UUID, e
 
 // ReadClaims decrypts a record's claims under an explicit purpose of use.
 func (r *Records) ReadClaims(ctx context.Context, tenantID, ovdID uuid.UUID, authz keyprovider.DecryptAuthorization) (Claims, error) {
+	if mode, inst, err := r.institutionRecord(ctx, tenantID, ovdID); err != nil {
+		return Claims{}, err
+	} else if mode == CustodyInstitution {
+		return r.claimsFromInstitution(ctx, inst, ovdID)
+	}
 	var (
 		institutionID uuid.UUID
 		sealedBytes   []byte

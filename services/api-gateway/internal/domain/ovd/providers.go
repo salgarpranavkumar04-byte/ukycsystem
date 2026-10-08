@@ -13,6 +13,7 @@ import (
 
 	"ukyc/services/api-gateway/internal/crypto/keyprovider"
 	"ukyc/services/api-gateway/internal/domain/verification"
+	"ukyc/services/api-gateway/internal/institution"
 )
 
 // The document stage's three checks (§11.3), as providers the check worker
@@ -113,6 +114,15 @@ type SignatureProvider struct {
 	materials *Materials
 	verifier  *SourceDocumentVerifier
 	principal string
+	custody   institution.Store
+}
+
+// WithCustody returns a provider that reads documents in institution custody
+// back from the institution's store.
+func (p *SignatureProvider) WithCustody(store institution.Store) *SignatureProvider {
+	out := *p
+	out.custody = store
+	return &out
 }
 
 // NewSignatureProvider builds the provider.
@@ -139,7 +149,14 @@ func (p *SignatureProvider) Evaluate(ctx context.Context, req verification.Provi
 		return verification.Finding{}, err
 	}
 
-	raw, err := p.materials.ReadAll(ctx, row.tenantID, row.materialID, serviceAuthz(p.principal, row, req))
+	var raw []byte
+	if row.materialID == uuid.Nil && p.custody != nil {
+		// Institution custody: read the government-signed document back from
+		// the institution's store for the length of this check.
+		raw, err = p.custody.Get(ctx, row.institutionID, institution.KindSourceDocument, req.SubjectRef)
+	} else {
+		raw, err = p.materials.ReadAll(ctx, row.tenantID, row.materialID, serviceAuthz(p.principal, row, req))
+	}
 	if errors.Is(err, ErrPurged) {
 		return verification.Finding{}, verification.Permanent(err)
 	}

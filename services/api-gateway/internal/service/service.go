@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"ukyc/services/api-gateway/internal/institution"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -126,6 +127,10 @@ type Settings struct {
 
 	// JobInterval scales every timer job; zero means the defaults.
 	JobInterval time.Duration
+
+	// Institutions, when set, is where new documents, claims and credentials
+	// go: institution custody (Phase 2B, ADR-028). Nil keeps platform custody.
+	Institutions institution.Store
 
 	// KEKEpoch is how long one KEK version is current, and BackupWindow how
 	// long the longest-kept backup or WAL archive lives (R-18). Zero means a
@@ -279,6 +284,9 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, err
 	}
+	if s.Institutions != nil {
+		records = records.WithCustody(s.Institutions)
+	}
 	checks, err := verification.NewChecks(app, pool, digests, actor)
 	if err != nil {
 		return nil, err
@@ -349,6 +357,9 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, err
 	}
+	if s.Institutions != nil {
+		blocks = blocks.WithCustody(s.Institutions)
+	}
 	consents, err := consent.NewConsents(app, pool, actor, references.ConsentDependent(), credential.ConsentDependent(issuanceActor))
 	if err != nil {
 		return nil, err
@@ -378,6 +389,9 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	signature, err := ovd.NewSignatureProvider(pool, materials, verifier, actor)
 	if err != nil {
 		return nil, err
+	}
+	if s.Institutions != nil {
+		signature = signature.WithCustody(s.Institutions)
 	}
 	integrity, err := ovd.NewIntegrityProvider(pool, records, actor)
 	if err != nil {
@@ -583,6 +597,9 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			Env: s.Env, RegistryID: s.RegistryID, ActorID: issuanceActor, Name: s.Name,
 		}); err != nil {
 			return nil, err
+		}
+		if s.Institutions != nil {
+			issuer = issuer.WithCustody(s.Institutions)
 		}
 		if publisher, err = credential.NewPublisher(app, pool, agentSigners{agents: agents}, trustLog, credential.PublisherOptions{
 			RegistryID: s.RegistryID,

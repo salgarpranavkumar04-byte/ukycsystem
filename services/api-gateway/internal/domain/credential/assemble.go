@@ -201,8 +201,26 @@ func (is *Issuer) assemble(ctx context.Context, j job) error {
 
 	credentialID := uuid.New()
 	payload.CredentialID = credentialID.String()
-	sealed, wrapped, err := is.seal(ctx, j, openings)
-	if err != nil {
+	// The anchor this credential is issued from: the block version's digest,
+	// when the version was written as an anchor (ADR-029).
+	var anchor []byte
+	if err := is.db.QueryRow(ctx, `
+		SELECT version_digest FROM identity_block_versions WHERE block_id = $1 AND version_no = $2`,
+		j.block, j.blockVersion).Scan(&anchor); err != nil {
+		return fmt.Errorf("credential: read the block's anchor: %w", err)
+	}
+	if len(anchor) == sha256.Size {
+		payload.AnchorCommitment = base64.RawURLEncoding.EncodeToString(anchor)
+	}
+	var (
+		sealed  []byte
+		wrapped keyprovider.WrappedDEK
+	)
+	if is.custody != nil {
+		if err := is.putOpenings(ctx, j, credentialID.String(), openings); err != nil {
+			return err
+		}
+	} else if sealed, wrapped, err = is.seal(ctx, j, openings); err != nil {
 		return err
 	}
 
@@ -224,16 +242,18 @@ func (is *Issuer) assemble(ctx context.Context, j job) error {
 		}
 		digest := sha256.Sum256(signed)
 
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO wrapped_deks (dek_id, owner_institution_id, purpose, kek_id, kek_version, wrap_nonce, wrapped_key)
-			VALUES ($1,$2,$3,$4,$5,$6,$7)`, wrapped.DEKID, j.institution, string(wrapped.Purpose), wrapped.KEKID,
-			wrapped.KEKVersion, wrapped.WrapNonce, wrapped.WrappedKey); err != nil {
-			return fmt.Errorf("credential: record the disclosure key: %w", err)
-		}
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO credential_disclosures (issuance_job_id, credential_id, tenant_id, disclosures_ct, dek_id)
-			VALUES ($1,$2,$3,$4,$5)`, j.id, credentialID, j.tenant, sealed, wrapped.DEKID); err != nil {
-			return fmt.Errorf("credential: record disclosures: %w", err)
+		if is.custody == nil {
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO wrapped_deks (dek_id, owner_institution_id, purpose, kek_id, kek_version, wrap_nonce, wrapped_key)
+				VALUES ($1,$2,$3,$4,$5,$6,$7)`, wrapped.DEKID, j.institution, string(wrapped.Purpose), wrapped.KEKID,
+				wrapped.KEKVersion, wrapped.WrapNonce, wrapped.WrappedKey); err != nil {
+				return fmt.Errorf("credential: record the disclosure key: %w", err)
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO credential_disclosures (issuance_job_id, credential_id, tenant_id, disclosures_ct, dek_id)
+				VALUES ($1,$2,$3,$4,$5)`, j.id, credentialID, j.tenant, sealed, wrapped.DEKID); err != nil {
+				return fmt.Errorf("credential: record disclosures: %w", err)
+			}
 		}
 		for i, d := range docs {
 			c, _ := decodeDigest(payload.DocumentCommitments[i])

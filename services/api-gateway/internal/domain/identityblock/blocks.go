@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"ukyc/services/api-gateway/internal/institution"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -98,6 +99,8 @@ type Blocks struct {
 	actorID    string
 	opts       Options
 	dependents []Dependent
+	// custody, when set, is where new versions' claims go (Phase 2B, ADR-029).
+	custody institution.Store
 }
 
 // NewBlocks builds the service.
@@ -294,8 +297,15 @@ func (b *Blocks) writeVersion(ctx context.Context, req VersionRequest, trigger f
 		return 0, false, fmt.Errorf("identityblock: encode fingerprints: %w", err)
 	}
 
-	sealed, wrapped, err := b.seal(ctx, req, claims, versionNo)
-	if err != nil {
+	var (
+		sealed  []byte
+		wrapped keyprovider.WrappedDEK
+	)
+	if b.custody != nil {
+		if err := b.putClaims(ctx, req, claims, versionNo); err != nil {
+			return 0, false, err
+		}
+	} else if sealed, wrapped, err = b.seal(ctx, req, claims, versionNo); err != nil {
 		return 0, false, err
 	}
 
@@ -327,6 +337,25 @@ func (b *Blocks) writeVersion(ctx context.Context, req VersionRequest, trigger f
 					UPDATE identity_blocks SET cdd_due_at = now() + make_interval(secs => $1)
 					 WHERE block_id = $2`, interval.Seconds(), req.BlockID); err != nil {
 					return fmt.Errorf("identityblock: set CDD due date: %w", err)
+				}
+				if b.custody != nil {
+					digest, docs, err := versionDigest(ctx, tx, req, versionNo, claims, fingerprints)
+					if err != nil {
+						return err
+					}
+					if _, err := tx.Exec(ctx, `
+						INSERT INTO identity_block_versions (block_id, version_no, tenant_id, institution_id,
+							claim_names, claim_schema_version, claim_fingerprints, fingerprint_key_version,
+							source_session_id, source_decision_id, ovd_record_ids, evidence_ids, material_change,
+							changed_claim_names, custody_mode, version_digest, source_document_digests)
+						VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+						req.BlockID, versionNo, req.TenantID, req.InstitutionID, claims.Names(), ClaimSchemaV1,
+						fingerprintJSON, fingerprints.KeyVersion, req.SessionID, req.DecisionID,
+						orEmpty(req.OVDRecordIDs), orEmpty(req.EvidenceIDs), material, changed, CustodyInstitution,
+						digest, docs); err != nil {
+						return fmt.Errorf("identityblock: insert anchor version: %w", err)
+					}
+					return nil
 				}
 				if _, err := tx.Exec(ctx, `
 					INSERT INTO wrapped_deks (dek_id, owner_institution_id, purpose, kek_id, kek_version, wrap_nonce, wrapped_key)

@@ -134,6 +134,15 @@ type StoredReceipt struct {
 func (is *Issuer) complete(ctx context.Context, j job, rec trust.Receipt) error {
 	receipt := StoredReceipt{SignedBytes: base64.RawURLEncoding.EncodeToString(rec.SignedBytes),
 		Sig: base64.RawURLEncoding.EncodeToString(rec.Signature), KeyID: rec.KeyID, LogSeq: rec.Payload.LogSeq}
+	// In institution custody the issuer receives the signed credential before
+	// uKYC records it, so a credential row never names bytes nobody holds.
+	custody, signedBytes := CustodyPlatform, j.signingObject
+	if is.custody != nil {
+		if err := is.putCredential(ctx, j, receipt); err != nil {
+			return err
+		}
+		custody, signedBytes = CustodyInstitution, nil
+	}
 	return is.app.RunUnit(ctx, func(ctx context.Context, u *applier.Unit) error {
 		refs := []applier.LockRef{jobLock(j), identityblock.LockRef(j.tenant, j.block)}
 		if j.supersedes != uuid.Nil {
@@ -181,15 +190,15 @@ func (is *Issuer) complete(ctx context.Context, j job, rec trust.Receipt) error 
 					INSERT INTO credentials (credential_id, tenant_id, institution_id, issuance_job_id, lineage_id, supersedes,
 						block_id, block_version, session_id, decision_id, policy_version, signed_bytes, signature, receipt,
 						credential_digest, key_id, receipt_log_seq, status_list_id, status_index, valid_until, state,
-						holder_reference_id, lineage_seq)
+						holder_reference_id, custody_mode, lineage_seq)
 					-- The lineage's next place, read from the predecessor this
 					-- credential names: the database refuses any other number
 					-- (18 §A.2 rule 3), and nothing here reads a clock.
-					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,
+					VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,
 						coalesce((SELECT lineage_seq + 1 FROM credentials WHERE credential_id = $6), 1))`,
 					j.credentialID, j.tenant, j.institution, j.id, j.lineageID, supersedes, j.block, j.blockVersion, j.session,
-					j.decision, j.policyVersion, j.signingObject, j.signature, receipt, j.digest, j.keyID, rec.Payload.LogSeq,
-					j.statusListID, j.statusIndex, j.validUntil, string(state), j.holderReference)
+					j.decision, j.policyVersion, signedBytes, j.signature, receipt, j.digest, j.keyID, rec.Payload.LogSeq,
+					j.statusListID, j.statusIndex, j.validUntil, string(state), j.holderReference, custody)
 				if err != nil {
 					return fmt.Errorf("credential: insert credential: %w", err)
 				}

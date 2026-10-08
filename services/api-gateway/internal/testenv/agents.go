@@ -90,6 +90,9 @@ func (s *Stack) Issuing(t testing.TB) *Agents {
 		MaxAttempts: 3, BackoffBase: time.Millisecond, BackoffMax: time.Millisecond,
 	})
 	must(t, err)
+	if s.Institutions != nil {
+		s.Issuer = s.Issuer.WithCustody(s.Institutions)
+	}
 	s.Publisher, err = credential.NewPublisher(s.App, s.Pool, agents, s.Registry, credential.PublisherOptions{RegistryID: s.Registry.RegistryID()})
 	must(t, err)
 	// A change re-issues through the same issuer that signed in the first place,

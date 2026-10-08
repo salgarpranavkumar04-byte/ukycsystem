@@ -21,6 +21,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"ukyc/services/api-gateway/internal/institution"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -130,10 +131,22 @@ type Stack struct {
 	// startedAt is when this stack was built: what the database held before it
 	// belongs to another test.
 	startedAt time.Time
+	// Institutions holds new documents, claims and credentials when the stack
+	// was built WithInstitutionCustody (Phase 2B); nil means platform custody.
+	Institutions *institution.Mock
+}
+
+// Option configures a stack.
+type Option func(*Stack)
+
+// WithInstitutionCustody builds a stack whose institutions hold their own
+// documents, claims and credentials (ADR-028).
+func WithInstitutionCustody() Option {
+	return func(s *Stack) { s.Institutions = institution.NewMock(institution.AuthorizationKey{}) }
 }
 
 // New builds a stack, or skips the test when no database is configured.
-func New(t testing.TB) *Stack {
+func New(t testing.TB, opts ...Option) *Stack {
 	t.Helper()
 	dsn := os.Getenv("APP_DSN")
 	if dsn == "" {
@@ -147,6 +160,9 @@ func New(t testing.TB) *Stack {
 	}
 
 	s := &Stack{Pool: pool, Script: &Script{answers: map[string]Answer{}}}
+	for _, o := range opts {
+		o(s)
+	}
 	must(t, pool.QueryRow(context.Background(), `SELECT now()`).Scan(&s.startedAt))
 	k := func(p string) []byte { return []byte("testenv-" + p + "-key-0123456789abcdefghijklmnopqr") }
 	s.Digests, err = digest.NewKeyring(1, map[string][]byte{
@@ -165,6 +181,9 @@ func New(t testing.TB) *Stack {
 	must(t, err)
 	s.Records, err = ovd.NewRecords(s.App, pool, s.Keys, s.Digests, s.Materials, "svc_ovd")
 	must(t, err)
+	if s.Institutions != nil {
+		s.Records = s.Records.WithCustody(s.Institutions)
+	}
 	s.Checks, err = verification.NewChecks(s.App, pool, s.Digests, "svc_orchestrator")
 	must(t, err)
 	hour := time.Hour
@@ -190,6 +209,9 @@ func New(t testing.TB) *Stack {
 		CDDInterval: map[identityblock.RiskCategory]time.Duration{identityblock.RiskLow: hour, identityblock.RiskMedium: hour, identityblock.RiskHigh: hour},
 	}, s.References.BlockDependent(), credential.BlockDependent("svc_issuance"), s.Links.BlockDependent())
 	must(t, err)
+	if s.Institutions != nil {
+		s.Blocks = s.Blocks.WithCustody(s.Institutions)
+	}
 	s.Consents, err = consent.NewConsents(s.App, pool, "svc_orchestrator", s.References.ConsentDependent(),
 		credential.ConsentDependent("svc_issuance"))
 	must(t, err)

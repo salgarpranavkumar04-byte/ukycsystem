@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"ukyc/services/api-gateway/internal/institution"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -161,6 +162,8 @@ type Issuer struct {
 	signers  Signers
 	receipts Receipter
 	opts     Options
+	// custody, when set, holds new credentials and their openings (ADR-028).
+	custody institution.Store
 }
 
 // NewIssuer builds an issuer.

@@ -70,6 +70,20 @@ func Load(ctx context.Context, db DB, tenantID, blockID uuid.UUID) (Block, error
 // Every attempt, allowed or refused, is on the tenant's audit chain.
 func (b *Blocks) ReadClaims(ctx context.Context, tenantID, blockID uuid.UUID, versionNo int, authz keyprovider.DecryptAuthorization) (Claims, error) {
 	var (
+		mode string
+		inst uuid.UUID
+	)
+	switch err := b.db.QueryRow(ctx, `
+		SELECT custody_mode, institution_id FROM identity_block_versions
+		 WHERE block_id = $1 AND version_no = $2 AND tenant_id = $3`, blockID, versionNo, tenantID).Scan(&mode, &inst); {
+	case errors.Is(err, pgx.ErrNoRows):
+		return Claims{}, fsm.NotFound("identity block %s has no version %d", blockID, versionNo)
+	case err != nil:
+		return Claims{}, fmt.Errorf("identityblock: load version: %w", err)
+	case mode == CustodyInstitution:
+		return b.claimsFromInstitution(ctx, inst, blockID, versionNo)
+	}
+	var (
 		institutionID uuid.UUID
 		sealedBytes   []byte
 		wrapped       keyprovider.WrappedDEK
