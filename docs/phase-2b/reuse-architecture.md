@@ -36,10 +36,10 @@ store; 32-byte nonce; one-time HPKE key pair
    │
    ▼ POST /api/v1/reuse-requests {purpose, claims, control_document, capture_ref, capture_digest, nonce,
    │                              recipient_key, consent_artefact}
-uKYC  1 nonce unused by Nova ........................................ else REFUSED NONCE_REPLAYED
-      2 government signature on the control document ............... else REFUSED SOURCE_DOCUMENT_UNVERIFIED
+uKYC  1 nonce unused by Nova ........................................ else REFUSED AUTHORIZATION_REPLAY
+      2 government signature on the control document ............... else REFUSED GOVERNMENT_SIGNATURE_INVALID
       3 liveness on Nova's capture; 1:1 face vs the document photo .. else REFUSED LIVENESS_FAILED /
-                                                                       FACE_DOES_NOT_MATCH_DOCUMENT
+                                                                       FACE_DOCUMENT_MISMATCH
         (before anything of Apex's moves)
       4 resolve anchor by HMAC(government subject) .................. else NO_ELIGIBLE_VERIFICATION
       5 select credential: ACTIVE, unexpired, INSTITUTION custody, attested, other issuer, relier policy,
@@ -88,17 +88,17 @@ uKYC  records ACCEPTED and Nova's pairwise relationship (anchor_relationships); 
 
 | Check | Input | Cryptographic check | Failure |
 |---|---|---|---|
-| 1 Government signature | Apex's document, snapshot | Ed25519 under the government key the registry listed at the credential's receipt position, same environment | `SOURCE_KEY_UNKNOWN`, `SOURCE_SIGNATURE_INVALID` |
-| 2 Apex attestation | attestation, snapshot | signature under Apex's registered credential key; issuer, credential id, credential digest, document key id all match | `REUSE_ATTESTATION_INVALID` |
-| 3 Exact document | document, attestation, credential, opening | SHA-256(document) = attestation digest = opened document commitment = receipt digest | `REUSE_DOCUMENT_DIGEST_MISMATCH`, `SOURCE_COMMITMENT_DOES_NOT_OPEN`, `REUSE_RECEIPT_MISMATCH` |
-| 4 Apex credential | credential, receipt, snapshot | `Verify`: signature, key active at issuance, registry receipt | `REUSE_CREDENTIAL_INVALID` + reasons |
+| 1 Government signature | Apex's document, snapshot | Ed25519 under the government key the registry listed at the credential's receipt position, same environment | `GOVERNMENT_KEY_UNKNOWN`, `GOVERNMENT_SIGNATURE_INVALID` |
+| 2 Apex attestation | attestation, snapshot | signature under Apex's registered credential key; issuer, credential id, credential digest, document key id all match | `ISSUER_ATTESTATION_SIGNATURE_INVALID` |
+| 3 Exact document | document, attestation, credential, opening | SHA-256(document) = attestation digest = opened document commitment = receipt digest | `DOCUMENT_DIGEST_MISMATCH`, `SOURCE_COMMITMENT_DOES_NOT_OPEN`, `RECEIPT_MISMATCH` |
+| 4 Apex credential | credential, receipt, snapshot | `Verify`: signature, key active at issuance, registry receipt | `CREDENTIAL_SIGNATURE_INVALID` + reasons |
 | 5 Claims | openings | each value opens its salted commitment; at least one | `CLAIM_NOT_COMMITTED` |
-| 6 uKYC anchor | credential, receipt | credential.anchor_commitment = receipt.anchor_commitment | `REUSE_ANCHOR_MISMATCH` |
-| 7 Status | Apex status list | list signed by Apex status key, anchored, fresh; ACTIVE; within validity | `REUSE_CREDENTIAL_NOT_ACTIVE` |
-| Subject continuity | control document | its government signature verifies; same subject as Apex's document | `REUSE_CONTROL_DOCUMENT_INVALID`, `REUSE_SUBJECT_MISMATCH` |
-| Receipt | receipt, snapshot | signature under uKYC's root-certified presentation_binding key; request, audience, issuer, digests, consent, nonce, capture all match; not expired | `REUSE_RECEIPT_INVALID`, `REUSE_RECEIPT_MISMATCH`, `REUSE_AUTHORIZATION_EXPIRED` |
-| 8 Presence now | Nova's own result, receipt | Nova's liveness and face match PASS, and the receipt's PASS for the same capture digest | `REUSE_PRESENCE_FAILED` |
-| Package | one-time private key | HPKE open bound to request and authorization | `REUSE_PACKAGE_UNOPENABLE` |
+| 6 uKYC anchor | credential, receipt | credential.anchor_commitment = receipt.anchor_commitment | `ANCHOR_MISMATCH` |
+| 7 Status | Apex status list | list signed by Apex status key, anchored, fresh; ACTIVE; within validity | `CREDENTIAL_NOT_ACTIVE` |
+| Subject continuity | control document | its government signature verifies; same subject as Apex's document | `CONTROL_DOCUMENT_INVALID`, `IDENTITY_NOT_RESOLVED` |
+| Receipt | receipt, snapshot | signature under uKYC's root-certified presentation_binding key; request, audience, issuer, digests, consent, nonce, capture all match; not expired | `RECEIPT_SIGNATURE_INVALID`, `RECEIPT_MISMATCH`, `AUTHORIZATION_EXPIRED` |
+| 8 Presence now | Nova's own result, receipt | Nova's liveness and face match PASS, and the receipt's PASS for the same capture digest | `FACE_DOCUMENT_MISMATCH` |
+| Package | one-time private key | HPKE open bound to request and authorization | `PACKAGE_UNOPENABLE` |
 
 Any failure rejects. There is no partial acceptance.
 
@@ -114,7 +114,7 @@ Any failure rejects. There is no partial acceptance.
 | Credential revoked / expired / insufficient | uKYC step 5; Nova check 7 | NO_ELIGIBLE / rejected |
 | Wrong scope | Apex store (claims not opened) | release refused |
 | Authorization expired / replayed / wrong digest | Apex store | release refused → REFUSED ISSUER_STORE_UNAVAILABLE |
-| Nonce replayed by Nova | uKYC step 1 | REFUSED NONCE_REPLAYED |
+| Nonce replayed by Nova | uKYC step 1 | REFUSED AUTHORIZATION_REPLAY |
 | Wrong Nova key | Nova | package unopenable |
 | Apex store offline | uKYC step 7 | REFUSED ISSUER_STORE_UNAVAILABLE; no fallback copy exists |
 | Attestation / Apex signature / anchor / receipt invalid | Nova | rejected; Nova reports REJECTED with reasons |
@@ -188,8 +188,8 @@ claims or customer records.
 21. REFUSED `ISSUER_STORE_UNAVAILABLE`; nothing is released, and no copy exists at uKYC to fall back on.
 22. REFUSED before release; nothing of Apex's moves.
 23. REFUSED at uKYC, and rejected by Nova if it reached it.
-24. Nova rejects (`REUSE_ATTESTATION_INVALID` or `REUSE_CREDENTIAL_INVALID`).
-25. Nova rejects (`REUSE_DOCUMENT_DIGEST_MISMATCH` or `SOURCE_COMMITMENT_DOES_NOT_OPEN`).
+24. Nova rejects (`ISSUER_ATTESTATION_SIGNATURE_INVALID` or `CREDENTIAL_SIGNATURE_INVALID`).
+25. Nova rejects (`DOCUMENT_DIGEST_MISMATCH` or `SOURCE_COMMITMENT_DOES_NOT_OPEN`).
 26. Consent in Nova's app, the source OTP, Nova's own video, uKYC resolution and authorization, Apex's
     sealed release, Nova's own verification.
 27. Its own customer and KYC record, the document, attestation, credential and released claims, its consent,

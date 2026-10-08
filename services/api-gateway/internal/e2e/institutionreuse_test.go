@@ -31,7 +31,7 @@ import (
 func TestReuseAsSpecified(t *testing.T) {
 	ctx := context.Background()
 	s := testenv.New(t, testenv.WithInstitutionCustody())
-	s.Institutions.TrustAuthorizations(institution.AuthorizationKey{KeyID: s.PresentationBinding.KeyID(),
+	s.InstitutionMock.TrustAuthorizations(institution.AuthorizationKey{KeyID: s.PresentationBinding.KeyID(),
 		Public: s.PresentationBinding.PublicKey()})
 	govKeyID, govKey := s.Source.IssuerKey()
 	_, err := s.Governance.SetDocumentIssuerKey(ctx, trust.DocumentIssuerKeyRequest{

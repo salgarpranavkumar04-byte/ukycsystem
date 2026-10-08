@@ -23,6 +23,7 @@ import (
 	"time"
 	"ukyc/services/api-gateway/internal/domain/institutionreuse"
 	"ukyc/services/api-gateway/internal/institution"
+	"ukyc/services/api-gateway/internal/institutionclient"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -133,8 +134,11 @@ type Stack struct {
 	// belongs to another test.
 	startedAt time.Time
 	// Institutions holds new documents, claims and credentials when the stack
-	// was built WithInstitutionCustody (Phase 2B); nil means platform custody.
-	Institutions *institution.Mock
+	// was built WithInstitutionCustody or WithInstitutionNodes (Phase 2B); nil
+	// means platform custody.
+	Institutions institution.Store
+	// InstitutionMock is Institutions when it is the in-process mock.
+	InstitutionMock *institution.Mock
 }
 
 // Option configures a stack.
@@ -143,7 +147,20 @@ type Option func(*Stack)
 // WithInstitutionCustody builds a stack whose institutions hold their own
 // documents, claims and credentials (ADR-028).
 func WithInstitutionCustody() Option {
-	return func(s *Stack) { s.Institutions = institution.NewMock(institution.AuthorizationKey{}) }
+	return func(s *Stack) {
+		s.InstitutionMock = institution.NewMock(institution.AuthorizationKey{})
+		s.Institutions = s.InstitutionMock
+	}
+}
+
+// WithInstitutionNodes builds a stack whose institutions hold their data in
+// their own nodes, reached over mTLS with the core certificate in pkiDir.
+func WithInstitutionNodes(t testing.TB, pkiDir string) Option {
+	return func(s *Stack) {
+		store, err := institutionclient.New(s.Pool, pkiDir)
+		must(t, err)
+		s.Institutions = store
+	}
 }
 
 // New builds a stack, or skips the test when no database is configured.

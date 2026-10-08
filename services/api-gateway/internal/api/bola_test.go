@@ -232,7 +232,7 @@ func ownedReuseRequest(t *testing.T, w *world) string {
 	_, err := w.stack.Pool.Exec(context.Background(), `
 		INSERT INTO reuse_requests (request_id, tenant_id, relier_institution_id, purpose_code, requested_claims,
 			consent_artefact_digest, outcome, reason_code)
-		VALUES ($1,$2,$3,'ACCOUNT_OPENING','{subject_token}',$4,'NO_ELIGIBLE_VERIFICATION','IDENTITY_NOT_RECOGNISED')`,
+		VALUES ($1,$2,$3,'ACCOUNT_OPENING','{subject_token}',$4,'NO_ELIGIBLE_VERIFICATION','IDENTITY_NOT_RESOLVED')`,
 		id, w.tenant.ID, w.tenant.InstitutionID, digest)
 	if err != nil {
 		t.Fatalf("insert reuse request: %v", err)

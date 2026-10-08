@@ -46,6 +46,9 @@ type Config struct {
 	// "<institution_id>=<agent name>@<https url>,…". An institution without one
 	// cannot issue credentials.
 	InstitutionAgents string
+	// InstitutionNodesPKI, when set, puts institutions' data in their own
+	// nodes (Phase 2B), reached over mTLS with the core certificate there.
+	InstitutionNodesPKI string
 
 	// BaoAddress, BaoToken, BaoMount and BaoPrefix move key-encryption keys
 	// into OpenBao Transit (P2.1). Setting BAO_ADDR is what chooses it; with
@@ -96,10 +99,11 @@ func Load() (*Config, error) {
 		TrustRegistryID:  os.Getenv("TRUST_REGISTRY_ID"),
 		TrustRootPubkeys: os.Getenv("TRUST_ROOT_PUBKEYS"),
 
-		InstitutionAgents: os.Getenv("INSTITUTION_AGENTS"),
-		BaoAddress:        os.Getenv("BAO_ADDR"),
-		BaoToken:          os.Getenv("BAO_TOKEN"),
-		BaoMount:          os.Getenv("BAO_TRANSIT_MOUNT"),
-		BaoPrefix:         os.Getenv("BAO_KEY_PREFIX"),
+		InstitutionAgents:   os.Getenv("INSTITUTION_AGENTS"),
+		InstitutionNodesPKI: os.Getenv("INSTITUTION_NODES_PKI"),
+		BaoAddress:          os.Getenv("BAO_ADDR"),
+		BaoToken:            os.Getenv("BAO_TOKEN"),
+		BaoMount:            os.Getenv("BAO_TRANSIT_MOUNT"),
+		BaoPrefix:           os.Getenv("BAO_KEY_PREFIX"),
 	}, nil
 }

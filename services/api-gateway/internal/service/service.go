@@ -133,6 +133,9 @@ type Settings struct {
 	// Institutions, when set, is where new documents, claims and credentials
 	// go: institution custody (Phase 2B, ADR-028). Nil keeps platform custody.
 	Institutions institution.Store
+	// InstitutionNodes means Institutions are real nodes: registering an
+	// institution starts its provisioning, and approval waits for its node.
+	InstitutionNodes bool
 	// ReusePresence is the fresh presence check at a relying institution
 	// (liveness, and a match to the government document photo). Without one,
 	// reuse is not offered: it is never run without a presence check.
@@ -445,6 +448,9 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 		}
 		if gov, err = trust.NewGovernance(trustLog); err != nil {
 			return nil, err
+		}
+		if s.InstitutionNodes {
+			gov = gov.WithInstitutionNodes()
 		}
 		if transfers, err = transfer.NewService(app, pool, digests, platform, "svc_transfer", transfer.Options{
 			Env: s.Env, Presence: s.Presence, References: references, Evidence: checks}); err != nil {

@@ -41,6 +41,8 @@ var reviewedColumns = map[string]string{
 	"institution_notices.subject_id":                   "the recipient's own record's id, never another institution's",
 	"reuse_requests.face_match":                        "PASS, FAIL or UNKNOWN — a result, never a face or a score",
 	"reuse_requests.requested_claims":                  "claim names a relier asked for, never their values",
+	"institution_runtimes.cache_namespace":             "an institution's Valkey key prefix (its slug), not a person's",
+	"institution_runtimes.key_namespace":               "a file: or vault: reference to an institution key directory",
 	"review_tasks.subject_type":                        "names the kind of the recipient's own record: link or session",
 	"review_tasks.subject_id":                          "the recipient's own record's id, never another institution's",
 	"reliance_link_basis.disclosed_claims":             "the claim names a presentation disclosed, never their values",

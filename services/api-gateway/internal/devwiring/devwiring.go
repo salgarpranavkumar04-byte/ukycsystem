@@ -64,8 +64,11 @@ func Extend(_ context.Context, _ *pgxpool.Pool, s *service.Settings) error {
 	// institution its own in-memory store, and reuse a stand-in fresh presence
 	// check. The mock's release code must be told the platform's
 	// presentation_binding key before a release will verify.
-	if os.Getenv("INSTITUTION_CUSTODY") == "1" {
+	// INSTITUTION_NODES_PKI puts them in real nodes instead (gateway.build).
+	if os.Getenv("INSTITUTION_CUSTODY") == "1" && s.Institutions == nil {
 		s.Institutions = institution.NewMock(institution.AuthorizationKey{})
+	}
+	if s.Institutions != nil {
 		s.ReusePresence = standin.ReusePresence{}
 	}
 	return nil

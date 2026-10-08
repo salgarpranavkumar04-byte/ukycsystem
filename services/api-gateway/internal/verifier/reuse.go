@@ -44,20 +44,27 @@ import (
 //	                         key and names this request, audience, consent,
 //	                         nonce and expiry
 
-// Reasons for the reuse checks.
+// Reasons for the reuse checks: the Phase 2B failure codes. The issuing
+// institution is "the issuer" here, whoever it is (Apex in the demo).
 const (
-	ReasonPackageUnopenable     = "REUSE_PACKAGE_UNOPENABLE"
-	ReasonCredentialInvalid     = "REUSE_CREDENTIAL_INVALID"
-	ReasonAttestationInvalid    = "REUSE_ATTESTATION_INVALID"
-	ReasonDocumentDigestBad     = "REUSE_DOCUMENT_DIGEST_MISMATCH"
-	ReasonSubjectDiscontinuous  = "REUSE_SUBJECT_MISMATCH"
-	ReasonReuseAnchorMissing    = "REUSE_ANCHOR_MISMATCH"
-	ReasonReuseStatus           = "REUSE_CREDENTIAL_NOT_ACTIVE"
-	ReasonReuseReceiptBad       = "REUSE_RECEIPT_INVALID"
-	ReasonReuseMismatch         = "REUSE_RECEIPT_MISMATCH"
-	ReasonReuseExpired          = "REUSE_AUTHORIZATION_EXPIRED"
-	ReasonPresenceFailed        = "REUSE_PRESENCE_FAILED"
-	ReasonControlDocumentFailed = "REUSE_CONTROL_DOCUMENT_INVALID"
+	ReasonPackageUnopenable     = "PACKAGE_UNOPENABLE"
+	ReasonCredentialInvalid     = "CREDENTIAL_SIGNATURE_INVALID"
+	ReasonAttestationInvalid    = "ISSUER_ATTESTATION_SIGNATURE_INVALID"
+	ReasonDocumentDigestBad     = "DOCUMENT_DIGEST_MISMATCH"
+	ReasonSubjectDiscontinuous  = "IDENTITY_NOT_RESOLVED"
+	ReasonReuseAnchorMissing    = "ANCHOR_MISMATCH"
+	ReasonReuseStatus           = "CREDENTIAL_NOT_ACTIVE"
+	ReasonReuseRevoked          = "CREDENTIAL_REVOKED"
+	ReasonReuseCredExpired      = "CREDENTIAL_EXPIRED"
+	ReasonReuseReceiptBad       = "RECEIPT_SIGNATURE_INVALID"
+	ReasonReuseMismatch         = "RECEIPT_MISMATCH"
+	ReasonWrongAudience         = "WRONG_AUDIENCE"
+	ReasonWrongNonce            = "WRONG_NONCE"
+	ReasonConsentInvalid        = "CONSENT_INVALID"
+	ReasonReuseExpired          = "AUTHORIZATION_EXPIRED"
+	ReasonLivenessFailed        = "LIVENESS_FAILED"
+	ReasonPresenceFailed        = "FACE_DOCUMENT_MISMATCH"
+	ReasonControlDocumentFailed = "CONTROL_DOCUMENT_INVALID"
 )
 
 // Presence is the relier's own presence result for its fresh capture.
@@ -230,11 +237,14 @@ func (v *Verifier) VerifyReuse(in ReuseInput, snap snapshot.Snapshot) ReuseResul
 
 	// 7 — status and validity.
 	st := v.Status(*cr.Payload, cr.IssuerInstitution, in.StatusListSigned, in.StatusListSig, snap)
-	if st.Verdict != Valid || st.Status != StatusActive {
+	switch {
+	case st.Verdict == Valid && st.Status == StatusRevoked:
+		return fail(ReasonReuseRevoked)
+	case st.Verdict != Valid || st.Status != StatusActive:
 		return fail(append([]string{ReasonReuseStatus}, st.ReasonCodes...)...)
 	}
 	if reason, err := v.Validity(*cr.Payload); err != nil {
-		return fail(ReasonReuseStatus, reason)
+		return fail(ReasonReuseCredExpired, reason)
 	}
 
 	// The receipt — uKYC's own key, and every field equal to what the relier
@@ -252,8 +262,15 @@ func (v *Verifier) VerifyReuse(in ReuseInput, snap snapshot.Snapshot) ReuseResul
 	consent := sha256.Sum256(in.ConsentArtefact)
 	nonce := sha256.Sum256(in.Nonce)
 	controlDigest := in.ControlDocument.Digest()
-	if rr.RequestID != in.Binding.PresentationID || rr.AudienceInstitutionID != in.AudienceInstitutionID ||
-		rr.IssuerInstitutionID != cr.IssuerInstitution || rr.CredentialDigest != b64(credDigest[:]) ||
+	switch {
+	case rr.AudienceInstitutionID != in.AudienceInstitutionID:
+		return fail(ReasonWrongAudience)
+	case rr.NonceDigest != b64(nonce[:]):
+		return fail(ReasonWrongNonce)
+	case rr.ConsentArtefactDigest != b64(consent[:]):
+		return fail(ReasonConsentInvalid)
+	}
+	if rr.RequestID != in.Binding.PresentationID || rr.IssuerInstitutionID != cr.IssuerInstitution || rr.CredentialDigest != b64(credDigest[:]) ||
 		rr.AttestationDigest != b64(attDigest[:]) || rr.DocumentDigest != b64(docDigest) ||
 		rr.ControlDocumentDigest != b64(controlDigest) || rr.ConsentArtefactDigest != b64(consent[:]) ||
 		rr.NonceDigest != b64(nonce[:]) || rr.CaptureDigest != b64(in.CaptureDigest) {
@@ -270,7 +287,10 @@ func (v *Verifier) VerifyReuse(in ReuseInput, snap snapshot.Snapshot) ReuseResul
 
 	// 8 — presence now: the relier's own result, and uKYC's for the same
 	// capture.
-	if in.Presence.Liveness != "PASS" || in.Presence.FaceMatch != "PASS" || rr.Liveness != "PASS" || rr.FaceMatch != "PASS" {
+	if in.Presence.Liveness != "PASS" || rr.Liveness != "PASS" {
+		return fail(ReasonLivenessFailed)
+	}
+	if in.Presence.FaceMatch != "PASS" || rr.FaceMatch != "PASS" {
 		return fail(ReasonPresenceFailed)
 	}
 

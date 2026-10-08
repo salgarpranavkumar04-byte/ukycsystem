@@ -39,18 +39,18 @@ The plan's §23, in order. Each step leaves the system working and legacy record
 | # | Step | Status |
 |---|---|---|
 | 1 | Government-signature verifiability: `source_document_digest`, government keys through the registry's existing entry type, snapshot projection, credential v2, verifier v2 | done `ad9a54e` |
-| 2 | `internal/institution` interfaces, mocks, `cmd/institution-node`, storage endpoints | done `b80c0c4` — in-memory mock; `cmd/institution-node` (HTTP) not built |
+| 2 | `internal/institution` interfaces, mocks, `cmd/institution-node`, storage endpoints | done `b80c0c4`, `bc794dc` — in-memory mock and a real node per institution (below) |
 | 3 | Additive custody schema (`custody_mode`, object refs, anchor publications, custody migrations) | done `b80c0c4` — `custody_mode` + CHECKs on ovd_records, block versions, credentials |
 | 4 | OVD intake core; `/ovd-sources` in institution mode | done `b80c0c4` |
-| 5 | Capture store, in-memory processing grant, no new templates | not built — captures were already reference-only; real video liveness is P1.12 |
+| 5 | Capture store, in-memory processing grant, no new templates | done `bc794dc` — captures in the relier's node storage, encrypted; uKYC reads one through a single-use, one-minute grant and checks its digest; real video liveness is P1.12 |
 | 6 | Block versions as anchors | done `b80c0c4` |
 | 7 | Issuance in institution custody | done `b80c0c4` |
 | 8 | Identity anchors and resolution | done `3e9a8b9` |
 | 9 | Reuse v2 | done `3e9a8b9`, `f9a587e` — relier block + reliance link on acceptance not built |
 | 10 | KYC change propagation via brokered release | — |
 | 11 | Holder flows frozen | done `3204153` |
-| 12 | Historical export | — |
-| 13 | Crypto-shred migrated copies; retire legacy writers | — |
+| 12 | Historical export | credentials done — `credential.MigrateLegacy`, `custody_migrations` (000056): export → digest check → import → read back → grace; documents and blocks not yet |
+| 13 | Crypto-shred migrated copies; retire legacy writers | marks `SHRED_ELIGIBLE` after grace; destroying the legacy copy is not built (the rows are immutable by trigger, and destroying history needs a governed decision) |
 
 ## Built on 2026-10-08, and what is not
 
@@ -63,7 +63,6 @@ in institution custody — `TestInstitutionCustodyLeavesUKYCHoldingNoKYCData` an
   brokered release.
 - Steps 12–13 — historical export of platform-held records and retiring the legacy writers. These touch
   append-only tables (`identity_block_versions`, `ovd_records`' immutable core) and need their own design.
-- `cmd/institution-node`: the mock is in-process; a separate HTTP node per institution is not built.
 - Reuse acceptance: the relier's own uKYC relationship block and reliance link after a v2 reuse.
 - An admin route for government keys (`SetDocumentIssuerKey` exists; only tests and code call it), and
   dev wiring that turns institution custody on in `api-gateway-dev`.
@@ -71,12 +70,39 @@ in institution custody — `TestInstitutionCustodyLeavesUKYCHoldingNoKYCData` an
   resolution index uses the source's subject identifier only.
 - `issuance_jobs.signing_object` still keeps the signed bytes (commitments only, no claim values).
 
+## Institution nodes (built 2026-10-09)
+
+Each institution runs the same `cmd/institution-node` binary with its own environment:
+
+| Resource | Per institution | Isolation |
+|---|---|---|
+| PostgreSQL | role and database `ukyc_inst_<slug>`, owned by that role | `REVOKE ALL ON DATABASE … FROM PUBLIC`: no other institution's role, and not uKYC's runtime role, can connect |
+| Storage | `<INSTITUTIONS_ROOT>/<slug>/storage` | captures written there, encrypted under the node key |
+| Cache | Valkey ACL user `inst_<slug>` | `~<slug>:*` and `&<slug>:*` only, no admin or dangerous commands |
+| Key | 32-byte node key in `<slug>/keys` | every content column in the node's database is an envelope under it |
+| mTLS | server certificate named by its node id, from one dev CA | the data plane requires a client certificate and admits only CN `ukyc-core` |
+| App API | bearer token in `<slug>/secrets/app.token` | the institution's own customers, accounts, captures and KYC records |
+
+- **Control plane** — `institution_runtimes` (000055) records where a node is and how far its provisioning
+  got: `db_ref`/`key_namespace` are `file:`/`vault:` references (a CHECK refuses anything else), never a
+  password. `internal/provision` is a resumable state machine (PROVISIONING → DATABASE_READY →
+  STORAGE_READY → CACHE_READY → KEYS_READY → SERVICES_READY; ACTIVE on governance approval).
+- **Automatic provisioning** — `Governance.WithInstitutionNodes` (set when `INSTITUTION_NODES_PKI` is
+  configured) creates the runtime row in the registration unit, and approval refuses ACTIVE until the node is
+  SERVICES_READY (`INSTITUTION_NODE_NOT_READY`). `cmd/institution-provisioner` sweeps runtimes and resumes
+  each from where it stopped; it is the only process with `PROVISIONER_ADMIN_DSN`.
+- **Core → node** — `internal/institutionclient` implements `institution.Store` over mTLS, routed by
+  `institution_runtimes`; the release protocol (`institution.ReleaseFrom`) is the same code in the mock and
+  the node.
+- **Demo** — `scripts/demo-institution-nodes.sh` provisions Apex Bank and Nova Finance, starts their nodes,
+  runs initial KYC at Apex, reuse at Nova and every separation check (`TestInstitutionNodes`).
+
 ## Gate 2B (draft)
 
 - [ ] For a new initial KYC, no claim value, raw document, video, template or full credential is stored by
       uKYC — asserted by schema constraints and by a drill inspecting uKYC's database and blob store.
-- [ ] Two mock institutions (Apex Bank, Nova Finance) run as separate nodes with separate databases and
-      keys; neither can read the other's data.
+- [x] Two mock institutions (Apex Bank, Nova Finance) run as separate nodes with separate databases and
+      keys; neither can read the other's data — `TestInstitutionNodes` (2026-10-09).
 - [ ] A reuse at Nova verifies, offline, the government signature, Apex's credential signature and
       registry receipt, the uKYC anchor attestation and the credential status — and each check has a
       failing counterpart that is refused.

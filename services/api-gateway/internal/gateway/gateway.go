@@ -23,6 +23,7 @@ import (
 	"ukyc/services/api-gateway/internal/config"
 	"ukyc/services/api-gateway/internal/db"
 	"ukyc/services/api-gateway/internal/domain/trust"
+	"ukyc/services/api-gateway/internal/institutionclient"
 	"ukyc/services/api-gateway/internal/logging"
 	"ukyc/services/api-gateway/internal/ratelimit"
 	"ukyc/services/api-gateway/internal/server"
@@ -179,6 +180,13 @@ func build(ctx context.Context, cfg *config.Config, pool *pgxpool.Pool, logger *
 		return nil, err
 	}
 	settings.InstitutionAgents = agents
+	if cfg.InstitutionNodesPKI != "" {
+		store, err := institutionclient.New(pool, cfg.InstitutionNodesPKI)
+		if err != nil {
+			return nil, err
+		}
+		settings.Institutions, settings.InstitutionNodes = store, true
+	}
 	if extend != nil {
 		if err := extend(ctx, pool, &settings); err != nil {
 			return nil, err

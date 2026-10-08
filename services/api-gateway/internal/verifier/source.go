@@ -22,9 +22,9 @@ import (
 
 // Reasons for the source-document checks.
 const (
-	ReasonSourceKeyUnknown        = "SOURCE_KEY_UNKNOWN"
+	ReasonSourceKeyUnknown        = "GOVERNMENT_KEY_UNKNOWN"
 	ReasonSourceKeyEnvMismatch    = "SOURCE_KEY_ENV_MISMATCH"
-	ReasonSourceSignatureInvalid  = "SOURCE_SIGNATURE_INVALID"
+	ReasonSourceSignatureInvalid  = "GOVERNMENT_SIGNATURE_INVALID"
 	ReasonSourceNotCommitted      = "SOURCE_NOT_COMMITTED"
 	ReasonSourceCommitmentNotOpen = "SOURCE_COMMITMENT_DOES_NOT_OPEN"
 	ReasonSourceSaltInvalid       = "SOURCE_SALT_INVALID"

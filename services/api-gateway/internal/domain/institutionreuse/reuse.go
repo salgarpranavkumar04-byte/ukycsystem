@@ -68,12 +68,12 @@ const (
 
 // Reasons a request ends without a release. None of them is silent.
 const (
-	ReasonReplayed          = "NONCE_REPLAYED"
-	ReasonSourceUnverified  = "SOURCE_DOCUMENT_UNVERIFIED"
+	ReasonReplayed          = "AUTHORIZATION_REPLAY"
+	ReasonSourceUnverified  = "GOVERNMENT_SIGNATURE_INVALID"
 	ReasonNoSubject         = "SOURCE_DOCUMENT_NAMES_NO_SUBJECT"
 	ReasonLivenessFailed    = "LIVENESS_FAILED"
-	ReasonFaceMismatch      = "FACE_DOES_NOT_MATCH_DOCUMENT"
-	ReasonNoAnchor          = "IDENTITY_NOT_RECOGNISED"
+	ReasonFaceMismatch      = "FACE_DOCUMENT_MISMATCH"
+	ReasonNoAnchor          = "IDENTITY_NOT_RESOLVED"
 	ReasonNoCredential      = "NO_ELIGIBLE_CREDENTIAL"
 	ReasonIssuerUnavailable = "ISSUER_STORE_UNAVAILABLE"
 	ReasonIssuerRefused     = "ISSUER_REFUSED_RELEASE"
@@ -211,6 +211,11 @@ func (s *Service) record(ctx context.Context, t trail, outcome, reason string) e
 	if reason != "" {
 		r = &reason
 	}
+	// A refusal names no credential: nothing of the issuer's moved.
+	credential := t.credential
+	if outcome == OutcomeRefused {
+		credential = nil
+	}
 	_, err := s.db.Exec(ctx, `
 		INSERT INTO reuse_requests (request_id, tenant_id, relier_institution_id, purpose_code, requested_claims,
 			source_document_digest, control_document_digest, consent_artefact_digest, nonce_digest, capture_ref,
@@ -219,7 +224,7 @@ func (s *Service) record(ctx context.Context, t trail, outcome, reason string) e
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
 		t.requestID, t.req.TenantID, t.req.InstitutionID, t.req.Purpose, t.claims, t.documentDigest, t.controlDigest,
 		t.consent, t.nonce, t.req.CaptureRef, t.req.CaptureDigest, t.req.RecipientKey, t.anchorID, t.issuer,
-		t.credential, t.liveness, t.faceMatch, t.expiresAt, outcome, r)
+		credential, t.liveness, t.faceMatch, t.expiresAt, outcome, r)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.ConstraintName == "reuse_requests_nonce" {
 		return errReplayed

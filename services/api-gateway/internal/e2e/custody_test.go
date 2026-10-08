@@ -49,7 +49,7 @@ func TestInstitutionCustodyLeavesUKYCHoldingNoKYCData(t *testing.T) {
 	inst := issuer.InstitutionID
 	for _, k := range []institution.Kind{institution.KindSourceDocument, institution.KindDocumentClaims,
 		institution.KindBlockClaims, institution.KindCredential, institution.KindCredentialOpenings} {
-		if s.Institutions.Count(inst, k) == 0 {
+		if s.InstitutionMock.Count(inst, k) == 0 {
 			t.Errorf("the institution holds no %s", k)
 		}
 	}
@@ -67,7 +67,7 @@ func TestInstitutionCustodyLeavesUKYCHoldingNoKYCData(t *testing.T) {
 		t.Fatalf("the credential is %s with anchor %q, want v2 carrying the block's anchor", p.Schema, p.AnchorCommitment)
 	}
 	// Another institution holds none of it.
-	if s.Institutions.Count(uuid.New(), institution.KindCredential) != 0 {
+	if s.InstitutionMock.Count(uuid.New(), institution.KindCredential) != 0 {
 		t.Fatal("an unrelated institution holds credentials")
 	}
 }

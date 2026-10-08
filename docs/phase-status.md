@@ -1,6 +1,6 @@
 # uKYC — Project Phase Status
 
-_Last updated: 2026-10-08 — **Gate 2 PASSED 2026-10-08** by the product owner's explicit acceptance; item
+_Last updated: 2026-10-09 — **Phase 2B institution nodes built (2026-10-09):** one node per institution with its own PostgreSQL role and database, storage, Valkey ACL user, key and mTLS identity; resumable provisioning; reuse across real nodes; legacy credential export; see `docs/phase-2b/README.md`. **Gate 2 PASSED 2026-10-08** by the product owner's explicit acceptance; item
 4's open parts (gateway digest keyring on disk, OpenBao policies between core and agent tokens) moved to
 Phase 6. **Phase 2B (Institution Custody & Institution-Driven Reuse) inserted before Phase 3 and IN
 PROGRESS** — scope, decisions and ADR-027–030 in `docs/phase-2b/`. **Built 2026-10-08: steps 1–9 and 11**
