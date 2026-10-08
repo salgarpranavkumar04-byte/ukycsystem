@@ -182,6 +182,11 @@ var Routes = map[string]RouteSpec{
 	"GET /api/v1/notices":                          {Action: authz.ActionNoticeRead},
 	"POST /api/v1/notices/{notice_id}/acknowledge": {Action: authz.ActionNoticeAck, Idempotent: true, Object: true},
 
+	// P2.9 (R-24): withdrawing a finding, and answering what it asked.
+	"POST /api/v1/evidence/{evidence_id}/invalidate": {Action: authz.ActionEvidenceInvalidate, Idempotent: true, Object: true},
+	"GET /api/v1/review-tasks":                       {Action: authz.ActionReviewTaskRead},
+	"POST /api/v1/review-tasks/{task_id}/resolve":    {Action: authz.ActionReviewTaskResolve, Idempotent: true, Object: true},
+
 	"GET /api/v1/audit/checkpoints/latest":                        {Action: authz.ActionCheckpointRead},
 	"POST /api/v1/audit/checkpoints/{checkpoint_seq}/acknowledge": {Action: authz.ActionCheckpointAck, Idempotent: true, Object: true},
 	"GET /api/v1/audit/records":                                   {Action: authz.ActionAuditExport},

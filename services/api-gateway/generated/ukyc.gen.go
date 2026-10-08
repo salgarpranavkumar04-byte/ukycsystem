@@ -1314,6 +1314,48 @@ func (e VerificationSessionViewSubtype) Valid() bool {
 	}
 }
 
+// Defines values for InvalidateEvidenceJSONBodyReasonCode.
+const (
+	MODELRECALLED       InvalidateEvidenceJSONBodyReasonCode = "MODEL_RECALLED"
+	PROVIDERCOMPROMISED InvalidateEvidenceJSONBodyReasonCode = "PROVIDER_COMPROMISED"
+	REVIEWERFINDING     InvalidateEvidenceJSONBodyReasonCode = "REVIEWER_FINDING"
+	STANDINACCEPTED     InvalidateEvidenceJSONBodyReasonCode = "STAND_IN_ACCEPTED"
+)
+
+// Valid indicates whether the value is a known member of the InvalidateEvidenceJSONBodyReasonCode enum.
+func (e InvalidateEvidenceJSONBodyReasonCode) Valid() bool {
+	switch e {
+	case MODELRECALLED:
+		return true
+	case PROVIDERCOMPROMISED:
+		return true
+	case REVIEWERFINDING:
+		return true
+	case STANDINACCEPTED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ResolveReviewTaskJSONBodyResolution.
+const (
+	RELIANCEUPHELD    ResolveReviewTaskJSONBodyResolution = "RELIANCE_UPHELD"
+	RELIANCEWITHDRAWN ResolveReviewTaskJSONBodyResolution = "RELIANCE_WITHDRAWN"
+)
+
+// Valid indicates whether the value is a known member of the ResolveReviewTaskJSONBodyResolution enum.
+func (e ResolveReviewTaskJSONBodyResolution) Valid() bool {
+	switch e {
+	case RELIANCEUPHELD:
+		return true
+	case RELIANCEWITHDRAWN:
+		return true
+	default:
+		return false
+	}
+}
+
 // AcknowledgeCheckpointRequest defines model for AcknowledgeCheckpointRequest.
 type AcknowledgeCheckpointRequest struct {
 	// HeadHash base64url head hash as downloaded
@@ -2361,6 +2403,18 @@ type RequestCodeRedemption struct {
 	RequestCode string `json:"request_code"`
 }
 
+// ReviewTaskView A question this institution has to answer about its own subject: its link, or its session. Never another institution's identifiers or the finding itself.
+type ReviewTaskView struct {
+	CreatedAt   time.Time          `json:"created_at"`
+	ReasonClass *string            `json:"reason_class,omitempty"`
+	Resolution  *string            `json:"resolution,omitempty"`
+	ResolvedAt  *time.Time         `json:"resolved_at,omitempty"`
+	SubjectId   openapi_types.UUID `json:"subject_id"`
+	SubjectType string             `json:"subject_type"`
+	TaskId      openapi_types.UUID `json:"task_id"`
+	TaskType    string             `json:"task_type"`
+}
+
 // ScoreResult Versioned, immutable scoring output. In Phase 1 the engine is
 // score-stub-v0: deterministic and bounded, but not a risk measure
 // (ADR-014). Phase 0's base_score/adjustment live on in score_components.
@@ -2804,6 +2858,19 @@ type SuspendCredentialParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// InvalidateEvidenceJSONBody defines parameters for InvalidateEvidence.
+type InvalidateEvidenceJSONBody struct {
+	ReasonCode InvalidateEvidenceJSONBodyReasonCode `json:"reason_code"`
+}
+
+// InvalidateEvidenceParams defines parameters for InvalidateEvidence.
+type InvalidateEvidenceParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// InvalidateEvidenceJSONBodyReasonCode defines parameters for InvalidateEvidence.
+type InvalidateEvidenceJSONBodyReasonCode string
+
 // ChallengeRelianceLinkJSONBody defines parameters for ChallengeRelianceLink.
 type ChallengeRelianceLinkJSONBody struct {
 	LinkId openapi_types.UUID `json:"link_id"`
@@ -3020,6 +3087,26 @@ type SuspendRelianceLinkParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// ListReviewTasksParams defines parameters for ListReviewTasks.
+type ListReviewTasksParams struct {
+	// Open Only tasks not yet answered.
+	Open  *bool `form:"open,omitempty" json:"open,omitempty"`
+	Limit *int  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ResolveReviewTaskJSONBody defines parameters for ResolveReviewTask.
+type ResolveReviewTaskJSONBody struct {
+	Resolution ResolveReviewTaskJSONBodyResolution `json:"resolution"`
+}
+
+// ResolveReviewTaskParams defines parameters for ResolveReviewTask.
+type ResolveReviewTaskParams struct {
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
+// ResolveReviewTaskJSONBodyResolution defines parameters for ResolveReviewTask.
+type ResolveReviewTaskJSONBodyResolution string
+
 // RegisterSigningKeyParams defines parameters for RegisterSigningKey.
 type RegisterSigningKeyParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
@@ -3149,6 +3236,9 @@ type RevokeCredentialJSONRequestBody = LifecycleRequest
 // SuspendCredentialJSONRequestBody defines body for SuspendCredential for application/json ContentType.
 type SuspendCredentialJSONRequestBody = LifecycleRequest
 
+// InvalidateEvidenceJSONRequestBody defines body for InvalidateEvidence for application/json ContentType.
+type InvalidateEvidenceJSONRequestBody InvalidateEvidenceJSONBody
+
 // ChallengeRelianceLinkJSONRequestBody defines body for ChallengeRelianceLink for application/json ContentType.
 type ChallengeRelianceLinkJSONRequestBody ChallengeRelianceLinkJSONBody
 
@@ -3199,6 +3289,9 @@ type RevokeRelianceLinkJSONRequestBody = RelianceLinkReasonRequest
 
 // SuspendRelianceLinkJSONRequestBody defines body for SuspendRelianceLink for application/json ContentType.
 type SuspendRelianceLinkJSONRequestBody = RelianceLinkReasonRequest
+
+// ResolveReviewTaskJSONRequestBody defines body for ResolveReviewTask for application/json ContentType.
+type ResolveReviewTaskJSONRequestBody ResolveReviewTaskJSONBody
 
 // RegisterSigningKeyJSONRequestBody defines body for RegisterSigningKey for application/json ContentType.
 type RegisterSigningKeyJSONRequestBody = KeyRegistrationRequest
@@ -3316,6 +3409,9 @@ type ServerInterface interface {
 	// SuspendCredential Suspend one of the caller's credentials (INVESTIGATION, HOLDER_REQUEST)
 	// (POST /api/v1/credentials/{credential_id}/suspend)
 	SuspendCredential(w http.ResponseWriter, r *http.Request, credentialId CredentialId, params SuspendCredentialParams)
+	// InvalidateEvidence Withdraw one of this institution's own findings
+	// (POST /api/v1/evidence/{evidence_id}/invalidate)
+	InvalidateEvidence(w http.ResponseWriter, r *http.Request, evidenceId openapi_types.UUID, params InvalidateEvidenceParams)
 	// ChallengeRelianceLink Challenge a link ("this was not me")
 	// (POST /api/v1/holder/reliance-challenges)
 	ChallengeRelianceLink(w http.ResponseWriter, r *http.Request, params ChallengeRelianceLinkParams)
@@ -3418,6 +3514,12 @@ type ServerInterface interface {
 	// SuspendRelianceLink Stop relying on a link, with a reason
 	// (POST /api/v1/reliance-links/{link_id}/suspend)
 	SuspendRelianceLink(w http.ResponseWriter, r *http.Request, linkId LinkId, params SuspendRelianceLinkParams)
+	// ListReviewTasks Review tasks this institution has been asked to answer, newest first
+	// (GET /api/v1/review-tasks)
+	ListReviewTasks(w http.ResponseWriter, r *http.Request, params ListReviewTasksParams)
+	// ResolveReviewTask Answer a review task
+	// (POST /api/v1/review-tasks/{task_id}/resolve)
+	ResolveReviewTask(w http.ResponseWriter, r *http.Request, taskId openapi_types.UUID, params ResolveReviewTaskParams)
 	// RegisterSigningKey Register one of the caller's own signing keys, with its proof of possession, admin co-signature and continuity signature
 	// (POST /api/v1/trust/key-registrations)
 	RegisterSigningKey(w http.ResponseWriter, r *http.Request, params RegisterSigningKeyParams)
@@ -4745,6 +4847,60 @@ func (siw *ServerInterfaceWrapper) SuspendCredential(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SuspendCredential(w, r, credentialId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// InvalidateEvidence operation middleware
+func (siw *ServerInterfaceWrapper) InvalidateEvidence(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "evidence_id" -------------
+	var evidenceId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "evidence_id", r.PathValue("evidence_id"), &evidenceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "evidence_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params InvalidateEvidenceParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InvalidateEvidence(w, r, evidenceId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6653,6 +6809,106 @@ func (siw *ServerInterfaceWrapper) SuspendRelianceLink(w http.ResponseWriter, r 
 	handler.ServeHTTP(w, r)
 }
 
+// ListReviewTasks operation middleware
+func (siw *ServerInterfaceWrapper) ListReviewTasks(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListReviewTasksParams
+
+	// ------------- Optional query parameter "open" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "open", r.URL.Query(), &params.Open, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "open"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "open", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListReviewTasks(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResolveReviewTask operation middleware
+func (siw *ServerInterfaceWrapper) ResolveReviewTask(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "task_id" -------------
+	var taskId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "task_id", r.PathValue("task_id"), &taskId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "task_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ResolveReviewTaskParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResolveReviewTask(w, r, taskId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // RegisterSigningKey operation middleware
 func (siw *ServerInterfaceWrapper) RegisterSigningKey(w http.ResponseWriter, r *http.Request) {
 
@@ -7737,6 +7993,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/holder/reliance-challenges", wrapper.ChallengeRelianceLink)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/notices", wrapper.ListNotices)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/notices/{notice_id}/acknowledge", wrapper.AcknowledgeNotice)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/evidence/{evidence_id}/invalidate", wrapper.InvalidateEvidence)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/review-tasks", wrapper.ListReviewTasks)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/review-tasks/{task_id}/resolve", wrapper.ResolveReviewTask)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/trust/registry/checkpoints/latest", wrapper.GetLatestRegistryCheckpoint)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/verification-sessions/{session_id}/issuance-jobs", wrapper.RequestIssuance)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/issuance-jobs/{job_id}", wrapper.GetIssuanceJob)
@@ -8867,6 +9126,41 @@ type SuspendCredentialdefaultJSONResponse struct {
 }
 
 func (response SuspendCredentialdefaultJSONResponse) VisitSuspendCredentialResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InvalidateEvidenceRequestObject struct {
+	EvidenceId openapi_types.UUID `json:"evidence_id"`
+	Params     InvalidateEvidenceParams
+	Body       *InvalidateEvidenceJSONRequestBody
+}
+
+type InvalidateEvidenceResponseObject interface {
+	VisitInvalidateEvidenceResponse(w http.ResponseWriter) error
+}
+
+type InvalidateEvidence204Response struct {
+}
+
+func (response InvalidateEvidence204Response) VisitInvalidateEvidenceResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type InvalidateEvidencedefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response InvalidateEvidencedefaultJSONResponse) VisitInvalidateEvidenceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -10242,6 +10536,88 @@ func (response SuspendRelianceLinkdefaultJSONResponse) VisitSuspendRelianceLinkR
 	return err
 }
 
+type ListReviewTasksRequestObject struct {
+	Params ListReviewTasksParams
+}
+
+type ListReviewTasksResponseObject interface {
+	VisitListReviewTasksResponse(w http.ResponseWriter) error
+}
+
+type ListReviewTasks200JSONResponse struct {
+	Tasks []ReviewTaskView `json:"tasks"`
+}
+
+func (response ListReviewTasks200JSONResponse) VisitListReviewTasksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListReviewTasksdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ListReviewTasksdefaultJSONResponse) VisitListReviewTasksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResolveReviewTaskRequestObject struct {
+	TaskId openapi_types.UUID `json:"task_id"`
+	Params ResolveReviewTaskParams
+	Body   *ResolveReviewTaskJSONRequestBody
+}
+
+type ResolveReviewTaskResponseObject interface {
+	VisitResolveReviewTaskResponse(w http.ResponseWriter) error
+}
+
+type ResolveReviewTask200JSONResponse ReviewTaskView
+
+func (response ResolveReviewTask200JSONResponse) VisitResolveReviewTaskResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResolveReviewTaskdefaultJSONResponse struct {
+	Body       ErrorResponse
+	StatusCode int
+}
+
+func (response ResolveReviewTaskdefaultJSONResponse) VisitResolveReviewTaskResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RegisterSigningKeyRequestObject struct {
 	Params RegisterSigningKeyParams
 	Body   *RegisterSigningKeyJSONRequestBody
@@ -11200,6 +11576,9 @@ type StrictServerInterface interface {
 	// SuspendCredential Suspend one of the caller's credentials (INVESTIGATION, HOLDER_REQUEST)
 	// (POST /api/v1/credentials/{credential_id}/suspend)
 	SuspendCredential(ctx context.Context, request SuspendCredentialRequestObject) (SuspendCredentialResponseObject, error)
+	// InvalidateEvidence Withdraw one of this institution's own findings
+	// (POST /api/v1/evidence/{evidence_id}/invalidate)
+	InvalidateEvidence(ctx context.Context, request InvalidateEvidenceRequestObject) (InvalidateEvidenceResponseObject, error)
 	// ChallengeRelianceLink Challenge a link ("this was not me")
 	// (POST /api/v1/holder/reliance-challenges)
 	ChallengeRelianceLink(ctx context.Context, request ChallengeRelianceLinkRequestObject) (ChallengeRelianceLinkResponseObject, error)
@@ -11302,6 +11681,12 @@ type StrictServerInterface interface {
 	// SuspendRelianceLink Stop relying on a link, with a reason
 	// (POST /api/v1/reliance-links/{link_id}/suspend)
 	SuspendRelianceLink(ctx context.Context, request SuspendRelianceLinkRequestObject) (SuspendRelianceLinkResponseObject, error)
+	// ListReviewTasks Review tasks this institution has been asked to answer, newest first
+	// (GET /api/v1/review-tasks)
+	ListReviewTasks(ctx context.Context, request ListReviewTasksRequestObject) (ListReviewTasksResponseObject, error)
+	// ResolveReviewTask Answer a review task
+	// (POST /api/v1/review-tasks/{task_id}/resolve)
+	ResolveReviewTask(ctx context.Context, request ResolveReviewTaskRequestObject) (ResolveReviewTaskResponseObject, error)
 	// RegisterSigningKey Register one of the caller's own signing keys, with its proof of possession, admin co-signature and continuity signature
 	// (POST /api/v1/trust/key-registrations)
 	RegisterSigningKey(ctx context.Context, request RegisterSigningKeyRequestObject) (RegisterSigningKeyResponseObject, error)
@@ -12232,6 +12617,40 @@ func (sh *strictHandler) SuspendCredential(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SuspendCredentialResponseObject); ok {
 		if err := validResponse.VisitSuspendCredentialResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// InvalidateEvidence operation middleware
+func (sh *strictHandler) InvalidateEvidence(w http.ResponseWriter, r *http.Request, evidenceId openapi_types.UUID, params InvalidateEvidenceParams) {
+	var request InvalidateEvidenceRequestObject
+
+	request.EvidenceId = evidenceId
+	request.Params = params
+
+	var body InvalidateEvidenceJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.InvalidateEvidence(ctx, request.(InvalidateEvidenceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InvalidateEvidence")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(InvalidateEvidenceResponseObject); ok {
+		if err := validResponse.VisitInvalidateEvidenceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -13245,6 +13664,66 @@ func (sh *strictHandler) SuspendRelianceLink(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SuspendRelianceLinkResponseObject); ok {
 		if err := validResponse.VisitSuspendRelianceLinkResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListReviewTasks operation middleware
+func (sh *strictHandler) ListReviewTasks(w http.ResponseWriter, r *http.Request, params ListReviewTasksParams) {
+	var request ListReviewTasksRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListReviewTasks(ctx, request.(ListReviewTasksRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListReviewTasks")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListReviewTasksResponseObject); ok {
+		if err := validResponse.VisitListReviewTasksResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResolveReviewTask operation middleware
+func (sh *strictHandler) ResolveReviewTask(w http.ResponseWriter, r *http.Request, taskId openapi_types.UUID, params ResolveReviewTaskParams) {
+	var request ResolveReviewTaskRequestObject
+
+	request.TaskId = taskId
+	request.Params = params
+
+	var body ResolveReviewTaskJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ResolveReviewTask(ctx, request.(ResolveReviewTaskRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResolveReviewTask")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResolveReviewTaskResponseObject); ok {
+		if err := validResponse.VisitResolveReviewTaskResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -54,6 +54,8 @@ var bodies = map[string]any{
 	"POST /api/v1/credential-transfer-sessions/{presentation_id}/cancel":            nil,
 	"POST /api/v1/credential-transfer-sessions/{presentation_id}/delivery:retrieve": nil,
 	"POST /api/v1/notices/{notice_id}/acknowledge":                                  nil,
+	"POST /api/v1/evidence/{evidence_id}/invalidate":                                map[string]any{"reason_code": "REVIEWER_FINDING"},
+	"POST /api/v1/review-tasks/{task_id}/resolve":                                   map[string]any{"resolution": "RELIANCE_UPHELD"},
 	"POST /api/v1/reliance-links/{link_id}/suspend":                                 map[string]any{"reason_code": "INTRUDER"},
 	"POST /api/v1/reliance-links/{link_id}/reinstate":                               map[string]any{"reason_code": "INTRUDER"},
 	"POST /api/v1/reliance-links/{link_id}/revoke":                                  map[string]any{"reason_code": "INTRUDER"},
@@ -108,10 +110,13 @@ func TestEveryObjectRouteHidesAnotherTenantsResources(t *testing.T) {
 	// And an endpoint of this institution's own, so the webhook route is
 	// tested on ownership rather than on a missing object.
 	endpoint := ownedWebhookEndpoint(t, w)
-	owned := map[string]string{"session_id": session, "ovd_id": ovd, "block_id": block, "checkpoint_seq": "2", "key_id": key,
+	// A finding belongs to the institution that recorded it, and a review
+	// task to the institution asked to answer it.
+	evidence, task := ownedEvidenceAndTask(t, w, session)
+	owned := map[string]string{"evidence_id": evidence, "task_id": task, "session_id": session, "ovd_id": ovd, "block_id": block, "checkpoint_seq": "2", "key_id": key,
 		"job_id": job, "credential_id": credential, "presentation_id": transferID, "notice_id": notice,
 		"link_id": link, "change_id": change, "notification_id": notification, "endpoint_id": endpoint}
-	absent := map[string]string{"session_id": uuid.NewString(), "ovd_id": uuid.NewString(), "block_id": uuid.NewString(),
+	absent := map[string]string{"evidence_id": uuid.NewString(), "task_id": uuid.NewString(), "session_id": uuid.NewString(), "ovd_id": uuid.NewString(), "block_id": uuid.NewString(),
 		"checkpoint_seq": "999999", "key_id": uuid.NewString() + ".credential_signing.v1", "job_id": uuid.NewString(),
 		"credential_id": uuid.NewString(), "presentation_id": uuid.NewString(), "notice_id": uuid.NewString(),
 		"link_id": uuid.NewString(), "change_id": uuid.NewString(),
@@ -214,6 +219,33 @@ func ownedNotice(t *testing.T, w *world, block string) string {
 		t.Fatalf("insert notice: %v", err)
 	}
 	return id.String()
+}
+
+// ownedEvidenceAndTask is one of the session's findings, and a review task
+// written directly for this world's institution about that session.
+func ownedEvidenceAndTask(t *testing.T, w *world, session string) (string, string) {
+	t.Helper()
+	ctx := context.Background()
+	var evidence, event uuid.UUID
+	if err := w.stack.Pool.QueryRow(ctx, `
+		SELECT evidence_id FROM evidence WHERE session_id = $1 ORDER BY recorded_at LIMIT 1`, session).
+		Scan(&evidence); err != nil {
+		t.Fatalf("find evidence: %v", err)
+	}
+	if err := w.stack.Pool.QueryRow(ctx, `
+		SELECT event_id FROM domain_events WHERE tenant_id = $1 LIMIT 1`, w.tenant.ID).Scan(&event); err != nil {
+		t.Fatalf("find an event: %v", err)
+	}
+	id := uuid.Must(uuid.NewV7())
+	_, err := w.stack.Pool.Exec(ctx, `
+		INSERT INTO review_tasks (task_id, tenant_id, institution_id, task_type, subject_type, subject_id,
+			source_event_id)
+		VALUES ($1,$2,$3,'DECISION_REVIEW','verification_session',$4,$5)`,
+		id, w.tenant.ID, w.tenant.InstitutionID, session, event)
+	if err != nil {
+		t.Fatalf("insert review task: %v", err)
+	}
+	return evidence.String(), id.String()
 }
 
 // ownedLink is a reliance link this world's institution holds for its own

@@ -110,6 +110,8 @@ type Stack struct {
 	Reuse   *reuse.Onboarding
 	Router  *reliance.Router
 	Notices *reliance.Notices
+	// ReviewTasks are what a withdrawn finding asks an institution (R-24).
+	ReviewTasks *reliance.ReviewTasks
 	// Changes is an institution's own KYC changes, and Propagations the
 	// platform's half: what the institutions that relied on them are told.
 	Changes      *kycchange.Changes
@@ -274,6 +276,8 @@ func New(t testing.TB) *Stack {
 	s.Router, err = reliance.NewRouter(s.App, pool, s.Links, "svc_router")
 	must(t, err)
 	s.Notices, err = reliance.NewNotices(s.App, pool)
+	must(t, err)
+	s.ReviewTasks, err = reliance.NewReviewTasks(s.App, pool)
 	must(t, err)
 	routes := map[verification.EvidenceType]string{
 		verification.EvidenceDuplicateCheck:  onboarding.DuplicateProviderID,
@@ -659,6 +663,7 @@ func (s *Stack) Server(t testing.TB) *httptest.Server {
 		Governance: s.Governance, Registry: s.Registry, Issuer: s.Issuer, Statuses: s.Statuses, Transfers: s.Transfers,
 		Deliveries: s.Deliveries, Notices: s.Notices, Links: s.Links, App: s.App, Changes: s.Changes,
 		Propagations: s.Propagations, Devices: s.Devices, Webhooks: s.Webhooks,
+		Evidence: s.Checks, ReviewTasks: s.ReviewTasks,
 	})
 	// Env "dev": the stack's server serves the development holder page, as a
 	// developer's own does.

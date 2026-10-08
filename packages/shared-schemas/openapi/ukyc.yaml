@@ -867,6 +867,90 @@ paths:
               schema: { $ref: '#/components/schemas/NoticeView' }
         default: { $ref: '#/components/responses/Error' }
 
+  # ------------------------------------------------------------ Phase 2: evidence invalidation (P2.9, R-24)
+  /api/v1/evidence/{evidence_id}/invalidate:
+    post:
+      summary: Withdraw one of this institution's own findings
+      description: >-
+        Marks the finding INVALIDATED and opens review tasks for whatever consumed it: the decision that
+        rested on it, and every relier whose link names it in its basis. No decision is reversed and no
+        link is suspended automatically; whether each still stands is its owner's judgement.
+      operationId: InvalidateEvidence
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - name: evidence_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason_code]
+              properties:
+                reason_code:
+                  type: string
+                  enum: [PROVIDER_COMPROMISED, MODEL_RECALLED, STAND_IN_ACCEPTED, REVIEWER_FINDING]
+      responses:
+        '204':
+          description: The finding is withdrawn
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/review-tasks:
+    get:
+      summary: Review tasks this institution has been asked to answer, newest first
+      operationId: ListReviewTasks
+      parameters:
+        - name: open
+          in: query
+          description: Only tasks not yet answered.
+          schema: { type: boolean }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        '200':
+          description: The tasks
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tasks]
+                properties:
+                  tasks:
+                    type: array
+                    items: { $ref: '#/components/schemas/ReviewTaskView' }
+        default: { $ref: '#/components/responses/Error' }
+
+  /api/v1/review-tasks/{task_id}/resolve:
+    post:
+      summary: Answer a review task
+      operationId: ResolveReviewTask
+      parameters:
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+        - name: task_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resolution]
+              properties:
+                resolution: { type: string, enum: [RELIANCE_UPHELD, RELIANCE_WITHDRAWN] }
+      responses:
+        '200':
+          description: The task, answered
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewTaskView' }
+        default: { $ref: '#/components/responses/Error' }
+
   /api/v1/trust/registry/checkpoints/latest:
     get:
       summary: The trust registry's latest signed checkpoint (any authenticated tenant)
@@ -2219,6 +2303,22 @@ components:
         reason_class: { type: string }
         created_at: { type: string, format: date-time }
         acknowledged_at: { type: string, format: date-time }
+
+    ReviewTaskView:
+      description: >-
+        A question this institution has to answer about its own subject: its link, or its session. Never
+        another institution's identifiers or the finding itself.
+      type: object
+      required: [task_id, task_type, subject_type, subject_id, created_at]
+      properties:
+        task_id: { type: string, format: uuid }
+        task_type: { type: string }
+        subject_type: { type: string }
+        subject_id: { type: string, format: uuid }
+        reason_class: { type: string }
+        created_at: { type: string, format: date-time }
+        resolution: { type: string }
+        resolved_at: { type: string, format: date-time }
 
     VerificationSessionView:
       type: object

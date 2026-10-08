@@ -92,6 +92,10 @@ type Deps struct {
 	// Webhooks are an institution's own endpoints (P2.3). Nil where the
 	// deployment offers none, and the routes say so.
 	Webhooks *webhook.Endpoints
+	// Evidence withdraws an institution's own findings, and ReviewTasks are
+	// the questions a withdrawal asks (P2.9, R-24).
+	Evidence    *verification.Checks
+	ReviewTasks *reliance.ReviewTasks
 }
 
 // Handlers implements the generated server interface, except the health check.

@@ -99,6 +99,7 @@ func (r *Router) Handlers() map[string]outbox.Handler {
 		CredentialTopic: r.Credential,
 		SigningKeyTopic: r.SigningKey,
 		ConsentTopic:    r.Consent,
+		EvidenceTopic:   r.Evidence,
 	}
 }
 

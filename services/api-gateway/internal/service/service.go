@@ -478,6 +478,10 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 	if err != nil {
 		return nil, err
 	}
+	reviewTasks, err := reliance.NewReviewTasks(app, pool)
+	if err != nil {
+		return nil, err
+	}
 	for t, id := range s.Routes {
 		routes[t] = id
 	}
@@ -621,6 +625,7 @@ func Build(ctx context.Context, pool *pgxpool.Pool, s Settings) (*Service, error
 			Governance: gov, Registry: trustLog, Issuer: issuer, Statuses: statuses, Transfers: transfers,
 			Deliveries: deliveries, Notices: notices, Links: links, App: app, Changes: changes,
 			Propagations: propagations, Devices: devices, Webhooks: webhookEndpoints,
+			Evidence: checks, ReviewTasks: reviewTasks,
 		}),
 		Authenticator: authn, Idempotency: idem, Orchestrator: orch, Checkpoints: checkpoints,
 		Agents: agents, Receipts: receipts, Issuer: issuer, Statuses: statuses, Publisher: publisher,
